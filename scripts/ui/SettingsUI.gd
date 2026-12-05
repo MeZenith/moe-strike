@@ -13,12 +13,14 @@ signal closed
 @onready var scope_val: Label = %ScopeVal
 @onready var fov_slider: HSlider = %FovSlider
 @onready var fov_val: Label = %FovVal
+@onready var ch_style_opt: OptionButton = %ChStyleOpt
 @onready var ch_color_opt: OptionButton = %ChColorOpt
 @onready var ch_size_slider: HSlider = %ChSizeSlider
 @onready var ch_size_val: Label = %ChSizeVal
 @onready var ch_thick_slider: HSlider = %ChThickSlider
 @onready var ch_thick_val: Label = %ChThickVal
 @onready var ch_dot_chk: CheckButton = %ChDotChk
+@onready var ch_outline_chk: CheckButton = %ChOutlineChk
 @onready var ch_dyn_chk: CheckButton = %ChDynChk
 
 @onready var win_mode_opt: OptionButton = %WinModeOpt
@@ -53,6 +55,10 @@ func _ready() -> void:
 
 
 func _populate_dropdowns() -> void:
+	ch_style_opt.clear()
+	for s_name in SettingsManager.CROSSHAIR_STYLES:
+		ch_style_opt.add_item(s_name)
+
 	ch_color_opt.clear()
 	for item in SettingsManager.CROSSHAIR_COLORS:
 		ch_color_opt.add_item(String(item["name"]))
@@ -94,6 +100,11 @@ func _connect_controls() -> void:
 			SettingsManager.fov = v
 			SettingsManager.save_settings()
 	)
+	ch_style_opt.item_selected.connect(func(i: int) -> void:
+		if not _loading_ui:
+			SettingsManager.crosshair_style = i
+			SettingsManager.save_settings()
+	)
 	ch_color_opt.item_selected.connect(func(i: int) -> void:
 		if not _loading_ui:
 			SettingsManager.crosshair_color_idx = i
@@ -114,6 +125,11 @@ func _connect_controls() -> void:
 	ch_dot_chk.toggled.connect(func(on: bool) -> void:
 		if not _loading_ui:
 			SettingsManager.crosshair_dot = on
+			SettingsManager.save_settings()
+	)
+	ch_outline_chk.toggled.connect(func(on: bool) -> void:
+		if not _loading_ui:
+			SettingsManager.crosshair_outline = on
 			SettingsManager.save_settings()
 	)
 	ch_dyn_chk.toggled.connect(func(on: bool) -> void:
@@ -205,12 +221,14 @@ func refresh_from_manager() -> void:
 	scope_val.text = "%.2fx" % SettingsManager.scope_sens_mult
 	fov_slider.value = SettingsManager.fov
 	fov_val.text = "%d°" % int(round(SettingsManager.fov))
+	ch_style_opt.selected = SettingsManager.crosshair_style
 	ch_color_opt.selected = SettingsManager.crosshair_color_idx
 	ch_size_slider.value = SettingsManager.crosshair_size
 	ch_size_val.text = "%d px" % int(round(SettingsManager.crosshair_size))
 	ch_thick_slider.value = SettingsManager.crosshair_thickness
 	ch_thick_val.text = "%d px" % int(round(SettingsManager.crosshair_thickness))
 	ch_dot_chk.button_pressed = SettingsManager.crosshair_dot
+	ch_outline_chk.button_pressed = SettingsManager.crosshair_outline
 	ch_dyn_chk.button_pressed = SettingsManager.crosshair_dynamic
 
 	win_mode_opt.selected = SettingsManager.window_mode
@@ -247,9 +265,75 @@ func _apply_ba_panel_style() -> void:
 		sb.set_content_margin_all(22)
 		card.add_theme_stylebox_override("panel", sb)
 
-	# 保证所有标签文字清晰深海蓝
+	# 彻底替换 TabContainer 默认深灰底板为清爽蔚蓝浅冰白 + 充裕内边距，消除灰底割裂感
+	var tabs: TabContainer = get_node_or_null("Center/Card/VBox/Tabs")
+	if tabs != null:
+		var tab_panel := StyleBoxFlat.new()
+		tab_panel.bg_color = Color(0.95, 0.97, 1.0, 1.0)
+		tab_panel.border_color = Color(0.76, 0.86, 0.95, 1.0)
+		tab_panel.set_border_width_all(1)
+		tab_panel.set_corner_radius_all(8)
+		tab_panel.content_margin_left = 18
+		tab_panel.content_margin_right = 18
+		tab_panel.content_margin_top = 14
+		tab_panel.content_margin_bottom = 14
+		tabs.add_theme_stylebox_override("panel", tab_panel)
+
+		var t_sel := StyleBoxFlat.new()
+		t_sel.bg_color = Color(0.08, 0.62, 0.92, 1.0)
+		t_sel.corner_radius_top_left = 6
+		t_sel.corner_radius_top_right = 6
+		t_sel.content_margin_left = 16
+		t_sel.content_margin_right = 16
+		t_sel.content_margin_top = 7
+		t_sel.content_margin_bottom = 7
+		tabs.add_theme_stylebox_override("tab_selected", t_sel)
+
+		var t_unsel := t_sel.duplicate()
+		t_unsel.bg_color = Color(0.86, 0.91, 0.97, 1.0)
+		tabs.add_theme_stylebox_override("tab_unselected", t_unsel)
+
+		var t_hov := t_sel.duplicate()
+		t_hov.bg_color = Color(0.75, 0.87, 0.98, 1.0)
+		tabs.add_theme_stylebox_override("tab_hovered", t_hov)
+
+		tabs.add_theme_color_override("font_selected_color", Color.WHITE)
+		tabs.add_theme_color_override("font_unselected_color", Color(0.14, 0.22, 0.36, 1.0))
+		tabs.add_theme_color_override("font_hovered_color", Color(0.06, 0.14, 0.28, 1.0))
+
+	# 保证所有标签文字、开关与下拉框清晰深海蓝（彻底杜绝浅底白字或默认灰底）
+	var dark_ink := Color(0.09, 0.14, 0.24, 1.0)
 	for node in find_children("*", "Label", true, false):
-		(node as Label).add_theme_color_override("font_color", Color(0.09, 0.14, 0.24, 1.0))
+		(node as Label).add_theme_color_override("font_color", dark_ink)
+	for node in find_children("*", "CheckButton", true, false):
+		var chk := node as CheckButton
+		chk.add_theme_color_override("font_color", dark_ink)
+		chk.add_theme_color_override("font_pressed_color", dark_ink)
+		chk.add_theme_color_override("font_hover_color", Color(0.04, 0.45, 0.78, 1.0))
+		chk.add_theme_color_override("font_hover_pressed_color", Color(0.04, 0.45, 0.78, 1.0))
+		chk.add_theme_color_override("font_focus_color", dark_ink)
+	var opt_sb := StyleBoxFlat.new()
+	opt_sb.bg_color = Color(1.0, 1.0, 1.0, 1.0)
+	opt_sb.border_color = Color(0.58, 0.78, 0.94, 1.0)
+	opt_sb.set_border_width_all(1)
+	opt_sb.set_corner_radius_all(6)
+	opt_sb.content_margin_left = 10
+	opt_sb.content_margin_right = 10
+	opt_sb.content_margin_top = 5
+	opt_sb.content_margin_bottom = 5
+	for node in find_children("*", "OptionButton", true, false):
+		var ob := node as OptionButton
+		ob.add_theme_stylebox_override("normal", opt_sb)
+		ob.add_theme_stylebox_override("hover", opt_sb)
+		ob.add_theme_stylebox_override("pressed", opt_sb)
+		ob.add_theme_color_override("font_color", dark_ink)
+		ob.add_theme_color_override("font_hover_color", Color(0.04, 0.45, 0.78, 1.0))
+		ob.add_theme_color_override("font_pressed_color", dark_ink)
+	for node in find_children("*", "LineEdit", true, false):
+		var le := node as LineEdit
+		le.add_theme_stylebox_override("normal", opt_sb)
+		le.add_theme_stylebox_override("focus", opt_sb)
+		le.add_theme_color_override("font_color", dark_ink)
 
 	_style_btn(btn_save_close, Color(0.05, 0.62, 0.90, 1.0), Color(0.20, 0.74, 0.98, 1.0))
 	_style_btn(btn_reset, Color(0.42, 0.48, 0.58, 1.0), Color(0.52, 0.58, 0.68, 1.0))

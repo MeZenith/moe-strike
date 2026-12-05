@@ -12,11 +12,18 @@ const SETTINGS_PATH: String = "user://settings.cfg"
 const BASE_MOUSE_RAD: float = 0.0022   # 灵敏度 = 1.0 时每像素对应的弧度
 
 const CROSSHAIR_COLORS: Array[Dictionary] = [
-	{"name": "霓虹青绿", "color": Color(0.22, 0.96, 0.72, 0.96)},
-	{"name": "蔚蓝天青", "color": Color(0.22, 0.82, 1.0, 0.96)},
-	{"name": "樱花萌粉", "color": Color(1.0, 0.45, 0.78, 0.96)},
-	{"name": "纯净亮白", "color": Color(1.0, 1.0, 1.0, 0.96)},
-	{"name": "战术明黄", "color": Color(1.0, 0.90, 0.25, 0.96)},
+	{"name": "经典亮绿", "color": Color(0.18, 1.0, 0.38, 0.98)},
+	{"name": "战术明黄", "color": Color(1.0, 0.90, 0.20, 0.98)},
+	{"name": "蔚蓝天青", "color": Color(0.22, 0.84, 1.0, 0.98)},
+	{"name": "樱花萌粉", "color": Color(1.0, 0.45, 0.78, 0.98)},
+	{"name": "纯净亮白", "color": Color(1.0, 1.0, 1.0, 0.98)},
+]
+
+## CF（穿越火线）经典三套准星样式：0=A型十字, 1=B型圆环+短十字, 2=C型T字瞄头缺口
+const CROSSHAIR_STYLES: Array[String] = [
+	"A 型 · 经典十字",
+	"B 型 · CF 圆环准星",
+	"C 型 · T 型顶部缺口",
 ]
 
 const RESOLUTIONS: Array[Vector2i] = [
@@ -32,10 +39,12 @@ const FPS_OPTIONS: Array[int] = [0, 60, 120, 144, 240]
 var mouse_sensitivity: float = 1.0
 var scope_sens_mult: float = 0.55
 var fov: float = 75.0
+var crosshair_style: int = 1       # 0=A型十字, 1=B型CF圆环, 2=C型T字顶部缺口
 var crosshair_color_idx: int = 0
 var crosshair_size: float = 10.0
 var crosshair_thickness: float = 2.0
 var crosshair_dot: bool = false
+var crosshair_outline: bool = true # 默认开启 1px 深色描边，明亮地图绝不发虚
 var crosshair_dynamic: bool = true
 
 # === 画面与性能 ===
@@ -74,10 +83,12 @@ func load_settings() -> void:
 	mouse_sensitivity = clampf(float(cfg.get_value("controls", "mouse_sensitivity", 1.0)), 0.15, 5.0)
 	scope_sens_mult = clampf(float(cfg.get_value("controls", "scope_sens_mult", 0.55)), 0.1, 1.5)
 	fov = clampf(float(cfg.get_value("controls", "fov", 75.0)), 75.0, 110.0)
+	crosshair_style = clampi(int(cfg.get_value("controls", "crosshair_style", 1)), 0, CROSSHAIR_STYLES.size() - 1)
 	crosshair_color_idx = clampi(int(cfg.get_value("controls", "crosshair_color_idx", 0)), 0, CROSSHAIR_COLORS.size() - 1)
 	crosshair_size = clampf(float(cfg.get_value("controls", "crosshair_size", 10.0)), 4.0, 22.0)
 	crosshair_thickness = clampf(float(cfg.get_value("controls", "crosshair_thickness", 2.0)), 1.0, 5.0)
 	crosshair_dot = bool(cfg.get_value("controls", "crosshair_dot", false))
+	crosshair_outline = bool(cfg.get_value("controls", "crosshair_outline", true))
 	crosshair_dynamic = bool(cfg.get_value("controls", "crosshair_dynamic", true))
 
 	window_mode = clampi(int(cfg.get_value("video", "window_mode", 0)), 0, 2)
@@ -105,10 +116,12 @@ func save_settings() -> void:
 	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
 	cfg.set_value("controls", "scope_sens_mult", scope_sens_mult)
 	cfg.set_value("controls", "fov", fov)
+	cfg.set_value("controls", "crosshair_style", crosshair_style)
 	cfg.set_value("controls", "crosshair_color_idx", crosshair_color_idx)
 	cfg.set_value("controls", "crosshair_size", crosshair_size)
 	cfg.set_value("controls", "crosshair_thickness", crosshair_thickness)
 	cfg.set_value("controls", "crosshair_dot", crosshair_dot)
+	cfg.set_value("controls", "crosshair_outline", crosshair_outline)
 	cfg.set_value("controls", "crosshair_dynamic", crosshair_dynamic)
 
 	cfg.set_value("video", "window_mode", window_mode)
@@ -137,10 +150,12 @@ func reset_defaults() -> void:
 	mouse_sensitivity = 1.0
 	scope_sens_mult = 0.55
 	fov = 75.0
+	crosshair_style = 1
 	crosshair_color_idx = 0
 	crosshair_size = 10.0
 	crosshair_thickness = 2.0
 	crosshair_dot = false
+	crosshair_outline = true
 	crosshair_dynamic = true
 	window_mode = 0
 	resolution_idx = 0

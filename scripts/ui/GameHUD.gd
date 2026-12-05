@@ -11,6 +11,8 @@ const KILL_FEED_MAX: int = 5
 const KILL_FEED_TTL: float = 5.5
 const RADAR_RANGE_M: float = 55.0
 
+@onready var top_left_radar: Control = $TopLeftRadar
+@onready var top_center: Control = $TopCenter
 @onready var radar_canvas: Control = %RadarCanvas
 @onready var fps_lbl: Label = %FpsLabel
 @onready var score_blue_lbl: Label = %ScoreBlue
@@ -64,11 +66,31 @@ var _is_paused: bool = false
 var _kill_streak: int = 0             # 本条命累计连杀数（1~5，死亡清零）
 var _badge_tween: Tween = null
 var _kill_sfx_player: AudioStreamPlayer = null
+var _crosshair_canvas: Control = null # CF 经典 A/B/C 型自绘准星画布（带 1px 深色描边）
+var _current_ch_gap: float = 6.0      # 当前动态扩散像素间距
 
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
+	_setup_cf_crosshair_canvas()
 	radar_canvas.draw.connect(_on_radar_draw)
+
+	# 靶场训练场模式：自动隐藏顶部联机比分牌、右上角击杀播报条和空联机雷达，彻底消除与右侧压枪墙文字重叠！
+	if NetworkManager.is_training_range:
+		if top_center != null:
+			top_center.visible = false
+		if kill_feed_box != null:
+			kill_feed_box.visible = false
+		if top_left_radar != null:
+			top_left_radar.visible = false
+		if fps_lbl != null:
+			fps_lbl.anchor_left = 1.0
+			fps_lbl.anchor_right = 1.0
+			fps_lbl.offset_left = -108.0
+			fps_lbl.offset_top = 14.0
+			fps_lbl.offset_right = -16.0
+			fps_lbl.offset_bottom = 34.0
+			fps_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	# 专属击杀/爆头冰晶音效播放器（2D 立体声直出，不受 3D 距离衰减）
 	_kill_sfx_player = AudioStreamPlayer.new()
@@ -165,19 +187,28 @@ func _open_ingame_settings() -> void:
 		_settings_popup.visible = true
 
 
-## 实时应用 SettingsManager 中的准星颜色/粗细/中心点与 FPS 显示开关
+## 创建 CF 经典三套准星的高清自绘层（替代旧 5 块 ColorRect，完美支持圆环 + 1px 深色描边）
+func _setup_cf_crosshair_canvas() -> void:
+	for rect in [ch_top, ch_bottom, ch_left, ch_right, ch_dot]:
+		if rect != null:
+			rect.visible = false
+
+	_crosshair_canvas = Control.new()
+	_crosshair_canvas.name = "CfCrosshairCanvas"
+	_crosshair_canvas.position = Vector2(-100.0, -100.0)
+	_crosshair_canvas.size = Vector2(200.0, 200.0)
+	_crosshair_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_crosshair_canvas.draw.connect(_on_crosshair_draw)
+	crosshair_root.add_child(_crosshair_canvas)
+
+
+## 实时应用 SettingsManager 中的准星样式/颜色/粗细/描边与 FPS 显示开关
 func _apply_crosshair_and_fps_settings() -> void:
 	if SettingsManager == null:
 		return
-	var col: Color = SettingsManager.get_crosshair_color()
-	for rect in [ch_top, ch_bottom, ch_left, ch_right, ch_dot]:
-		if rect != null:
-			rect.color = col
-	if ch_dot != null:
-		ch_dot.visible = SettingsManager.crosshair_dot
 	if fps_lbl != null:
 		fps_lbl.visible = SettingsManager.show_fps
-	_update_crosshair_gap(8.0)
+	_update_crosshair_gap(_current_ch_gap)
 
 
 ## 接收本地玩家状态快照，刷新全透明极简 HUD
@@ -222,8 +253,11 @@ func _on_player_hud_state(state: Dictionary) -> void:
 		w_short += "·消音" if silenced else ""
 	if reloading:
 		w_short += "·换弹"
-	var kick_tag: String = "E:飞踢" if kick_cd <= 0.05 else ("E:%.0fs" % ceilf(kick_cd))
-	mini_status_lbl.text = "%s · F:检视 · %s" % [w_short, kick_tag]
+	if NetworkManager.is_training_range:
+		mini_status_lbl.text = "%s · B:控台 · F:检视" % w_short
+	else:
+		var kick_tag: String = "E:飞踢" if kick_cd <= 0.05 else ("E:%.0fs" % ceilf(kick_cd))
+		mini_status_lbl.text = "%s · F:检视 · %s" % [w_short, kick_tag]
 
 	# 正圆 AWP 开镜遮罩 + 极简 1x/2x 倍率标
 	scope_overlay.visible = alive and (scope_lv > 0)
@@ -239,20 +273,70 @@ func _on_player_hud_state(state: Dictionary) -> void:
 
 
 func _update_crosshair_gap(gap: float) -> void:
-	var dyn: bool = SettingsManager.crosshair_dynamic if SettingsManager != null else true
-	var g: float = clampf(gap, 4.0, 46.0) if dyn else 6.0
-	var length: float = SettingsManager.crosshair_size if SettingsManager != null else 10.0
-	var thick: float = SettingsManager.crosshair_thickness if SettingsManager != null else 2.0
-	var half_t: float = thick * 0.5
+	_current_ch_gap = clampf(gap, 4.0, 44.0)
+	if _crosshair_canvas != null:
+		_crosshair_canvas.queue_redraw()
 
-	ch_top.position = Vector2(-half_t, -g - length)
-	ch_top.size = Vector2(thick, length)
-	ch_bottom.position = Vector2(-half_t, g)
-	ch_bottom.size = Vector2(thick, length)
-	ch_left.position = Vector2(-g - length, -half_t)
-	ch_left.size = Vector2(length, thick)
-	ch_right.position = Vector2(g, -half_t)
-	ch_right.size = Vector2(length, thick)
+
+## 绘制 CF 经典 A/B/C 三型准星（自适应 1080p/2K 分辨率缩放 + 默认 1px 深色描边，任何屏幕都锐利不发虚）
+func _on_crosshair_draw() -> void:
+	if _crosshair_canvas == null:
+		return
+	var c: Vector2 = _crosshair_canvas.size * 0.5
+	var ui_scale: float = clampf(get_viewport_rect().size.y / 900.0, 0.90, 1.80)
+	var style: int = SettingsManager.crosshair_style if SettingsManager != null else 1
+	var col: Color = SettingsManager.get_crosshair_color() if SettingsManager != null else Color(0.18, 1.0, 0.38, 0.98)
+	var raw_len: float = SettingsManager.crosshair_size if SettingsManager != null else 10.0
+	var raw_thick: float = SettingsManager.crosshair_thickness if SettingsManager != null else 2.0
+	# 保底可读尺寸并按屏幕垂直分辨率等比放大，解决 2K/4K 屏下 C 型缺口准星过细发虚问题
+	var length: float = maxf(6.0, raw_len) * ui_scale
+	var thick: float = maxf(1.6, raw_thick) * ui_scale
+	var show_dot: bool = SettingsManager.crosshair_dot if SettingsManager != null else false
+	var show_outline: bool = SettingsManager.crosshair_outline if SettingsManager != null else true
+	var dyn: bool = SettingsManager.crosshair_dynamic if SettingsManager != null else true
+
+	var g: float = (_current_ch_gap if dyn else 6.0) * ui_scale
+	var half_t: float = thick * 0.5
+	var outline_px: float = maxf(1.0, round(ui_scale))
+	var outline_col := Color(0.02, 0.04, 0.08, 0.94)
+
+	if style == 1:
+		# === B 型：CF 经典圆环 + 外侧四向短十字 + 精准中心点 ===
+		var ring_r: float = clampf(g + length * 0.45, 9.0 * ui_scale, 36.0 * ui_scale)
+		var ring_w: float = maxf(1.6 * ui_scale, thick * 0.85)
+		if show_outline:
+			_crosshair_canvas.draw_arc(c, ring_r, 0.0, TAU, 56, outline_col, ring_w + outline_px * 2.1, true)
+		_crosshair_canvas.draw_arc(c, ring_r, 0.0, TAU, 56, col, ring_w, true)
+
+		# 圆环外围四向精悍刻度线
+		var tick_len: float = maxf(4.5 * ui_scale, length * 0.58)
+		var tick_start: float = ring_r + 1.0 * ui_scale
+		_draw_ch_rect(Rect2(c.x - half_t, c.y - tick_start - tick_len, thick, tick_len), col, show_outline, outline_col, outline_px)
+		_draw_ch_rect(Rect2(c.x - half_t, c.y + tick_start, thick, tick_len), col, show_outline, outline_col, outline_px)
+		_draw_ch_rect(Rect2(c.x - tick_start - tick_len, c.y - half_t, tick_len, thick), col, show_outline, outline_col, outline_px)
+		_draw_ch_rect(Rect2(c.x + tick_start, c.y - half_t, tick_len, thick), col, show_outline, outline_col, outline_px)
+
+		# B 型自带中心锁头锚点（勾选“中心瞄准点”时略放大）
+		var dot_sz: float = (thick + 1.4 * ui_scale) if show_dot else maxf(2.2 * ui_scale, thick)
+		_draw_ch_rect(Rect2(c.x - dot_sz * 0.5, c.y - dot_sz * 0.5, dot_sz, dot_sz), col, show_outline, outline_col, outline_px)
+	else:
+		# === A 型（经典十字）与 C 型（T 型顶部缺口，瞄头不遮挡）===
+		if style == 0:
+			_draw_ch_rect(Rect2(c.x - half_t, c.y - g - length, thick, length), col, show_outline, outline_col, outline_px)
+		_draw_ch_rect(Rect2(c.x - half_t, c.y + g, thick, length), col, show_outline, outline_col, outline_px)
+		_draw_ch_rect(Rect2(c.x - g - length, c.y - half_t, length, thick), col, show_outline, outline_col, outline_px)
+		_draw_ch_rect(Rect2(c.x + g, c.y - half_t, length, thick), col, show_outline, outline_col, outline_px)
+
+		if show_dot:
+			var dot_sz: float = maxf(2.4 * ui_scale, thick + 0.8 * ui_scale)
+			_draw_ch_rect(Rect2(c.x - dot_sz * 0.5, c.y - dot_sz * 0.5, dot_sz, dot_sz), col, show_outline, outline_col, outline_px)
+
+
+## 绘制带 1px 深色描边的锐利准星矩形条
+func _draw_ch_rect(rect: Rect2, col: Color, with_outline: bool, outline_col: Color, outline_px: float = 1.0) -> void:
+	if with_outline:
+		_crosshair_canvas.draw_rect(rect.grow(outline_px), outline_col, true)
+	_crosshair_canvas.draw_rect(rect, col, true)
 
 
 func _refresh_match_header() -> void:
@@ -294,6 +378,10 @@ func _on_kill_feed(entry: Dictionary) -> void:
 		show_kill_badge(w_id, _kill_streak, is_hs, w_label)
 	elif victim_id == my_id:
 		_kill_streak = 0
+
+	# 靶场训练场隐藏右上角击杀播报条（只保留屏幕中下三玖徽章 + 递进冰晶音效，不与压枪墙重叠）
+	if NetworkManager.is_training_range:
+		return
 
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()

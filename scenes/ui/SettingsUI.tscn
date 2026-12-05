@@ -29,7 +29,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Card" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(640, 470)
+custom_minimum_size = Vector2(660, 520)
 layout_mode = 2
 
 [node name="VBox" type="VBoxContainer" parent="Center/Card"]
@@ -121,6 +121,19 @@ layout_mode = 2
 text = "75°"
 horizontal_alignment = 2
 
+[node name="R3b" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R3b"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "准星样式 (CF 风格)"
+
+[node name="ChStyleOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/操作与准星/R3b"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
 [node name="R4" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
 layout_mode = 2
 
@@ -184,18 +197,24 @@ horizontal_alignment = 2
 
 [node name="R7" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
 layout_mode = 2
-theme_override_constants/separation = 24
+theme_override_constants/separation = 16
 
 [node name="ChDotChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "显示中心瞄准点"
+text = "中心瞄准点"
+
+[node name="ChOutlineChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "1px 深色描边"
 
 [node name="ChDynChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
 unique_name_in_owner = true
 layout_mode = 2
 button_pressed = true
-text = "动态移动扩散准星"
+text = "动态移动扩散"
 
 [node name="画面与性能" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
 visible = false

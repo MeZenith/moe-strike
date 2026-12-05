@@ -67,6 +67,8 @@ var _weapon_bone_attach: BoneAttachment3D = null
 var _weapon_mount: Node3D = null
 var _held_weapon_node: Node3D = null
 var _held_weapon_id: String = ""
+var _showcase_weapon_pos_offset: Vector3 = Vector3.ZERO   # 大厅看板专属挂点偏移（避免挡住下巴和嘴角）
+var _showcase_weapon_rot_offset: Vector3 = Vector3.ZERO   # 大厅看板专属倾角偏移（度）
 var _is_local: bool = false
 var _is_dead: bool = false
 var _override_timer: float = 0.0
@@ -210,7 +212,18 @@ func _setup_hand_weapon_mount(skel: Skeleton3D) -> void:
 
 	_weapon_mount = Node3D.new()
 	_weapon_mount.name = "WeaponMount"
+	_weapon_mount.position = _showcase_weapon_pos_offset
+	_weapon_mount.rotation_degrees = _showcase_weapon_rot_offset
 	_weapon_bone_attach.add_child(_weapon_mount)
+
+
+## 为主界面展示台设置额外的枪械挂点偏移与倾角（不影响局内 BOT 正常瞄准高度）
+func set_showcase_weapon_offset(pos_offset: Vector3, rot_deg_offset: Vector3) -> void:
+	_showcase_weapon_pos_offset = pos_offset
+	_showcase_weapon_rot_offset = rot_deg_offset
+	if _weapon_mount != null and is_instance_valid(_weapon_mount):
+		_weapon_mount.position = _showcase_weapon_pos_offset
+		_weapon_mount.rotation_degrees = _showcase_weapon_rot_offset
 
 
 ## 为第三人称角色 / 主界面美少女切换手里端着的武器（支持三玖自制痛枪与原版武器实时替换）

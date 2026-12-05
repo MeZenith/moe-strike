@@ -8,6 +8,7 @@ extends CharacterBody3D
 ## - 多人网络状态同步（位置、俯仰/偏航角、当前武器、动作状态）与分区受击盒（Head/Chest/Limb）
 
 signal hud_state_changed(state: Dictionary)
+signal weapon_fired(weapon_id: String)
 
 const STAND_HEIGHT: float = 1.70
 const CROUCH_HEIGHT: float = 1.15
@@ -57,6 +58,7 @@ var _respawn_left: float = 0.0
 var _recoil_pitch: float = 0.0
 var _recoil_yaw: float = 0.0
 var _spray_count: int = 0
+var _spray_decay_timer: float = 0.0     # 停火后平滑衰减连发计数（保证单点第一发零惩罚）
 var _step_distance: float = 0.0
 var _sync_accum: float = 0.0
 var _hud_accum: float = 0.0
@@ -168,6 +170,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if scope_level == 0 and not is_reloading and view_model.has_method("play_inspect"):
 			view_model.play_inspect()
 	elif event.is_action_pressed("flying_kick"):
+		# 靶场训练场里靠近实景武器桌时，优先按 E 换枪，避免一脚踢飞武器桌！
+		if NetworkManager.is_training_range:
+			var range_ctrl := get_tree().root.find_child("RangeWorld", true, false)
+			if range_ctrl != null and range_ctrl.has_method("try_interact_weapon_table") and range_ctrl.try_interact_weapon_table(self):
+				get_viewport().set_input_as_handled()
+				return
 		# E 键奥特飞踢彩蛋（爆头一击必杀）
 		_try_flying_kick()
 
@@ -237,11 +245,15 @@ func _process_local_player(delta: float) -> void:
 		if _reload_timer <= 0.0:
 			_finish_reload()
 
-	# 后坐力视角平滑回正
-	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 9.0))
-	_recoil_yaw = lerpf(_recoil_yaw, 0.0, minf(1.0, delta * 9.0))
-	if _fire_cd <= 0.0:
+	# 后坐力视角平滑回正（单点停火后迅速回正，方便高频急停爆头）
+	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 10.5))
+	_recoil_yaw = lerpf(_recoil_yaw, 0.0, minf(1.0, delta * 10.5))
+	# 连发计数按时间恢复：全自动连发期间不误衰减；松手停火后快速清零，保证单点第一发零惩罚
+	if _spray_decay_timer > 0.0:
+		_spray_decay_timer -= delta
+	elif _spray_count > 0:
 		_spray_count = maxi(0, _spray_count - 1)
+		_spray_decay_timer = 0.045
 
 	# 蹲下状态与身高/受击盒平滑调整
 	_is_crouching = Input.is_action_pressed("crouch")
@@ -294,10 +306,14 @@ func _process_local_player(delta: float) -> void:
 	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 18.0))
 	head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
 
-	# 动态准星扩散像素估算
-	var base_sp: float = float(w.get("spread_base", 1.0))
-	var dyn_sp: float = base_sp + horiz_speed * 1.4 + float(_spray_count) * 1.8 + (6.0 if not is_on_floor() else 0.0)
-	current_spread_px = clampf(dyn_sp * 3.2, 4.0, 56.0)
+	# 动态准星扩散像素估算（直观反映真实 CS1.6 精度：静止紧缩、蹲姿更紧、跑动与第 4 发后张开）
+	var base_sp: float = float(w.get("spread_base", 0.2))
+	var crouch_ui_mult: float = 0.72 if (_is_crouching and is_on_floor()) else 1.0
+	var move_ui: float = (horiz_speed * 1.85) if horiz_speed > 0.6 else 0.0
+	var spray_ui: float = float(_spray_count) * (0.65 if _spray_count < 3 else 1.45)
+	var air_ui: float = 8.0 if not is_on_floor() else 0.0
+	var dyn_sp: float = (1.6 + base_sp * 2.0 + move_ui + spray_ui + air_ui) * crouch_ui_mult
+	current_spread_px = clampf(dyn_sp * 2.5, 4.0, 48.0)
 
 	# 驱动第一人称枪模摆动与第三人称 VRM 动画
 	if view_model.has_method("update_sway"):
@@ -351,6 +367,8 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	current_weapon_id = weapon_id
 	is_reloading = false
 	scope_level = 0
+	_spray_count = 0
+	_spray_decay_timer = 0.0
 	_fire_cd = 0.28   # 切枪出枪短暂硬直
 
 	if view_model.has_method("equip_weapon"):
@@ -373,12 +391,17 @@ func _execute_primary_fire() -> void:
 			return
 		ammo_in_mag[current_weapon_id] = mag - 1
 
-	_fire_cd = float(w.get("fire_rate", 0.1))
-	_spray_count = mini(_spray_count + 1, 15)
+	var fire_rate: float = float(w.get("fire_rate", 0.1))
+	_fire_cd = fire_rate
 
-	# 计算带移动/空中/连发散布的射击方向（AWM 开镜即瞬镜精准，不开镜腰射极大散布）
-	var shoot_dir: Vector3 = _calc_spread_direction(w)
+	# 【关键修复】先用当前的 _spray_count 计算本次弹道方向，开火后再 +1，彻底杜绝首发误吃连发惩罚！
+	var shot_index: int = _spray_count
+	var shoot_dir: Vector3 = _calc_spread_direction(w, shot_index)
 	var origin: Vector3 = camera.global_position
+
+	# 开火后再递增连发计数，并重置恢复计时器（停火超过射速间隔 + 0.16s 后快速回零）
+	_spray_count = mini(_spray_count + 1, 29)
+	_spray_decay_timer = fire_rate + 0.16
 
 	# 播放本地第一人称开火动画与声音
 	if view_model.has_method("play_fire"):
@@ -386,15 +409,28 @@ func _execute_primary_fire() -> void:
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("fire")
 
-	# 叠加真实后坐力上抬与轻微左右晃动
-	var r_pitch: float = float(w.get("recoil_pitch", 0.012))
-	var r_yaw: float = float(w.get("recoil_yaw", 0.004))
-	_recoil_pitch = minf(_recoil_pitch + r_pitch * (1.0 + float(_spray_count) * 0.08), 0.24)
-	yaw += randf_range(-r_yaw, r_yaw)
+	# 叠加真实后坐力上抬与可控压枪偏摆（蹲姿享有 0.78 倍后坐力减免！）
+	var crouch_recoil_mult: float = 0.78 if (_is_crouching and is_on_floor()) else 1.0
+	var r_pitch: float = float(w.get("recoil_pitch", 0.012)) * crouch_recoil_mult
+	var r_yaw: float = float(w.get("recoil_yaw", 0.004)) * crouch_recoil_mult
+	# 前 3 发轻抬不飘，第 4 发开始进入饱满连发压枪节奏
+	var pitch_scale: float = 0.78 if shot_index < 3 else (1.0 + minf(float(shot_index - 2) * 0.06, 0.55))
+	_recoil_pitch = minf(_recoil_pitch + r_pitch * pitch_scale, 0.22 * crouch_recoil_mult)
+	# 水平视角晃动跟随压枪曲线方向（不再无序乱甩）
+	var pattern: Array = w.get("spray_pattern", [])
+	if pattern.size() > 0 and shot_index >= 3:
+		var idx: int = mini(shot_index, pattern.size() - 1)
+		var prev_idx: int = mini(shot_index - 1, pattern.size() - 1)
+		var dx_deg: float = (pattern[idx] as Vector2).x - (pattern[prev_idx] as Vector2).x
+		yaw -= deg_to_rad(dx_deg * 0.45 * crouch_recoil_mult)
+	else:
+		yaw += randf_range(-r_yaw * 0.35, r_yaw * 0.35)
 	rotation.y = yaw
 
 	# 向权威服务端提交开火判定！
 	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, scope_level > 0)
+	if not is_melee:
+		weapon_fired.emit(current_weapon_id)
 
 	# AWP 开枪后自动拉栓退镜（经典 CS1.6 瞬镜/甩狙手感）
 	if current_weapon_id == "awp" and scope_level > 0:
@@ -426,26 +462,63 @@ func _handle_alt_fire() -> void:
 		GameManager.server_request_fire.rpc_id(1, camera.global_position, -camera.global_transform.basis.z, "knife", true, false)
 
 
-func _calc_spread_direction(w: Dictionary) -> Vector3:
+## 计算真实 CS 1.6 弹道与散布方向：
+## 1. 静止/急停首发 0 连发惩罚（AK 0.16° / M4 0.12°，35m 指哪打哪稳中头）
+## 2. 蹲姿静止散布额外 × 0.65，蹲姿连发压枪曲线幅度 × 0.78
+## 3. 前 3 发极低散布适合短点爆头；第 4 发起按武器经典上扬+左右压枪曲线落点，拒绝全屏随机乱飞
+func _calc_spread_direction(w: Dictionary, shot_index: int = 0) -> Vector3:
 	var forward: Vector3 = -camera.global_transform.basis.z
 	if String(w.get("category", "")) == "melee":
 		return forward.normalized()
 
 	var horiz_spd := Vector2(velocity.x, velocity.z).length()
-	var spread_deg: float = float(w.get("spread_base", 0.5))
-	if current_weapon_id == "awp" and scope_level > 0 and horiz_spd < 0.8 and is_on_floor():
-		# AWP 急停开镜（含瞬镜）几乎指哪打哪！
-		spread_deg = 0.05
-	else:
-		if horiz_spd > 0.7:
-			spread_deg += float(w.get("spread_move", 2.5)) * clampf(horiz_spd / 5.5, 0.2, 1.4)
-		if not is_on_floor():
-			spread_deg += float(w.get("spread_air", 7.0))
-		spread_deg += float(_spray_count) * 0.28
+	var on_floor_now: bool = is_on_floor()
+	var is_still: bool = on_floor_now and horiz_spd < 0.7
+	var crouch_spread_mult: float = 0.65 if (_is_crouching and is_still) else 1.0
+	var crouch_pattern_mult: float = 0.78 if (_is_crouching and on_floor_now) else 1.0
 
-	var rad := deg_to_rad(spread_deg)
+	var spread_deg: float = float(w.get("spread_base", 0.16)) * crouch_spread_mult
+	var pattern_x_deg: float = 0.0
+	var pattern_y_deg: float = 0.0
+
+	if current_weapon_id == "awp" and scope_level > 0 and is_still:
+		# AWP 急停开镜（含瞬镜）几乎指哪打哪！
+		spread_deg = 0.04 * crouch_spread_mult
+	else:
+		# 1. 跑动/空中散布惩罚（急停或蹲下即可消除）
+		if horiz_spd >= 0.7:
+			spread_deg += float(w.get("spread_move", 3.0)) * clampf(horiz_spd / 5.5, 0.25, 1.35)
+		if not on_floor_now:
+			spread_deg += float(w.get("spread_air", 8.0))
+
+		# 2. 前 3 发保持极低随机散布；第 4 发开始按经典压枪曲线上扬 + 左右可控摆动
+		if shot_index == 0:
+			pass   # 第一发零连发惩罚！
+		elif shot_index == 1:
+			spread_deg += 0.07 * crouch_spread_mult
+		elif shot_index == 2:
+			spread_deg += 0.15 * crouch_spread_mult
+		else:
+			# 连发小幅随机抖动（可控范围，绝不全屏乱飞）
+			spread_deg += minf(0.24 + float(shot_index - 3) * 0.045, 0.62) * crouch_pattern_mult
+
+		# 读取武器专属压枪曲线（相对当前准星的偏移量）
+		var pattern: Array = w.get("spray_pattern", [])
+		if pattern.size() > 0 and shot_index > 0:
+			var p_idx: int = mini(shot_index, pattern.size() - 1)
+			var pt: Vector2 = pattern[p_idx]
+			pattern_x_deg = pt.x * crouch_pattern_mult
+			pattern_y_deg = pt.y * crouch_pattern_mult
+
+	# 在均匀圆盘内随机采样散布，避免方形四角误差偏大
+	var spread_rad := deg_to_rad(spread_deg)
+	var angle := randf() * TAU
+	var radius := sqrt(randf()) * spread_rad
+	var total_x_rad := deg_to_rad(pattern_x_deg) + cos(angle) * radius
+	var total_y_rad := deg_to_rad(pattern_y_deg) + sin(angle) * radius
+
 	var basis_cam := camera.global_transform.basis
-	var offset: Vector3 = basis_cam.x * randf_range(-rad, rad) + basis_cam.y * randf_range(-rad, rad)
+	var offset: Vector3 = basis_cam.x * tan(total_x_rad) + basis_cam.y * tan(total_y_rad)
 	return (forward + offset).normalized()
 
 

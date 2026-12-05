@@ -55,11 +55,21 @@ const WEAPONS := {
 		"reload_time": 2.5,
 		"move_speed": 5.61,      # 持枪移动速度 m/s（CS1.6 221 u/s）
 		"scoped_speed": 0.0,     # 无瞄准镜
-		"recoil_pitch": 0.016,   # 每发垂直后坐（弧度）
-		"recoil_yaw": 0.006,     # 每发水平后坐（弧度）
-		"spread_base": 1.2,      # 站立基础散布（度）
-		"spread_move": 3.0,      # 移动附加散布（度）
-		"spread_air": 8.0,       # 空中散布（度）
+		"recoil_pitch": 0.015,   # 每发基础垂直后坐（弧度）
+		"recoil_yaw": 0.004,     # 每发基础水平抖动（弧度）
+		"spread_base": 0.16,     # 站立静止首发散布（度，真实 CS1.6 精度，35m 稳中头）
+		"spread_move": 3.4,      # 跑动附加散布（度，鼓励急停点射）
+		"spread_air": 8.5,       # 空中散布（度）
+		# 经典 CS1.6 AK-47 压枪弹道曲线（单位：度，x=左右偏移，y=垂直上扬）
+		# 前 3 发极稳适合爆头点射；第 4~8 发大幅上扬；第 9 发后进入经典「先右后左」T 字压枪节奏
+		"spray_pattern": [
+			Vector2(0.00, 0.00), Vector2(0.02, 0.22), Vector2(-0.02, 0.50),
+			Vector2(0.18, 1.15), Vector2(0.45, 1.95), Vector2(0.75, 2.75),
+			Vector2(1.05, 3.35), Vector2(1.20, 3.70), Vector2(0.85, 3.85),
+			Vector2(0.25, 3.90), Vector2(-0.45, 3.85), Vector2(-1.10, 3.80),
+			Vector2(-1.45, 3.75), Vector2(-1.05, 3.80), Vector2(-0.35, 3.85),
+			Vector2(0.45, 3.85), Vector2(1.10, 3.80), Vector2(1.30, 3.75),
+		],
 		"has_scope": false,
 		"has_silencer": false,
 		"v_model": MODEL_ROOT + "ak47/v_ak47.glb",
@@ -100,10 +110,19 @@ const WEAPONS := {
 		"move_speed": 5.84,      # 持枪移动速度 m/s（CS1.6 230 u/s）
 		"scoped_speed": 0.0,
 		"recoil_pitch": 0.011,
-		"recoil_yaw": 0.004,
-		"spread_base": 0.9,
-		"spread_move": 2.6,
+		"recoil_yaw": 0.003,
+		"spread_base": 0.12,     # 站立静止首发散布（度，M4 首发比 AK 更稳）
+		"spread_move": 2.8,
 		"spread_air": 7.5,
+		# 经典 CS1.6 M4A1 压枪弹道曲线（更柔和可控，前 3 发紧贴准星，第 4 发开始平滑上扬+微摆）
+		"spray_pattern": [
+			Vector2(0.00, 0.00), Vector2(-0.01, 0.16), Vector2(0.02, 0.38),
+			Vector2(-0.14, 0.85), Vector2(-0.35, 1.45), Vector2(-0.55, 2.05),
+			Vector2(-0.70, 2.55), Vector2(-0.45, 2.85), Vector2(0.05, 2.95),
+			Vector2(0.55, 2.95), Vector2(0.95, 2.90), Vector2(0.75, 2.85),
+			Vector2(0.20, 2.90), Vector2(-0.40, 2.90), Vector2(-0.85, 2.85),
+			Vector2(-0.55, 2.85), Vector2(0.05, 2.90), Vector2(0.55, 2.90),
+		],
 		"has_scope": false,
 		"has_silencer": true,     # 右键装/卸消音器
 		"v_model": MODEL_ROOT + "m4a1/v_m4a1.glb",

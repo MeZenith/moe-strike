@@ -100,6 +100,9 @@ func _process(delta: float) -> void:
 func set_preview_team(team: int) -> void:
 	_current_team = clampi(team, 0, 1)
 	if vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
+		# 大厅端枪待机：把右手枪械挂点沿局部 -X（世界下方）下移约 9.5cm 并前推 2.5cm、微压枪口，完整露脸且不蹭衣领！
+		if vrm_avatar.has_method("set_showcase_weapon_offset"):
+			vrm_avatar.set_showcase_weapon_offset(Vector3(-0.095, 0.015, 0.018), Vector3(0.0, 0.0, -13.0))
 		vrm_avatar.setup_avatar(_current_team, false, true)
 		vrm_avatar.rotation.y = PI
 		if vrm_avatar.has_method("equip_third_person_weapon"):
