@@ -11,12 +11,12 @@ const SAKURA_SHADER_PATH: String = "res://assets/shaders/sakura_weapon.gdshader"
 const ANIME_WEAPON_SCALE: float = 0.85
 
 ## 每把武器在摄像机前的实测校准位姿（pos 为偏移米，rot_y 为绕 Y 轴朝向校正度）
-## 说明：v_ak47 / v_m4a1 / v_awp 原导出模型在动画态下枪口指向 +X，绕 Y 转 +90° 后枪口笔直指向 -Z（正前方），
-## 且右手天然落在屏幕右侧；再沿 -Z 前推约 0.42m 即可稳稳端在相机前下方视野内！
+## 说明：v_ak47 / v_m4a1 / v_awp 绕 Y 转 -90° 后枪口笔直朝向正前方准星，枪托稳稳落在右下角；
+## 匕首原模型已朝向 -Z，保持 rot_y = 0° 即可。
 const WEAPON_TRANSFORMS: Dictionary = {
-	"ak47": {"pos": Vector3(0.02, -0.02, -0.48), "rot_y": 90.0},
-	"m4a1": {"pos": Vector3(0.02, -0.02, -0.46), "rot_y": 90.0},
-	"awp": {"pos": Vector3(0.02, -0.03, -0.45), "rot_y": 90.0},
+	"ak47": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0},
+	"m4a1": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0},
+	"awp": {"pos": Vector3(0.24, -0.03, -0.02), "rot_y": -90.0},
 	"knife": {"pos": Vector3(0.0, -0.02, -0.08), "rot_y": 0.0},
 }
 
@@ -169,8 +169,8 @@ func _apply_sakura_skin_state() -> void:
 
 			var orig: Material = mi.mesh.surface_get_material(s)
 			var mname: String = orig.resource_name.to_lower() if orig != null else ""
-			# 跳过原版手臂皮肤/手指/手套材质，让樱花粉涂装精准覆盖枪身和刀刃
-			if "hand" in mname or "glove" in mname or "sleeve" in mname or "skin" in mname or "finger" in mname or "thumb" in mname or "arm" in mname:
+			# 跳过原版手臂皮肤/手指/手套材质（精准用 view_skin 避免误杀 knifeskin.bmp 等武器贴图）
+			if "view_skin" in mname or "hand" in mname or "glove" in mname or "sleeve" in mname or "finger" in mname or "thumb" in mname or "arm" in mname:
 				mi.set_surface_override_material(s, null)
 				continue
 
