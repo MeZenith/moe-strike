@@ -98,8 +98,8 @@ func _process(delta: float) -> void:
 		_override_timer = maxf(0.0, _override_timer - delta)
 
 
-## 初始化角色外观与动画库（由 PlayerController.setup_player 调用）
-func setup_avatar(team: int, is_local_player: bool) -> void:
+## 初始化角色外观与动画库（enable_mixamo=false 时保持 VRM 原生自然优雅站姿，适合 3D 主界面看板）
+func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true) -> void:
 	_ensure_pivot()
 	_is_local = is_local_player
 	_is_dead = false
@@ -140,11 +140,38 @@ func setup_avatar(team: int, is_local_player: bool) -> void:
 			if mi != null:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 
-	# 4. 查找人形骨架并装填重定向后的 Mixamo 18 动作库
+	# 4. 查找人形骨架：战局中装填 Mixamo 18 动作，主界面看板模式保持自然优雅 A-Pose 站姿防拧骨
 	var skels := _avatar_root.find_children("*", "Skeleton3D", true, false)
 	if not skels.is_empty():
 		_skeleton = skels[0] as Skeleton3D
-		_setup_mixamo_animations(_skeleton)
+		if enable_mixamo:
+			_setup_mixamo_animations(_skeleton)
+		else:
+			_apply_natural_showcase_pose(_skeleton)
+
+
+## 3D 主界面专属：将 VRM 默认 T-Pose 双臂沿身体两侧自然轻垂（自动换算全局轴，绝不拧骨或前伸！）
+func _apply_natural_showcase_pose(skel: Skeleton3D) -> void:
+	if skel == null:
+		return
+	# 把模型空间的“前后轴 (0,0,1)”投影到每根肩/臂骨的局部空间，精准向下垂落 68°
+	var targets := [
+		["LeftUpperArm", -68.0],
+		["RightUpperArm", 68.0],
+		["LeftLowerArm", -8.0],
+		["RightLowerArm", 8.0],
+	]
+	for item in targets:
+		var bname: String = item[0]
+		var deg: float = float(item[1])
+		var idx: int = skel.find_bone(bname)
+		if idx < 0:
+			continue
+		var global_rest_basis: Basis = skel.get_bone_global_rest(idx).basis
+		var local_z_axis: Vector3 = (global_rest_basis.inverse() * Vector3(0.0, 0.0, 1.0)).normalized()
+		var rest_q: Quaternion = skel.get_bone_rest(idx).basis.get_rotation_quaternion()
+		var delta_q := Quaternion(local_z_axis, deg_to_rad(deg))
+		skel.set_bone_pose_rotation(idx, rest_q * delta_q)
 
 
 ## 运行时通过 GLTFDocument 动态加载外置 .vrm（支持后续玩家自己往目录丢 VRM 皮肤！）

@@ -1,0 +1,221 @@
+extends Node
+## 游戏设置管理器（Autoload 单例：SettingsManager）
+##
+## 作用：统一管理操作灵敏度、视野 FOV、准星外观、画面窗口/帧率、各类音量及玩家资料，
+##       自动持久化读写到本地 `user://settings.cfg`，并通过 settings_changed 信号通知全游戏实时生效！
+## 对外主要信号：settings_changed
+## 对外主要方法：save_settings(), load_settings(), apply_video_and_audio(), reset_defaults()
+
+signal settings_changed
+
+const SETTINGS_PATH: String = "user://settings.cfg"
+const BASE_MOUSE_RAD: float = 0.0022   # 灵敏度 = 1.0 时每像素对应的弧度
+
+const CROSSHAIR_COLORS: Array[Dictionary] = [
+	{"name": "霓虹青绿", "color": Color(0.22, 0.96, 0.72, 0.96)},
+	{"name": "蔚蓝天青", "color": Color(0.22, 0.82, 1.0, 0.96)},
+	{"name": "樱花萌粉", "color": Color(1.0, 0.45, 0.78, 0.96)},
+	{"name": "纯净亮白", "color": Color(1.0, 1.0, 1.0, 0.96)},
+	{"name": "战术明黄", "color": Color(1.0, 0.90, 0.25, 0.96)},
+]
+
+const RESOLUTIONS: Array[Vector2i] = [
+	Vector2i(1280, 720),
+	Vector2i(1600, 900),
+	Vector2i(1920, 1080),
+	Vector2i(2560, 1440),
+]
+
+const FPS_OPTIONS: Array[int] = [0, 60, 120, 144, 240]
+
+# === 操作与准星 ===
+var mouse_sensitivity: float = 1.0
+var scope_sens_mult: float = 0.55
+var fov: float = 75.0
+var crosshair_color_idx: int = 0
+var crosshair_size: float = 10.0
+var crosshair_thickness: float = 2.0
+var crosshair_dot: bool = false
+var crosshair_dynamic: bool = true
+
+# === 画面与性能 ===
+var window_mode: int = 0       # 0=窗口, 1=无边框全屏, 2=独占全屏
+var resolution_idx: int = 0    # 对应 RESOLUTIONS 下标
+var vsync: bool = true
+var fps_limit_idx: int = 0     # 对应 FPS_OPTIONS 下标（0=不限制）
+var show_fps: bool = true
+
+# === 音频（0.0 ~ 1.0 线性比例）===
+var master_volume: float = 0.85
+var sfx_volume: float = 0.85
+var hit_volume: float = 0.90
+var ui_volume: float = 0.80
+
+# === 个人资料与上次联机记忆 ===
+var player_name: String = ""
+var last_ip: String = "127.0.0.1"
+var last_port: int = 27015
+var preferred_team: int = 0
+
+
+func _ready() -> void:
+	load_settings()
+	apply_video_and_audio()
+
+
+## 从 user://settings.cfg 读取已保存的玩家设置（不存在时用默认值）
+func load_settings() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		if player_name.is_empty():
+			player_name = "阿罗娜小队_%02d" % (randi() % 90 + 10)
+		return
+
+	mouse_sensitivity = clampf(float(cfg.get_value("controls", "mouse_sensitivity", 1.0)), 0.15, 5.0)
+	scope_sens_mult = clampf(float(cfg.get_value("controls", "scope_sens_mult", 0.55)), 0.1, 1.5)
+	fov = clampf(float(cfg.get_value("controls", "fov", 75.0)), 75.0, 110.0)
+	crosshair_color_idx = clampi(int(cfg.get_value("controls", "crosshair_color_idx", 0)), 0, CROSSHAIR_COLORS.size() - 1)
+	crosshair_size = clampf(float(cfg.get_value("controls", "crosshair_size", 10.0)), 4.0, 22.0)
+	crosshair_thickness = clampf(float(cfg.get_value("controls", "crosshair_thickness", 2.0)), 1.0, 5.0)
+	crosshair_dot = bool(cfg.get_value("controls", "crosshair_dot", false))
+	crosshair_dynamic = bool(cfg.get_value("controls", "crosshair_dynamic", true))
+
+	window_mode = clampi(int(cfg.get_value("video", "window_mode", 0)), 0, 2)
+	resolution_idx = clampi(int(cfg.get_value("video", "resolution_idx", 0)), 0, RESOLUTIONS.size() - 1)
+	vsync = bool(cfg.get_value("video", "vsync", true))
+	fps_limit_idx = clampi(int(cfg.get_value("video", "fps_limit_idx", 0)), 0, FPS_OPTIONS.size() - 1)
+	show_fps = bool(cfg.get_value("video", "show_fps", true))
+
+	master_volume = clampf(float(cfg.get_value("audio", "master_volume", 0.85)), 0.0, 1.0)
+	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", 0.85)), 0.0, 1.0)
+	hit_volume = clampf(float(cfg.get_value("audio", "hit_volume", 0.90)), 0.0, 1.0)
+	ui_volume = clampf(float(cfg.get_value("audio", "ui_volume", 0.80)), 0.0, 1.0)
+
+	player_name = String(cfg.get_value("profile", "player_name", ""))
+	if player_name.is_empty():
+		player_name = "阿罗娜小队_%02d" % (randi() % 90 + 10)
+	last_ip = String(cfg.get_value("profile", "last_ip", "127.0.0.1"))
+	last_port = clampi(int(cfg.get_value("profile", "last_port", 27015)), 1, 65535)
+	preferred_team = clampi(int(cfg.get_value("profile", "preferred_team", 0)), 0, 1)
+
+
+## 保存全部设置到本地 user://settings.cfg，并立即应用生效
+func save_settings() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("controls", "mouse_sensitivity", mouse_sensitivity)
+	cfg.set_value("controls", "scope_sens_mult", scope_sens_mult)
+	cfg.set_value("controls", "fov", fov)
+	cfg.set_value("controls", "crosshair_color_idx", crosshair_color_idx)
+	cfg.set_value("controls", "crosshair_size", crosshair_size)
+	cfg.set_value("controls", "crosshair_thickness", crosshair_thickness)
+	cfg.set_value("controls", "crosshair_dot", crosshair_dot)
+	cfg.set_value("controls", "crosshair_dynamic", crosshair_dynamic)
+
+	cfg.set_value("video", "window_mode", window_mode)
+	cfg.set_value("video", "resolution_idx", resolution_idx)
+	cfg.set_value("video", "vsync", vsync)
+	cfg.set_value("video", "fps_limit_idx", fps_limit_idx)
+	cfg.set_value("video", "show_fps", show_fps)
+
+	cfg.set_value("audio", "master_volume", master_volume)
+	cfg.set_value("audio", "sfx_volume", sfx_volume)
+	cfg.set_value("audio", "hit_volume", hit_volume)
+	cfg.set_value("audio", "ui_volume", ui_volume)
+
+	cfg.set_value("profile", "player_name", player_name)
+	cfg.set_value("profile", "last_ip", last_ip)
+	cfg.set_value("profile", "last_port", last_port)
+	cfg.set_value("profile", "preferred_team", preferred_team)
+
+	cfg.save(SETTINGS_PATH)
+	apply_video_and_audio()
+	settings_changed.emit()
+
+
+## 恢复出厂推荐默认值并保存
+func reset_defaults() -> void:
+	mouse_sensitivity = 1.0
+	scope_sens_mult = 0.55
+	fov = 75.0
+	crosshair_color_idx = 0
+	crosshair_size = 10.0
+	crosshair_thickness = 2.0
+	crosshair_dot = false
+	crosshair_dynamic = true
+	window_mode = 0
+	resolution_idx = 0
+	vsync = true
+	fps_limit_idx = 0
+	show_fps = true
+	master_volume = 0.85
+	sfx_volume = 0.85
+	hit_volume = 0.90
+	ui_volume = 0.80
+	save_settings()
+
+
+## 立即把窗口模式、分辨率、VSync、帧率上限与主总线音量应用到引擎
+func apply_video_and_audio() -> void:
+	# 1. 主音频总线音量
+	var master_idx: int = AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		AudioServer.set_bus_mute(master_idx, master_volume <= 0.005)
+		AudioServer.set_bus_volume_db(master_idx, linear_to_db(maxf(master_volume, 0.001)))
+
+	# 2. 无头服务端模式跳过窗口/显示操作
+	if DisplayServer.get_name() == "headless":
+		return
+
+	# 帧率上限与垂直同步
+	Engine.max_fps = FPS_OPTIONS[clampi(fps_limit_idx, 0, FPS_OPTIONS.size() - 1)]
+	DisplayServer.window_set_vsync_mode(
+		DisplayServer.VSYNC_ENABLED if vsync else DisplayServer.VSYNC_DISABLED
+	)
+
+	# 仅在用户主动切换窗口模式或分辨率时改变窗口（避免命令行 --resolution 测试时被覆盖）
+	match window_mode:
+		1:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		2:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+		_:
+			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
+				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+## 显式应用分辨率（由设置面板切换分辨率下拉时调用）
+func apply_window_resolution() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if window_mode == 0:
+		var res: Vector2i = RESOLUTIONS[clampi(resolution_idx, 0, RESOLUTIONS.size() - 1)]
+		DisplayServer.window_set_size(res)
+
+
+## 计算当前开镜级别对应的鼠标弧度灵敏度
+func get_mouse_rad_per_px(scope_level: int = 0) -> float:
+	var base: float = BASE_MOUSE_RAD * mouse_sensitivity
+	if scope_level == 2:
+		return base * scope_sens_mult * 0.62
+	elif scope_level == 1:
+		return base * scope_sens_mult
+	return base
+
+
+## 获取当前选中的准星颜色
+func get_crosshair_color() -> Color:
+	return CROSSHAIR_COLORS[clampi(crosshair_color_idx, 0, CROSSHAIR_COLORS.size() - 1)]["color"]
+
+
+## 按设置比例折算枪械/战斗音效 dB 值
+func get_sfx_db(base_db: float = -4.0) -> float:
+	if sfx_volume <= 0.005:
+		return -80.0
+	return base_db + linear_to_db(sfx_volume)
+
+
+## 按设置比例折算爆头/受击反馈提示音 dB 值
+func get_hit_db(base_db: float = -2.0) -> float:
+	if hit_volume <= 0.005:
+		return -80.0
+	return base_db + linear_to_db(hit_volume)

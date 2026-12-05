@@ -87,6 +87,19 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
+[node name="FpsLabel" type="Label" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+offset_left = 16.0
+offset_top = 150.0
+offset_right = 144.0
+offset_bottom = 172.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.85, 0.96, 1, 0.85)
+theme_override_font_sizes/font_size = 12
+text = "FPS: 60"
+horizontal_alignment = 1
+
 [node name="TopCenter" type="CenterContainer" parent="."]
 layout_mode = 1
 anchors_preset = 10
@@ -339,6 +352,16 @@ offset_bottom = 1.0
 mouse_filter = 2
 color = Color(0.22, 0.96, 0.72, 0.95)
 
+[node name="ChDot" type="ColorRect" parent="CrosshairRoot"]
+unique_name_in_owner = true
+visible = false
+offset_left = -1.5
+offset_top = -1.5
+offset_right = 1.5
+offset_bottom = 1.5
+mouse_filter = 2
+color = Color(0.22, 0.96, 0.72, 0.95)
+
 [node name="HitMarker" type="Label" parent="."]
 unique_name_in_owner = true
 layout_mode = 1
@@ -521,6 +544,11 @@ horizontal_alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 text = "继续战斗"
+
+[node name="BtnSettings" type="Button" parent="PausePanel/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "游戏设置"
 
 [node name="BtnLobby" type="Button" parent="PausePanel/VBox"]
 unique_name_in_owner = true

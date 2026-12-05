@@ -391,6 +391,8 @@ func _play_anim(anim_name: String) -> void:
 func _play_fire_sound(paths: Array) -> void:
 	var s := WeaponDB.safe_load_audio_variant(paths)
 	if s != null and _audio_fire != null:
+		if SettingsManager != null:
+			_audio_fire.volume_db = SettingsManager.get_sfx_db(-4.0)
 		_audio_fire.stream = s
 		_audio_fire.play()
 
@@ -398,6 +400,8 @@ func _play_fire_sound(paths: Array) -> void:
 func _play_foley_sound(path: String) -> void:
 	var s := WeaponDB.safe_load_audio(path)
 	if s != null and _audio_foley != null:
+		if SettingsManager != null:
+			_audio_foley.volume_db = SettingsManager.get_sfx_db(-5.0)
 		_audio_foley.stream = s
 		_audio_foley.play()
 

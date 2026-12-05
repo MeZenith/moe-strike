@@ -12,6 +12,7 @@ const KILL_FEED_TTL: float = 5.5
 const RADAR_RANGE_M: float = 55.0
 
 @onready var radar_canvas: Control = %RadarCanvas
+@onready var fps_lbl: Label = %FpsLabel
 @onready var score_blue_lbl: Label = %ScoreBlue
 @onready var score_red_lbl: Label = %ScoreRed
 @onready var timer_lbl: Label = %MatchTimer
@@ -32,6 +33,7 @@ const RADAR_RANGE_M: float = 55.0
 @onready var ch_bottom: ColorRect = %ChBottom
 @onready var ch_left: ColorRect = %ChLeft
 @onready var ch_right: ColorRect = %ChRight
+@onready var ch_dot: ColorRect = %ChDot
 @onready var hit_marker_lbl: Label = %HitMarker
 @onready var kill_badge_holder: Control = %KillBadgeHolder
 @onready var kill_badge_icon: TextureRect = %KillBadgeIcon
@@ -47,8 +49,12 @@ const RADAR_RANGE_M: float = 55.0
 @onready var red_list_box: VBoxContainer = %RedListBox
 @onready var pause_panel: PanelContainer = %PausePanel
 @onready var btn_resume: Button = %BtnResume
+@onready var btn_settings: Button = %BtnSettings
 @onready var btn_lobby: Button = %BtnLobby
 @onready var btn_quit: Button = %BtnQuit
+
+const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
+var _settings_popup: Control = null
 
 var _local_player: Node = null
 var _hit_marker_timer: float = 0.0
@@ -70,8 +76,13 @@ func _ready() -> void:
 	NetworkManager.player_list_changed.connect(_refresh_scoreboard)
 
 	btn_resume.pressed.connect(_resume_game)
+	btn_settings.pressed.connect(_open_ingame_settings)
 	btn_lobby.pressed.connect(func() -> void: NetworkManager.leave_match_to_lobby())
 	btn_quit.pressed.connect(func() -> void: get_tree().quit())
+
+	if SettingsManager != null:
+		SettingsManager.settings_changed.connect(_apply_crosshair_and_fps_settings)
+	_apply_crosshair_and_fps_settings()
 
 	var my_id: int = multiplayer.get_unique_id()
 	if GameManager.player_nodes.has(my_id):
@@ -103,6 +114,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	radar_canvas.queue_redraw()
+	if fps_lbl != null and fps_lbl.visible:
+		fps_lbl.text = "FPS %d" % Engine.get_frames_per_second()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
 	if scoreboard_panel.visible != show_tab:
 		scoreboard_panel.visible = show_tab
@@ -129,7 +142,36 @@ func _process(delta: float) -> void:
 func _resume_game() -> void:
 	_is_paused = false
 	pause_panel.visible = false
+	if _settings_popup != null and is_instance_valid(_settings_popup):
+		_settings_popup.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## 局内 ESC 暂停菜单打开完整设置浮层
+func _open_ingame_settings() -> void:
+	if _settings_popup == null and ResourceLoader.exists(SETTINGS_SCENE_PATH):
+		var sc: PackedScene = load(SETTINGS_SCENE_PATH)
+		_settings_popup = sc.instantiate()
+		add_child(_settings_popup)
+	if _settings_popup != null:
+		if _settings_popup.has_method("refresh_from_manager"):
+			_settings_popup.refresh_from_manager()
+		_settings_popup.visible = true
+
+
+## 实时应用 SettingsManager 中的准星颜色/粗细/中心点与 FPS 显示开关
+func _apply_crosshair_and_fps_settings() -> void:
+	if SettingsManager == null:
+		return
+	var col: Color = SettingsManager.get_crosshair_color()
+	for rect in [ch_top, ch_bottom, ch_left, ch_right, ch_dot]:
+		if rect != null:
+			rect.color = col
+	if ch_dot != null:
+		ch_dot.visible = SettingsManager.crosshair_dot
+	if fps_lbl != null:
+		fps_lbl.visible = SettingsManager.show_fps
+	_update_crosshair_gap(8.0)
 
 
 ## 接收本地玩家状态快照，刷新全透明极简 HUD
@@ -191,11 +233,20 @@ func _on_player_hud_state(state: Dictionary) -> void:
 
 
 func _update_crosshair_gap(gap: float) -> void:
-	var g := clampf(gap, 4.0, 46.0)
-	ch_top.position = Vector2(-1.0, -g - 10.0)
-	ch_bottom.position = Vector2(-1.0, g)
-	ch_left.position = Vector2(-g - 10.0, -1.0)
-	ch_right.position = Vector2(g, -1.0)
+	var dyn: bool = SettingsManager.crosshair_dynamic if SettingsManager != null else true
+	var g: float = clampf(gap, 4.0, 46.0) if dyn else 6.0
+	var length: float = SettingsManager.crosshair_size if SettingsManager != null else 10.0
+	var thick: float = SettingsManager.crosshair_thickness if SettingsManager != null else 2.0
+	var half_t: float = thick * 0.5
+
+	ch_top.position = Vector2(-half_t, -g - length)
+	ch_top.size = Vector2(thick, length)
+	ch_bottom.position = Vector2(-half_t, g)
+	ch_bottom.size = Vector2(thick, length)
+	ch_left.position = Vector2(-g - length, -half_t)
+	ch_left.size = Vector2(length, thick)
+	ch_right.position = Vector2(g, -half_t)
+	ch_right.size = Vector2(length, thick)
 
 
 func _refresh_match_header() -> void:

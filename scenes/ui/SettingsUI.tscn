@@ -1,0 +1,399 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/SettingsUI.gd" id="1_settings"]
+
+[node name="SettingsUI" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_settings")
+
+[node name="Backdrop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.04, 0.09, 0.18, 0.48)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Card" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(640, 470)
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="Center/Card"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Center/Card/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 22
+text = "系统设置 // SETTINGS"
+
+[node name="Tabs" type="TabContainer" parent="Center/Card/VBox"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="操作与准星" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="R1" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R1"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "鼠标灵敏度"
+
+[node name="SensSlider" type="HSlider" parent="Center/Card/VBox/Tabs/操作与准星/R1"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.2
+max_value = 4.0
+step = 0.05
+value = 1.0
+
+[node name="SensVal" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R1"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "1.00"
+horizontal_alignment = 2
+
+[node name="R2" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R2"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "AWP 开镜灵敏度倍率"
+
+[node name="ScopeSlider" type="HSlider" parent="Center/Card/VBox/Tabs/操作与准星/R2"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 0.15
+max_value = 1.4
+step = 0.05
+value = 0.55
+
+[node name="ScopeVal" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R2"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "0.55x"
+horizontal_alignment = 2
+
+[node name="R3" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R3"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "基础视野 FOV"
+
+[node name="FovSlider" type="HSlider" parent="Center/Card/VBox/Tabs/操作与准星/R3"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 75.0
+max_value = 110.0
+step = 1.0
+value = 75.0
+
+[node name="FovVal" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R3"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "75°"
+horizontal_alignment = 2
+
+[node name="R4" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R4"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "准星颜色"
+
+[node name="ChColorOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/操作与准星/R4"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="R5" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R5"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "准星线长度"
+
+[node name="ChSizeSlider" type="HSlider" parent="Center/Card/VBox/Tabs/操作与准星/R5"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 4.0
+max_value = 22.0
+step = 1.0
+value = 10.0
+
+[node name="ChSizeVal" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R5"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "10 px"
+horizontal_alignment = 2
+
+[node name="R6" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R6"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "准星粗细"
+
+[node name="ChThickSlider" type="HSlider" parent="Center/Card/VBox/Tabs/操作与准星/R6"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+min_value = 1.0
+max_value = 5.0
+step = 1.0
+value = 2.0
+
+[node name="ChThickVal" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R6"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "2 px"
+horizontal_alignment = 2
+
+[node name="R7" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+theme_override_constants/separation = 24
+
+[node name="ChDotChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "显示中心瞄准点"
+
+[node name="ChDynChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "动态移动扩散准星"
+
+[node name="画面与性能" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="V1" type="HBoxContainer" parent="Center/Card/VBox/Tabs/画面与性能"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/画面与性能/V1"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "窗口模式"
+
+[node name="WinModeOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/画面与性能/V1"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="V2" type="HBoxContainer" parent="Center/Card/VBox/Tabs/画面与性能"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/画面与性能/V2"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "窗口分辨率"
+
+[node name="ResOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/画面与性能/V2"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="V3" type="HBoxContainer" parent="Center/Card/VBox/Tabs/画面与性能"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/画面与性能/V3"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "帧率上限"
+
+[node name="FpsOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/画面与性能/V3"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VsyncChk" type="CheckButton" parent="Center/Card/VBox/Tabs/画面与性能"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "垂直同步 (VSync，防画面撕裂)"
+
+[node name="ShowFpsChk" type="CheckButton" parent="Center/Card/VBox/Tabs/画面与性能"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "局内显示实时帧率 (FPS)"
+
+[node name="音频" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="A1" type="HBoxContainer" parent="Center/Card/VBox/Tabs/音频"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/音频/A1"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "主音量"
+
+[node name="MasterSlider" type="HSlider" parent="Center/Card/VBox/Tabs/音频/A1"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 1.0
+step = 0.05
+value = 0.85
+
+[node name="MasterVal" type="Label" parent="Center/Card/VBox/Tabs/音频/A1"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "85%"
+horizontal_alignment = 2
+
+[node name="A2" type="HBoxContainer" parent="Center/Card/VBox/Tabs/音频"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/音频/A2"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "枪械 / 战斗音效"
+
+[node name="SfxSlider" type="HSlider" parent="Center/Card/VBox/Tabs/音频/A2"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 1.0
+step = 0.05
+value = 0.85
+
+[node name="SfxVal" type="Label" parent="Center/Card/VBox/Tabs/音频/A2"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "85%"
+horizontal_alignment = 2
+
+[node name="A3" type="HBoxContainer" parent="Center/Card/VBox/Tabs/音频"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/音频/A3"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "爆头 / 击杀提示音"
+
+[node name="HitSlider" type="HSlider" parent="Center/Card/VBox/Tabs/音频/A3"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 1.0
+step = 0.05
+value = 0.9
+
+[node name="HitVal" type="Label" parent="Center/Card/VBox/Tabs/音频/A3"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "90%"
+horizontal_alignment = 2
+
+[node name="A4" type="HBoxContainer" parent="Center/Card/VBox/Tabs/音频"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/音频/A4"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "界面音效"
+
+[node name="UiSlider" type="HSlider" parent="Center/Card/VBox/Tabs/音频/A4"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+max_value = 1.0
+step = 0.05
+value = 0.8
+
+[node name="UiVal" type="Label" parent="Center/Card/VBox/Tabs/音频/A4"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "80%"
+horizontal_alignment = 2
+
+[node name="个人资料" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="P1" type="HBoxContainer" parent="Center/Card/VBox/Tabs/个人资料"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/个人资料/P1"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "默认特工昵称"
+
+[node name="ProfileNameEdit" type="LineEdit" parent="Center/Card/VBox/Tabs/个人资料/P1"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "输入默认昵称"
+
+[node name="P2" type="HBoxContainer" parent="Center/Card/VBox/Tabs/个人资料"]
+layout_mode = 2
+
+[node name="L" type="Label" parent="Center/Card/VBox/Tabs/个人资料/P2"]
+custom_minimum_size = Vector2(160, 0)
+layout_mode = 2
+text = "默认偏好阵营"
+
+[node name="ProfileTeamOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/个人资料/P2"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Footer" type="HBoxContainer" parent="Center/Card/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 2
+
+[node name="BtnReset" type="Button" parent="Center/Card/VBox/Footer"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "恢复默认"
+
+[node name="BtnSaveClose" type="Button" parent="Center/Card/VBox/Footer"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(140, 0)
+layout_mode = 2
+text = "保存并关闭"

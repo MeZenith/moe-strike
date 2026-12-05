@@ -13,7 +13,6 @@ const STAND_HEIGHT: float = 1.70
 const CROUCH_HEIGHT: float = 1.15
 const STAND_EYE_Y: float = 1.52
 const CROUCH_EYE_Y: float = 1.00
-const MOUSE_SENSITIVITY: float = 0.0022
 const SYNC_INTERVAL: float = 0.05   # 20Hz 状态同步，顺滑且省带宽
 
 @onready var body_col: CollisionShape3D = $BodyCollider
@@ -115,9 +114,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_local_player() or not is_alive:
 		return
 
-	# 鼠标视角控制（开镜时自动降低灵敏度方便狙击微调）
+	# 鼠标视角控制（实时读取 SettingsManager 灵敏度与开镜倍率）
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var sens: float = MOUSE_SENSITIVITY * (0.35 if scope_level == 2 else (0.58 if scope_level == 1 else 1.0))
+		var sens: float = SettingsManager.get_mouse_rad_per_px(scope_level) if SettingsManager != null else 0.0022
 		var motion := event as InputEventMouseMotion
 		yaw -= motion.relative.x * sens
 		pitch = clampf(pitch - motion.relative.y * sens, deg_to_rad(-88.0), deg_to_rad(88.0))
@@ -227,8 +226,9 @@ func _process_local_player(delta: float) -> void:
 	if want_fire and _fire_cd <= 0.0 and not is_reloading and _kick_active_timer <= 0.0:
 		_execute_primary_fire()
 
-	# 相机 FOV（AWM 两段开镜：75° -> 40° -> 15°）
-	var target_fov: float = 15.0 if scope_level == 2 else (40.0 if scope_level == 1 else 75.0)
+	# 相机 FOV（常态实时跟随 SettingsManager.fov，AWM 开镜仍切 40° / 15°）
+	var base_fov: float = SettingsManager.fov if SettingsManager != null else 75.0
+	var target_fov: float = 15.0 if scope_level == 2 else (40.0 if scope_level == 1 else base_fov)
 	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 18.0))
 	head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
 
@@ -455,6 +455,9 @@ func _play_player_sound(key: String) -> void:
 	var arr: Array = WeaponDB.PLAYER_SOUNDS.get(key, [])
 	var s := WeaponDB.safe_load_audio_variant(arr)
 	if s != null:
+		var is_hit_snd := (key == "headshot" or key == "body_hit")
+		if SettingsManager != null:
+			footstep_audio.volume_db = SettingsManager.get_hit_db(-1.0) if is_hit_snd else SettingsManager.get_sfx_db(-4.0)
 		footstep_audio.stream = s
 		footstep_audio.play()
 

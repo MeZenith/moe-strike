@@ -6,6 +6,7 @@ extends Node
 ## - 客户端模式：展示蔚蓝档案风联机大厅，建房或入房后加载 Dust2World 与 GameHUD
 
 const LOBBY_SCENE_PATH: String = "res://scenes/main/LobbyUI.tscn"
+const MENU_3D_SCENE_PATH: String = "res://scenes/main/MainMenu3D.tscn"
 const WORLD_SCENE_PATH: String = "res://scenes/world/Dust2World.tscn"
 const HUD_SCENE_PATH: String = "res://scenes/ui/GameHUD.tscn"
 
@@ -13,6 +14,7 @@ const HUD_SCENE_PATH: String = "res://scenes/ui/GameHUD.tscn"
 @onready var ui_container: CanvasLayer = $UIContainer
 
 var _current_world: Node3D = null
+var _current_menu_3d: Node3D = null
 var _current_lobby: Control = null
 var _current_hud: Control = null
 
@@ -32,17 +34,29 @@ func _ready() -> void:
 func _show_lobby() -> void:
 	_clear_world_and_hud()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+	# 挂载全屏 3D 实景主界面展示台（VRM 美少女 + 悬浮三玖 AK）
+	if _current_menu_3d == null and ResourceLoader.exists(MENU_3D_SCENE_PATH):
+		var m3d_scene: PackedScene = load(MENU_3D_SCENE_PATH)
+		_current_menu_3d = m3d_scene.instantiate()
+		world_container.add_child(_current_menu_3d)
+
 	if _current_lobby == null and ResourceLoader.exists(LOBBY_SCENE_PATH):
 		var lobby_scene: PackedScene = load(LOBBY_SCENE_PATH)
 		_current_lobby = lobby_scene.instantiate()
 		ui_container.add_child(_current_lobby)
+		if _current_lobby.has_method("bind_menu_stage"):
+			_current_lobby.bind_menu_stage(_current_menu_3d)
 
 
 func _on_match_started() -> void:
-	# 隐藏并释放大厅界面
+	# 隐藏并释放大厅界面与 3D 展示台
 	if _current_lobby != null and is_instance_valid(_current_lobby):
 		_current_lobby.queue_free()
 		_current_lobby = null
+	if _current_menu_3d != null and is_instance_valid(_current_menu_3d):
+		_current_menu_3d.queue_free()
+		_current_menu_3d = null
 
 	_clear_world_and_hud()
 

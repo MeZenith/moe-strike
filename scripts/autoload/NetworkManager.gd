@@ -28,6 +28,13 @@ var local_player_name: String = "阿罗娜小队"
 var local_team: int = TEAM_BLUE
 ## 当前是否已经进入战场对局
 var in_match: bool = false
+## 建房配置（供第三批 BOT 自动补位系统读取：mode / team_size / enable_bots / bot_difficulty）
+var match_config: Dictionary = {
+	"mode": "tdm",
+	"team_size": 5,
+	"enable_bots": true,
+	"bot_difficulty": 1,
+}
 
 
 func _ready() -> void:
