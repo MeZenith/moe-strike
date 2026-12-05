@@ -358,8 +358,12 @@ func get_weapon_label(id: String) -> String:
 	return String(w.get("display_name", id))
 
 
-## 获取某把武器的第一人称模型路径（优先自制痛枪 assets/weapons/custom/<id>.glb，缺失回退 cs16_local）
+## 获取某把武器的第一人称模型路径（优先走 SkinDB 当前装备的皮肤，缺失时回退 cs16_local）
 func resolve_viewmodel_path(id: String) -> String:
+	if SkinDB != null:
+		var skin_path: String = SkinDB.get_equipped_model_path(id)
+		if not skin_path.is_empty():
+			return skin_path
 	var custom_path: String = CUSTOM_MODEL_ROOT + id + ".glb"
 	if ResourceLoader.exists(custom_path):
 		return custom_path
@@ -367,8 +371,10 @@ func resolve_viewmodel_path(id: String) -> String:
 	return String(w.get("v_model", ""))
 
 
-## 判断当前武器是否命中了自制高精度痛枪模型
+## 判断当前装备的武器模型是否为自制高精度痛枪
 func has_custom_viewmodel(id: String) -> bool:
+	if SkinDB != null:
+		return SkinDB.is_equipped_custom_model(id)
 	return ResourceLoader.exists(CUSTOM_MODEL_ROOT + id + ".glb")
 
 

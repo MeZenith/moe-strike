@@ -242,7 +242,7 @@ func server_request_fire(origin: Vector3, direction: Vector3, weapon_id: String,
 				var is_headshot: bool = (hit_zone == "head")
 				var fx_tag: String = "head" if is_headshot else "body"
 				client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, fx_tag)
-				_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
+				_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), weapon_id, WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
 				return
 
 	# 命中地图墙面/地面
@@ -360,7 +360,7 @@ func server_request_flying_kick(origin: Vector3, direction: Vector3) -> void:
 		var dmg: int = int(cfg["head_damage"]) if hit_head else int(cfg["body_damage"])
 		var label: String = "奥特飞踢·爆头" if hit_head else "奥特飞踢"
 		client_on_shot_fx.rpc(kicker_id, "knife", origin, hit_pos, -dir, "head" if hit_head else "body")
-		_apply_authoritative_damage(kicker_id, best_victim, dmg, 0, label, hit_head, origin)
+		_apply_authoritative_damage(kicker_id, best_victim, dmg, 0, "flying_kick", label, hit_head, origin)
 		# 若未死亡，施加明显击退冲击
 		if not hit_head and player_nodes.has(best_victim) and is_instance_valid(player_nodes[best_victim]):
 			var push_vel: Vector3 = (dir + Vector3(0.0, 0.4, 0.0)).normalized() * float(cfg["knockback"])
@@ -368,7 +368,7 @@ func server_request_flying_kick(origin: Vector3, direction: Vector3) -> void:
 
 
 ## 权威扣血、击杀与定时重生统一入口（仅服务端调用）
-func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, armor_dmg: int, weapon_label: String, is_headshot: bool, from_pos: Vector3) -> void:
+func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, armor_dmg: int, weapon_id: String, weapon_label: String, is_headshot: bool, from_pos: Vector3) -> void:
 	if not NetworkManager.players.has(victim_id) or not NetworkManager.players.has(attacker_id):
 		return
 	var victim: Dictionary = NetworkManager.players[victim_id]
@@ -389,7 +389,7 @@ func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, 
 		var atk_team: int = int(attacker.get("team", NetworkManager.TEAM_BLUE))
 		team_scores[atk_team] = int(team_scores.get(atk_team, 0)) + 1
 
-		# 广播击杀播报与最新分数、花名册
+		# 广播击杀播报（携带 weapon_id 供客户端 HUD 查 SkinDB 弹出三玖专属连杀/爆头图标）
 		client_on_kill_feed.rpc(
 			attacker_id,
 			String(attacker.get("name", "特工")),
@@ -397,6 +397,7 @@ func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, 
 			victim_id,
 			String(victim.get("name", "特工")),
 			int(victim.get("team", NetworkManager.TEAM_RED)),
+			weapon_id,
 			weapon_label,
 			is_headshot
 		)
@@ -458,7 +459,7 @@ func client_on_damage_feedback(attacker_id: int, victim_id: int, damage: int, is
 
 
 @rpc("authority", "call_local", "reliable")
-func client_on_kill_feed(killer_id: int, killer_name: String, killer_team: int, victim_id: int, victim_name: String, victim_team: int, weapon_label: String, is_headshot: bool) -> void:
+func client_on_kill_feed(killer_id: int, killer_name: String, killer_team: int, victim_id: int, victim_name: String, victim_team: int, weapon_id: String, weapon_label: String, is_headshot: bool) -> void:
 	kill_feed_received.emit({
 		"killer_id": killer_id,
 		"killer_name": killer_name,
@@ -466,6 +467,7 @@ func client_on_kill_feed(killer_id: int, killer_name: String, killer_team: int, 
 		"victim_id": victim_id,
 		"victim_name": victim_name,
 		"victim_team": victim_team,
+		"weapon_id": weapon_id,
 		"weapon_label": weapon_label,
 		"is_headshot": is_headshot,
 	})

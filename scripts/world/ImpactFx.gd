@@ -39,9 +39,10 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 	# 计算视觉枪口起点：本地玩家从右下角真实枪口射出，绝不从眼睛正中冒激光！
 	var muzzle_pos: Vector3 = _resolve_visual_muzzle(shooter_id, start_pos, hit_pos)
 
-	# 1. 非近战发射极细高速曳光弹；AWP 额外附带极细淡樱粉气浪尾迹
+	# 1. 非近战发射极细高速曳光弹（颜色自动从 SkinDB 读取当前皮肤专属配色）；AWP 额外附带淡樱粉气浪尾迹
 	if weapon_id != "knife" and muzzle_pos.distance_to(hit_pos) > 0.6:
-		_spawn_fast_tracer(muzzle_pos, hit_pos)
+		var tracer_col: Color = SkinDB.get_tracer_color(weapon_id) if SkinDB != null else Color(1.0, 0.94, 0.76, 0.92)
+		_spawn_fast_tracer(muzzle_pos, hit_pos, tracer_col)
 		if weapon_id == "awp":
 			_spawn_awp_vapor_trail(muzzle_pos, hit_pos)
 
@@ -81,8 +82,8 @@ func _resolve_visual_muzzle(shooter_id: int, eye_pos: Vector3, target_pos: Vecto
 	return eye_pos + right * 0.22 - Vector3(0.0, 0.16, 0.0) + fwd * 0.45
 
 
-## 极细高速短曳光线段（暖金/淡白一闪而过，干净干练）
-func _spawn_fast_tracer(from_pos: Vector3, to_pos: Vector3) -> void:
+## 极细高速短曳光线段（支持从 SkinDB 注入皮肤专属弹道色，例如三玖痛枪樱花粉曳光）
+func _spawn_fast_tracer(from_pos: Vector3, to_pos: Vector3, tracer_color: Color = Color(1.0, 0.94, 0.76, 0.92)) -> void:
 	var total_dist: float = from_pos.distance_to(to_pos)
 	var seg_len: float = minf(TRACER_LENGTH, total_dist * 0.65)
 	if seg_len < 0.15:
@@ -100,7 +101,7 @@ func _spawn_fast_tracer(from_pos: Vector3, to_pos: Vector3) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1.0, 0.94, 0.76, 0.92)
+	mat.albedo_color = tracer_color
 	tracer.material_override = mat
 	tracer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 

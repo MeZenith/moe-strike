@@ -22,7 +22,8 @@
 res://
 ├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
 ├── assets/
-│   ├── weapons/custom/                 # 自制高精度二次元痛枪（优先加载：<weapon_id>.glb，如 ak47.glb）
+│   ├── weapons/custom/                 # 自制高精度二次元痛枪（如 ak47.glb = 中野三玖 AK）
+│   ├── ui/kill_icons/miku_ak/          # 10 张 Flood Fill 透明三玖连杀/爆头徽章 (kill_1..5, hs_1..5)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
 │   │   ├── maps/de_dust2/de_dust2.glb
 │   │   ├── models/weapons/{ak47,m4a1,awp,knife}/ (v_*, p_*, w_*.glb)
@@ -39,14 +40,18 @@ res://
 │   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
 │   └── decals/                         # 预留墙面二次元贴纸/海报挂点素材
 ├── scenes/
-│   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 LobbyUI）
-│   ├── main/LobbyUI.tscn               # 蔚蓝档案风联机大厅
-│   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝出生点 + Players容器
+│   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面）
+│   ├── main/LobbyUI.tscn               # 蔚蓝档案风 3D 实景主界面（左侧悬浮导航 + 建房/加入/皮肤仓库/设置）
+│   ├── main/MainMenu3D.tscn            # 3D 实景展示台（VRM 美少女端枪待机 + 拖拽旋转 + 三玖 AK 预览）
+│   ├── ui/SettingsUI.tscn              # 完整设置菜单（灵敏度/开镜倍率/FOV/准星/画面/音量，持久到 user://settings.cfg）
+│   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝 8v8 出生点 + Players容器
 │   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
-│   └── ui/GameHUD.tscn                 # CF 布局 + 蔚蓝档案视觉 HUD
+│   └── ui/GameHUD.tscn                 # CF 布局 + 无黑框极简 HUD + 正圆 AWP 开镜 + 底部连杀/爆头三玖徽章
 └── scripts/
     ├── autoload/
     │   ├── WeaponDB.gd                 # 武器配置表 + 奥特飞踢配置 + 资源路径
+    │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/1~5连杀与爆头图标）
+    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，驱动玩家灵敏度/FOV/准星/画面/音量）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢结算、计分板、击杀播报、重生调度
     ├── player/
@@ -90,7 +95,7 @@ res://
   - `rpc_id(1, "server_request_fire", origin: Vector3, direction: Vector3, weapon_id: String, is_alt: bool, is_scoped: bool)`
   - `rpc_id(1, "server_request_flying_kick", origin: Vector3, direction: Vector3)`
   - `rpc("client_on_shot_fx", shooter_id: int, weapon_id: String, start_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_type: String)` (`world` / `body` / `head`)
-  - `rpc("client_on_kill_feed", killer_id: int, killer_name: String, killer_team: int, victim_id: int, victim_name: String, victim_team: int, weapon_label: String, is_headshot: bool)`
+  - `rpc("client_on_kill_feed", killer_id: int, killer_name: String, killer_team: int, victim_id: int, victim_name: String, victim_team: int, weapon_id: String, weapon_label: String, is_headshot: bool)`
   - `rpc("client_on_damage_feedback", attacker_id: int, victim_id: int, damage: int, is_headshot: bool, hit_from_pos: Vector3)`
   - `rpc("client_sync_match_state", scores: Dictionary, time_left: float)`
 - 信号：`kill_feed_received(entry: Dictionary)`, `damage_feedback_received(data: Dictionary)`, `match_state_updated`

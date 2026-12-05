@@ -63,6 +63,14 @@ var _is_inspecting: bool = false
 
 func _ready() -> void:
 	_ensure_nodes()
+	if SkinDB != null and not SkinDB.skin_changed.is_connected(_on_skin_changed):
+		SkinDB.skin_changed.connect(_on_skin_changed)
+
+
+## 当玩家在仓库/设置里切换当前武器的皮肤时，实时刷新第一人称枪模
+func _on_skin_changed(weapon_id: String, _skin_id: String) -> void:
+	if weapon_id == current_weapon_id and not current_weapon_id.is_empty():
+		equip_weapon(current_weapon_id, is_silenced)
 
 
 func _ensure_nodes() -> void:

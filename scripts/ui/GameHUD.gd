@@ -33,6 +33,9 @@ const RADAR_RANGE_M: float = 55.0
 @onready var ch_left: ColorRect = %ChLeft
 @onready var ch_right: ColorRect = %ChRight
 @onready var hit_marker_lbl: Label = %HitMarker
+@onready var kill_badge_holder: Control = %KillBadgeHolder
+@onready var kill_badge_icon: TextureRect = %KillBadgeIcon
+@onready var kill_badge_fallback: Label = %KillBadgeFallback
 @onready var scope_overlay: Control = %ScopeOverlay
 @onready var scope_zoom_lbl: Label = %ScopeZoomLabel
 @onready var damage_flash: ColorRect = %DamageFlash
@@ -52,6 +55,8 @@ var _hit_marker_timer: float = 0.0
 var _damage_flash_alpha: float = 0.0
 var _kill_entries: Array[Dictionary] = []
 var _is_paused: bool = false
+var _kill_streak: int = 0             # 本条命累计连杀数（1~5，死亡清零）
+var _badge_tween: Tween = null
 
 
 func _ready() -> void:
@@ -181,6 +186,7 @@ func _on_player_hud_state(state: Dictionary) -> void:
 
 	death_banner.visible = not alive
 	if not alive:
+		_kill_streak = 0   # 阵亡清零本命连杀计数
 		death_lbl.text = "已被击败 · %.1f 秒后重返战场" % respawn_left
 
 
@@ -215,11 +221,22 @@ func _on_damage_feedback(data: Dictionary) -> void:
 
 
 func _on_kill_feed(entry: Dictionary) -> void:
+	var killer_id: int = int(entry.get("killer_id", -1))
+	var victim_id: int = int(entry.get("victim_id", -1))
 	var k_name: String = String(entry.get("killer_name", "?"))
 	var v_name: String = String(entry.get("victim_name", "?"))
+	var w_id: String = String(entry.get("weapon_id", "ak47"))
 	var w_label: String = String(entry.get("weapon_label", "武器"))
 	var is_hs: bool = bool(entry.get("is_headshot", false))
 	var k_team: int = int(entry.get("killer_team", 0))
+
+	# 若是本机玩家拿下击杀，递增连杀并在屏幕中下方弹出三玖专属连杀/爆头徽章！
+	var my_id: int = multiplayer.get_unique_id()
+	if killer_id == my_id and victim_id != my_id:
+		_kill_streak += 1
+		show_kill_badge(w_id, _kill_streak, is_hs, w_label)
+	elif victim_id == my_id:
+		_kill_streak = 0
 
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -249,6 +266,44 @@ func _on_kill_feed(entry: Dictionary) -> void:
 		var old: Dictionary = _kill_entries.pop_front()
 		if is_instance_valid(old["node"]):
 			(old["node"] as Control).queue_free()
+
+
+## 在屏幕中下方弹出 CF/瓦罗兰特风格连杀/爆头徽章（支持三玖 10 款专属透明图标 + 弹性缩放动效）
+func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback_label: String = "") -> void:
+	if kill_badge_holder == null:
+		return
+
+	var tex: Texture2D = SkinDB.get_kill_icon_texture(weapon_id, streak, is_headshot) if SkinDB != null else null
+	if tex != null:
+		kill_badge_icon.texture = tex
+		kill_badge_icon.visible = true
+		kill_badge_fallback.visible = false
+	else:
+		kill_badge_icon.visible = false
+		kill_badge_fallback.visible = true
+		var s_num: int = clampi(streak, 1, 5)
+		var tag := ("%dx HEADSHOT!" % s_num) if is_headshot else ("%d KILL" % s_num)
+		if not fallback_label.is_empty() and "飞踢" in fallback_label:
+			tag = "⚡ " + fallback_label
+		kill_badge_fallback.text = tag
+
+	if _badge_tween != null and _badge_tween.is_valid():
+		_badge_tween.kill()
+
+	kill_badge_holder.visible = true
+	kill_badge_holder.pivot_offset = kill_badge_holder.size * 0.5
+	kill_badge_holder.scale = Vector2(0.25, 0.25)
+	kill_badge_holder.modulate = Color(1.0, 1.0, 1.0, 0.0)
+
+	# 弹性弹出 Pop-in (0.25 -> 1.18 -> 1.0) -> 停留 1.8 秒 -> 平滑上浮淡出
+	_badge_tween = create_tween()
+	_badge_tween.set_parallel(true)
+	_badge_tween.tween_property(kill_badge_holder, "scale", Vector2(1.16, 1.16), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_badge_tween.tween_property(kill_badge_holder, "modulate:a", 1.0, 0.12)
+	_badge_tween.chain().tween_property(kill_badge_holder, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_SINE)
+	_badge_tween.tween_interval(1.75)
+	_badge_tween.tween_property(kill_badge_holder, "modulate:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE)
+	_badge_tween.tween_callback(func() -> void: kill_badge_holder.visible = false)
 
 
 func _refresh_scoreboard() -> void:
