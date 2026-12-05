@@ -264,7 +264,7 @@ func _on_damage_feedback(data: Dictionary) -> void:
 	if int(data.get("attacker_id", -1)) == my_id:
 		var hs: bool = bool(data.get("is_headshot", false))
 		_hit_marker_timer = 0.22 if hs else 0.16
-		hit_marker_lbl.text = "✦ 爆头 ✦" if hs else "✕"
+		hit_marker_lbl.text = "HEADSHOT" if hs else "X"
 		hit_marker_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.72) if hs else Color(1.0, 1.0, 1.0))
 		hit_marker_lbl.modulate.a = 1.0
 	elif int(data.get("victim_id", -1)) == my_id:
@@ -301,7 +301,7 @@ func _on_kill_feed(entry: Dictionary) -> void:
 	var lbl := Label.new()
 	var hs_badge := ""
 	if "飞踢" in w_label and is_hs:
-		hs_badge = " ⚡一击必杀!"
+		hs_badge = " [一击必杀]"
 	elif is_hs:
 		hs_badge = " [爆头]"
 	lbl.text = "%s  [%s%s]  %s" % [k_name, w_label, hs_badge, v_name]
@@ -335,7 +335,7 @@ func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback
 		var s_num: int = clampi(streak, 1, 5)
 		var tag := ("%dx HEADSHOT!" % s_num) if is_headshot else ("%d KILL" % s_num)
 		if not fallback_label.is_empty() and "飞踢" in fallback_label:
-			tag = "⚡ " + fallback_label
+			tag = fallback_label
 		kill_badge_fallback.text = tag
 
 	if _badge_tween != null and _badge_tween.is_valid():
@@ -346,13 +346,15 @@ func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback
 	kill_badge_holder.scale = Vector2(0.25, 0.25)
 	kill_badge_holder.modulate = Color(1.0, 1.0, 1.0, 0.0)
 
-	# 弹性弹出 Pop-in (0.25 -> 1.18 -> 1.0) -> 停留 1.8 秒 -> 平滑上浮淡出
+	# 弹性弹出 Pop-in (0.25 -> 1.16 -> 1.0) -> 清晰停留 1.8 秒 -> 平滑淡出
+	# 注意：set_parallel(true) 仅用于弹出阶段，之后必须切回 set_parallel(false) 顺序执行停留与淡出！
 	_badge_tween = create_tween()
 	_badge_tween.set_parallel(true)
 	_badge_tween.tween_property(kill_badge_holder, "scale", Vector2(1.16, 1.16), 0.16).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_badge_tween.tween_property(kill_badge_holder, "modulate:a", 1.0, 0.12)
-	_badge_tween.chain().tween_property(kill_badge_holder, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_SINE)
-	_badge_tween.tween_interval(1.75)
+	_badge_tween.chain().set_parallel(false)
+	_badge_tween.tween_property(kill_badge_holder, "scale", Vector2(1.0, 1.0), 0.12).set_trans(Tween.TRANS_SINE)
+	_badge_tween.tween_interval(1.80)
 	_badge_tween.tween_property(kill_badge_holder, "modulate:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE)
 	_badge_tween.tween_callback(func() -> void: kill_badge_holder.visible = false)
 
@@ -394,7 +396,7 @@ func _on_radar_draw() -> void:
 	radar_canvas.draw_line(center + Vector2(-radius, 0), center + Vector2(radius, 0), Color(0.6, 0.88, 1.0, 0.18), 1.0)
 	radar_canvas.draw_line(center + Vector2(0, -radius), center + Vector2(0, radius), Color(0.6, 0.88, 1.0, 0.18), 1.0)
 
-	if _local_player == null or not is_instance_valid(_local_player):
+	if _local_player == null or not is_instance_valid(_local_player) or multiplayer.multiplayer_peer == null:
 		return
 
 	var my_pos: Vector3 = (_local_player as Node3D).global_position

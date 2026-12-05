@@ -63,12 +63,46 @@ var _avatar_pivot: Node3D = null
 var _avatar_root: Node3D = null
 var _skeleton: Skeleton3D = null
 var _anim_player: AnimationPlayer = null
+var _weapon_bone_attach: BoneAttachment3D = null
+var _weapon_mount: Node3D = null
+var _held_weapon_node: Node3D = null
+var _held_weapon_id: String = ""
 var _is_local: bool = false
 var _is_dead: bool = false
 var _override_timer: float = 0.0
 var _current_anim: String = ""
 var _fallback_bob: float = 0.0
 var _expr_tween: Tween = null
+
+## 第三人称右手持枪挂点姿态表（基于 VRM 1.0 RightHand 骨骼在 rifle_aim_idle 下的实测局部轴）
+## RightHand 局部坐标系：+Y ≈ 角色前方(枪口朝向)，+X ≈ 世界正上方，+Z ≈ 角色左侧
+const THIRD_PERSON_WEAPON_OFFSETS: Dictionary = {
+	"ak47_custom": {
+		"pos": Vector3(-0.075, 0.145, 0.025),
+		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"scale": 0.76,
+	},
+	"ak47_legacy": {
+		"pos": Vector3(-0.04, 0.15, 0.02),
+		"rot_deg": Vector3(90.0, 0.0, 180.0),
+		"scale": 0.94,
+	},
+	"m4a1_legacy": {
+		"pos": Vector3(-0.04, 0.16, 0.02),
+		"rot_deg": Vector3(90.0, 0.0, 180.0),
+		"scale": 0.94,
+	},
+	"awp_legacy": {
+		"pos": Vector3(-0.04, 0.19, 0.02),
+		"rot_deg": Vector3(90.0, 0.0, 180.0),
+		"scale": 0.98,
+	},
+	"knife_legacy": {
+		"pos": Vector3(0.01, 0.09, 0.01),
+		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"scale": 0.85,
+	},
+}
 
 ## VRM 1.0 / VRoid 常见面部 BlendShape 表情关键词映射（用于爆头 happy / 受击 surprised 联动）
 const EXPRESSION_ALIASES: Dictionary = {
@@ -77,7 +111,8 @@ const EXPRESSION_ALIASES: Dictionary = {
 	"angry": ["angry", "fcl_all_angry"],
 }
 
-## 静态缓存已加载的原始 FBX 动画，避免每个玩家重复解析磁盘
+## 静态缓存已加载的原始 FBX 动画及其源骨架 Rest 信息，避免每个角色重复解析磁盘
+## 结构：anim_name -> { "anim": Animation, "rest": Dictionary, "global_rest": Dictionary, "hips_y": float }
 static var _raw_anim_cache: Dictionary = {}
 static var _raw_anim_loaded: bool = false
 
@@ -110,6 +145,9 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true) 
 		_avatar_root = null
 		_skeleton = null
 		_anim_player = null
+		_weapon_bone_attach = null
+		_weapon_mount = null
+		_held_weapon_node = null
 
 	# 1. 优先尝试加载外置自定义皮肤（user://characters/blue.vrm 或 red.vrm），其次内置红蓝 VRM
 	var custom_path: String = "user://characters/blue.vrm" if team == NetworkManager.TEAM_BLUE else "user://characters/red.vrm"
@@ -140,7 +178,7 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true) 
 			if mi != null:
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 
-	# 4. 查找人形骨架：战局中装填 Mixamo 18 动作，主界面看板模式保持自然优雅 A-Pose 站姿防拧骨
+	# 4. 查找人形骨架：加载精确 Rest-Pose 重定向后的 Mixamo 18 动作，并挂载右手 BoneAttachment3D 武器挂点
 	var skels := _avatar_root.find_children("*", "Skeleton3D", true, false)
 	if not skels.is_empty():
 		_skeleton = skels[0] as Skeleton3D
@@ -148,6 +186,107 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true) 
 			_setup_mixamo_animations(_skeleton)
 		else:
 			_apply_natural_showcase_pose(_skeleton)
+		_setup_hand_weapon_mount(_skeleton)
+		if not _held_weapon_id.is_empty():
+			equip_third_person_weapon(_held_weapon_id)
+
+
+## 在 VRM 骨架的 RightHand 骨骼上挂载 BoneAttachment3D，供主界面看板与战局第三人称角色稳稳端枪
+func _setup_hand_weapon_mount(skel: Skeleton3D) -> void:
+	if skel == null:
+		return
+	var hand_bone := ""
+	for cand in BONE_ALIASES["righthand"]:
+		if skel.find_bone(String(cand)) >= 0:
+			hand_bone = String(cand)
+			break
+	if hand_bone.is_empty():
+		return
+
+	_weapon_bone_attach = BoneAttachment3D.new()
+	_weapon_bone_attach.name = "RightHandWeaponAttach"
+	_weapon_bone_attach.bone_name = hand_bone
+	skel.add_child(_weapon_bone_attach)
+
+	_weapon_mount = Node3D.new()
+	_weapon_mount.name = "WeaponMount"
+	_weapon_bone_attach.add_child(_weapon_mount)
+
+
+## 为第三人称角色 / 主界面美少女切换手里端着的武器（支持三玖自制痛枪与原版武器实时替换）
+func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -> void:
+	_held_weapon_id = weapon_id
+	if _weapon_mount == null or not is_instance_valid(_weapon_mount):
+		return
+	if _held_weapon_node != null and is_instance_valid(_held_weapon_node):
+		_held_weapon_node.queue_free()
+		_held_weapon_node = null
+
+	# 本地第一人称玩家不渲染第三人称实体枪（只靠第一人称 ViewModel），避免穿模挡镜头
+	if _is_local:
+		return
+
+	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
+	if w.is_empty():
+		return
+
+	# 优先加载当前 SkinDB 装备的自定义痛枪（如三玖 AK-47），否则加载原点干净的第三人称 w_model（避免 p_model 的 Bip01 骨骼飞偏移！）
+	var is_custom := false
+	var model_path := ""
+	if use_local_skin and SkinDB != null and SkinDB.is_equipped_custom_model(weapon_id):
+		model_path = SkinDB.get_equipped_model_path(weapon_id)
+		is_custom = true
+	else:
+		model_path = String(w.get("w_model", ""))
+		if model_path.is_empty() or not ResourceLoader.exists(model_path):
+			model_path = String(w.get("p_model", ""))
+		if model_path.is_empty() or not ResourceLoader.exists(model_path):
+			model_path = WeaponDB.resolve_viewmodel_path(weapon_id)
+			is_custom = WeaponDB.has_custom_viewmodel(weapon_id)
+
+	var scene: PackedScene = WeaponDB.safe_load_scene(model_path)
+	if scene == null:
+		return
+
+	var inst: Node3D = scene.instantiate()
+	var wrapper := Node3D.new()
+	wrapper.name = "HeldWeapon_" + weapon_id
+	wrapper.add_child(inst)
+	_weapon_mount.add_child(wrapper)
+	_held_weapon_node = wrapper
+
+	# 若是原版 CS1.6 p_*.glb，其网格原点自带角色身高偏移（约 y=1.32, z=0.57），需先归零到几何中心再绑手
+	if not is_custom:
+		var bounds := _compute_merged_aabb(inst)
+		if bounds.size.length() > 0.01:
+			inst.position = -bounds.get_center()
+
+	var cfg_key: String = (weapon_id + "_custom") if is_custom else (weapon_id + "_legacy")
+	var cfg: Dictionary = THIRD_PERSON_WEAPON_OFFSETS.get(cfg_key, THIRD_PERSON_WEAPON_OFFSETS["ak47_legacy"])
+	wrapper.position = cfg["pos"]
+	wrapper.rotation_degrees = cfg["rot_deg"]
+	wrapper.scale = Vector3.ONE * float(cfg["scale"])
+
+	for node in wrapper.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi != null:
+			mi.extra_cull_margin = 2.0
+
+
+func _compute_merged_aabb(root_node: Node) -> AABB:
+	var result := AABB()
+	var first := true
+	for node in root_node.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var b := mi.get_aabb()
+		if first:
+			result = b
+			first = false
+		else:
+			result = result.merge(b)
+	return result
 
 
 ## 3D 主界面专属：将 VRM 默认 T-Pose 双臂沿身体两侧自然轻垂（自动换算全局轴，绝不拧骨或前伸！）
@@ -229,7 +368,7 @@ func _build_fallback_anime_doll(team: int) -> Node3D:
 	return root
 
 
-## 加载并重定向 Mixamo 18 个 FBX 动画到当前 VRM 骨架
+## 加载并重定向 Mixamo 18 个 FBX 动画到当前 VRM 骨架（使用 Rest-Pose 共轭换算，彻底根治拧腿/拧脚）
 func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 	if not _raw_anim_loaded:
 		_raw_anim_loaded = true
@@ -241,12 +380,32 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 			if res is PackedScene:
 				var inst: Node = (res as PackedScene).instantiate()
 				var aps := inst.find_children("*", "AnimationPlayer", true, false)
+				var src_skels := inst.find_children("*", "Skeleton3D", true, false)
+				var src_skel: Skeleton3D = (src_skels[0] as Skeleton3D) if not src_skels.is_empty() else null
+
+				# 缓存源 Mixamo 骨架每根骨头的局部/全局 Rest 旋转与 Hips 身高，供精确共轭重定向使用
+				var rest_map: Dictionary = {}
+				var global_rest_map: Dictionary = {}
+				var src_hips_y: float = 1.04
+				if src_skel != null:
+					for bi in range(src_skel.get_bone_count()):
+						var bn: String = src_skel.get_bone_name(bi)
+						rest_map[bn] = src_skel.get_bone_rest(bi).basis.get_rotation_quaternion()
+						global_rest_map[bn] = src_skel.get_bone_global_rest(bi).basis.get_rotation_quaternion()
+						if _normalize_mixamo_bone_name(bn) == "hips":
+							src_hips_y = maxf(0.2, src_skel.get_bone_global_rest(bi).origin.y)
+
 				if not aps.is_empty():
 					var src_ap := aps[0] as AnimationPlayer
 					for lib_anim in src_ap.get_animation_list():
 						var a: Animation = src_ap.get_animation(lib_anim)
 						if a != null and a.get_track_count() > 0:
-							_raw_anim_cache[anim_name] = a.duplicate(true)
+							_raw_anim_cache[anim_name] = {
+								"anim": a.duplicate(true),
+								"rest": rest_map,
+								"global_rest": global_rest_map,
+								"hips_y": src_hips_y,
+							}
 							break
 				inst.queue_free()
 
@@ -259,8 +418,8 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 	var mapped_count: int = 0
 
 	for anim_name in _raw_anim_cache.keys():
-		var src_anim: Animation = _raw_anim_cache[anim_name]
-		var retargeted := _retarget_animation(src_anim, skel, skel_rel_path, bool(ANIM_CONFIGS[anim_name]))
+		var pack: Dictionary = _raw_anim_cache[anim_name]
+		var retargeted := _retarget_animation(pack, skel, skel_rel_path, bool(ANIM_CONFIGS[anim_name]), String(anim_name))
 		if retargeted.get_track_count() > 0:
 			lib.add_animation(anim_name, retargeted)
 			mapped_count += 1
@@ -270,22 +429,33 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 		_play_if_exists("rifle_aim_idle")
 
 
-## 将 Mixamo 动画轨道的骨骼名智能重映射到 VRM Skeleton3D 实际骨名
-func _retarget_animation(src: Animation, skel: Skeleton3D, skel_path: NodePath, looping: bool) -> Animation:
+## 将 Mixamo 动画轨道经由「模型空间增量共轭」精准重映射到 VRM 1.0 Skeleton3D
+## 原理：先把 Mixamo 局部关键帧转为相对源 Rest 的世界增量，再投影到 VRM 骨骼的局部轴上，
+## 解决 Mixamo 与 VRM 脚踝/膝盖/脊柱初始骨轴不一致导致的拧腿、悬空问题！
+func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath, looping: bool, anim_name: String) -> Animation:
+	var src: Animation = pack["anim"]
+	var src_rest: Dictionary = pack["rest"]
+	var src_grest: Dictionary = pack["global_rest"]
+	var src_hips_y: float = float(pack.get("hips_y", 1.04))
+
 	var dst := Animation.new()
 	dst.length = src.length
 	dst.loop_mode = Animation.LOOP_LINEAR if looping else Animation.LOOP_NONE
 
-	# 预先建立 Skeleton3D 的小写骨名索引
+	# 预先建立目标 VRM 骨架的小写骨名索引与 Hips 基准高度
 	var bone_lookup: Dictionary = {}
+	var dst_hips_idx: int = -1
 	for i in range(skel.get_bone_count()):
 		var bname: String = skel.get_bone_name(i)
 		bone_lookup[bname.to_lower()] = bname
+		if bname.to_lower() == "hips":
+			dst_hips_idx = i
+	var dst_hips_rest_pos: Vector3 = skel.get_bone_rest(dst_hips_idx).origin if dst_hips_idx >= 0 else Vector3(0.0, 0.908, 0.0)
+	var hips_scale: float = dst_hips_rest_pos.y / maxf(0.2, src_hips_y)
 
 	var skel_prefix := String(skel_path)
 	for t in range(src.get_track_count()):
 		var t_type := src.track_get_type(t)
-		# 仅保留骨骼旋转轨道（以及根骨 Hips 的轻微位置轨道），避免不同身高骨骼被位置轨道拉变形！
 		if t_type != Animation.TYPE_ROTATION_3D and t_type != Animation.TYPE_POSITION_3D:
 			continue
 
@@ -296,21 +466,52 @@ func _retarget_animation(src: Animation, skel: Skeleton3D, skel_path: NodePath, 
 		var raw_bone: String = raw_path.substr(colon_idx + 1)
 		var norm_key := _normalize_mixamo_bone_name(raw_bone)
 
-		# 非 Hips 根骨跳过位置轨，防止 Mixamo 与 VRM 骨长不同产生拉扯畸变
+		# 非 Hips 根骨跳过位置轨，防止 Mixamo 与 VRM 骨长不同拉扯身体
 		if t_type == Animation.TYPE_POSITION_3D and norm_key != "hips":
 			continue
 
 		var target_bone := _match_vrm_bone(norm_key, bone_lookup)
 		if target_bone.is_empty():
 			continue
+		var dst_idx: int = skel.find_bone(target_bone)
+		if dst_idx < 0:
+			continue
 
 		var nt: int = dst.add_track(t_type)
 		dst.track_set_path(nt, NodePath("%s:%s" % [skel_prefix, target_bone]))
 		dst.track_set_interpolation_type(nt, src.track_get_interpolation_type(t))
-		for k in range(src.track_get_key_count(t)):
-			var kt := src.track_get_key_time(t, k)
-			var kv: Variant = src.track_get_key_value(t, k)
-			dst.track_insert_key(nt, kt, kv)
+
+		if t_type == Animation.TYPE_ROTATION_3D:
+			var has_src_ref: bool = src_rest.has(raw_bone) and src_grest.has(raw_bone)
+			var r_src: Quaternion = src_rest.get(raw_bone, Quaternion.IDENTITY)
+			var g_src: Quaternion = src_grest.get(raw_bone, Quaternion.IDENTITY)
+			var r_dst: Quaternion = skel.get_bone_rest(dst_idx).basis.get_rotation_quaternion()
+			var g_dst: Quaternion = skel.get_bone_global_rest(dst_idx).basis.get_rotation_quaternion()
+			var g_src_inv: Quaternion = g_src.inverse()
+			var r_src_inv: Quaternion = r_src.inverse()
+			var g_dst_inv: Quaternion = g_dst.inverse()
+
+			for k in range(src.track_get_key_count(t)):
+				var kt := src.track_get_key_time(t, k)
+				var p_src: Quaternion = src.track_get_key_value(t, k)
+				var p_dst: Quaternion = p_src
+				if has_src_ref:
+					# 核心共轭公式：局部增量 -> 模型空间旋转 -> 目标骨骼局部旋转
+					var d_model: Quaternion = g_src * (r_src_inv * p_src) * g_src_inv
+					p_dst = (r_dst * (g_dst_inv * d_model * g_dst)).normalized()
+				dst.track_insert_key(nt, kt, p_dst)
+		else:
+			# Hips 位置轨：按 VRM 与 Mixamo 身高比缩放垂直起伏，且原地动作归零水平位移防漂移
+			var lock_xz: bool = not anim_name.begins_with("death") and anim_name != "ultra_flying_kick"
+			for k in range(src.track_get_key_count(t)):
+				var kt := src.track_get_key_time(t, k)
+				var raw_pos: Vector3 = src.track_get_key_value(t, k)
+				var scaled_pos := Vector3(
+					dst_hips_rest_pos.x if lock_xz else raw_pos.x * hips_scale,
+					raw_pos.y * hips_scale,
+					dst_hips_rest_pos.z if lock_xz else raw_pos.z * hips_scale
+				)
+				dst.track_insert_key(nt, kt, scaled_pos)
 
 	return dst
 

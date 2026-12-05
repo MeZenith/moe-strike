@@ -10,6 +10,15 @@ const DEFAULT_PORT: int = 27015
 const MAX_CLIENTS: int = 16
 const TEAM_BLUE: int = 0   # 蓝方 · 蔚蓝小队（保卫者/CT）
 const TEAM_RED: int = 1    # 红方 · 樱花小队（潜伏者/T）
+const BOT_ID_START: int = -101   # BOT 虚拟 ID 起点（严格为负数，与 ENet 真人 peer_id >= 1 永不冲突）
+
+## 蔚蓝档案风 BOT 代号库（16 人满房 8v8 不重名）
+const BOT_NAMES: Array[String] = [
+	"[BOT] 白子", "[BOT] 星野", "[BOT] 优香", "[BOT] 爱丽丝",
+	"[BOT] 芹香", "[BOT] 诺亚", "[BOT] 桃井", "[BOT] 绿",
+	"[BOT] 日奈", "[BOT] 阿露", "[BOT] 睦月", "[BOT] 佳代子",
+	"[BOT] 遥香", "[BOT] 伊织", "[BOT] 泉奈", "[BOT] 梓",
+]
 
 signal server_started
 signal connected_to_host
@@ -28,13 +37,14 @@ var local_player_name: String = "阿罗娜小队"
 var local_team: int = TEAM_BLUE
 ## 当前是否已经进入战场对局
 var in_match: bool = false
-## 建房配置（供第三批 BOT 自动补位系统读取：mode / team_size / enable_bots / bot_difficulty）
+## 建房配置（驱动 BOT 自动补位系统：mode / team_size / enable_bots / bot_difficulty）
 var match_config: Dictionary = {
 	"mode": "tdm",
 	"team_size": 5,
 	"enable_bots": true,
 	"bot_difficulty": 1,
 }
+var _next_bot_id: int = BOT_ID_START
 
 
 func _ready() -> void:
@@ -153,6 +163,7 @@ func disconnect_network() -> void:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
 	players.clear()
+	_next_bot_id = BOT_ID_START
 	is_dedicated_server = false
 	in_match = false
 
@@ -181,11 +192,89 @@ func broadcast_player_list() -> void:
 	client_sync_players.rpc(players)
 
 
-func _make_player_record(peer_id: int, p_name: String, team: int) -> Dictionary:
+## 判断指定 ID 是否为服务端生成的 BOT 虚拟玩家
+func is_bot_id(peer_id: int) -> bool:
+	return peer_id < 0
+
+
+## 根据 match_config 自动补足或裁减红/蓝双方 BOT（仅服务端调用）
+## 规则：开启 enable_bots 时，让每队总人数达到 team_size（1v1 / 5v5 / 8v8）；真人加入时优先替换同队 BOT
+func sync_bots_to_match_config() -> void:
+	if multiplayer.multiplayer_peer == null or not multiplayer.is_server():
+		return
+
+	var enable_bots: bool = bool(match_config.get("enable_bots", true))
+	var target_per_team: int = clampi(int(match_config.get("team_size", 5)), 1, 8)
+	var changed: bool = false
+
+	if not enable_bots:
+		var bot_ids: Array = []
+		for pid in players.keys():
+			if is_bot_id(int(pid)):
+				bot_ids.append(int(pid))
+		for bid in bot_ids:
+			players.erase(bid)
+			changed = true
+		if changed:
+			broadcast_player_list()
+		return
+
+	for team_id in [TEAM_BLUE, TEAM_RED]:
+		var humans: Array[int] = []
+		var bots: Array[int] = []
+		for pid_var in players.keys():
+			var pid: int = int(pid_var)
+			var info: Dictionary = players[pid]
+			if int(info.get("team", -1)) != team_id:
+				continue
+			if is_bot_id(pid):
+				bots.append(pid)
+			else:
+				humans.append(pid)
+
+		var total_count: int = humans.size() + bots.size()
+		# 若当前阵营人数超过档位上限且存在 BOT，自动踢出多余 BOT 给真人腾位
+		while total_count > target_per_team and not bots.is_empty():
+			var kick_id: int = bots.pop_back()
+			players.erase(kick_id)
+			total_count -= 1
+			changed = true
+
+		# 若当前阵营人数不足，自动补足对应数量的 BOT（随机配发 AK47 / M4A1 / AWP）
+		while total_count < target_per_team:
+			var bot_id: int = _next_bot_id
+			_next_bot_id -= 1
+			var bot_name: String = _pick_unused_bot_name(team_id)
+			var roll: float = randf()
+			var bot_weapon: String = "ak47" if roll < 0.55 else ("m4a1" if roll < 0.85 else "awp")
+			var rec: Dictionary = _make_player_record(bot_id, bot_name, team_id, true)
+			rec["weapon_id"] = bot_weapon
+			players[bot_id] = rec
+			total_count += 1
+			changed = true
+
+	if changed:
+		broadcast_player_list()
+
+
+func _pick_unused_bot_name(team_id: int) -> String:
+	var used: Dictionary = {}
+	for info in players.values():
+		used[String(info.get("name", ""))] = true
+	var start_idx: int = 0 if team_id == TEAM_BLUE else 8
+	for offset in range(BOT_NAMES.size()):
+		var cand: String = BOT_NAMES[(start_idx + offset) % BOT_NAMES.size()]
+		if not used.has(cand):
+			return cand
+	return "[BOT] 特工_%02d" % (randi() % 90 + 10)
+
+
+func _make_player_record(peer_id: int, p_name: String, team: int, is_bot: bool = false) -> Dictionary:
 	return {
 		"id": peer_id,
 		"name": p_name,
 		"team": team,
+		"is_bot": is_bot,
 		"kills": 0,
 		"deaths": 0,
 		"alive": true,
@@ -214,6 +303,7 @@ func _on_peer_disconnected(id: int) -> void:
 	print("[NetworkManager] 节点断开：peer_id = %d" % id)
 	if multiplayer.is_server() and players.has(id):
 		players.erase(id)
+		sync_bots_to_match_config()
 		broadcast_player_list()
 
 
@@ -247,10 +337,11 @@ func server_register_player(player_name: String, team: int) -> void:
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	var safe_team: int = clampi(team, TEAM_BLUE, TEAM_RED)
 	var safe_name: String = _sanitize_name(player_name)
-	players[sender_id] = _make_player_record(sender_id, safe_name, safe_team)
+	players[sender_id] = _make_player_record(sender_id, safe_name, safe_team, false)
 	print("[NetworkManager] 玩家注册成功：[%d] %s（%s）" % [sender_id, safe_name, get_team_name(safe_team)])
 
-	# 先把完整花名册广播给所有人，再通知该客户端切入战场
+	# 真人加入后自动平衡 BOT（替换同队多余 BOT），并把完整花名册广播给所有人
+	sync_bots_to_match_config()
 	broadcast_player_list()
 	client_enter_match.rpc_id(sender_id)
 

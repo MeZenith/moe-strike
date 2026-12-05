@@ -41,8 +41,8 @@ res://
 │   └── decals/                         # 预留墙面二次元贴纸/海报挂点素材
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面）
-│   ├── main/LobbyUI.tscn               # 蔚蓝档案风 3D 实景主界面（左侧悬浮导航 + 建房/加入/皮肤仓库/设置）
-│   ├── main/MainMenu3D.tscn            # 3D 实景展示台（VRM 美少女端枪待机 + 拖拽旋转 + 三玖 AK 预览）
+│   ├── main/LobbyUI.tscn               # 蔚蓝档案风 3D 实景主界面（纯文字/英文副标无 Emoji 悬浮导航 + 建房/加入/皮肤仓库/设置）
+│   ├── main/MainMenu3D.tscn            # 3D 实景展示台（VRM 美少女 Mixamo 持枪待机 + RightHand 实体端枪 + 仓库居中构图 + 360° 拖拽）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（灵敏度/开镜倍率/FOV/准星/画面/音量，持久到 user://settings.cfg）
 │   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝 8v8 出生点 + Players容器
 │   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
@@ -52,16 +52,17 @@ res://
     │   ├── WeaponDB.gd                 # 武器配置表 + 奥特飞踢配置 + 资源路径
     │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/1~5连杀与爆头图标）
     │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，驱动玩家灵敏度/FOV/准星/画面/音量）
-    │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步
-    │   └── GameManager.gd              # 权威伤害/爆头/飞踢结算、计分板、击杀播报、重生调度
+    │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
+    │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算、计分板、击杀播报、3秒重生调度
     ├── player/
     │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳算法
-    │   ├── PlayerController.gd         # 输入、视角、后坐力、切枪、奥特飞踢、网络同步
+    │   ├── PlayerController.gd         # 真人输入/视角/后坐力/切枪/飞踢/星型同步 + 服务端 BOT 物理驱动
+    │   ├── BotAI.gd                    # 服务端权威 BOT AI（Dust2 17路点 BFS 巡逻、Layer 1 通视索敌、急停点射、三档难度）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── ViewModelController.gd      # 第一人称枪模（优先自制痛枪+Tween程序化动画/Magazine弹匣抽插/F检视，回退CS原版）
-    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Mixamo 动画驱动、爆头 happy/受击 surprised 表情联动
+    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Rest-Pose 共轭 Mixamo 18 动作重定向、RightHand 端枪挂点、面部表情联动
     ├── world/
-    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、生成碰撞、刷 BA 粉红/清新材质、贴纸挂点、8v8出生点
+    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷 BA 粉红/清新材质、贴纸挂点、8v8出生点、BOT路点图
     │   └── ImpactFx.gd                 # 枪口高速极细曳光弹、AWP气浪尾迹、墙面弹孔+火星溅射、爆头精致星芒
     └── ui/
         ├── LobbyUI.gd
@@ -123,4 +124,4 @@ res://
 | `death_1.fbx` | `死亡1.fbx` | 死亡动作 1 |
 | `death_2.fbx` | `死亡2.fbx` | 死亡动作 2 |
 | `death_3.fbx` | `死亡3.fbx` | 死亡动作 3 |
-| `ultra_flying_kick.fbx` | `奥特飞踢.fbx` | `F` 键彩蛋（爆头一击必杀） |
+| `ultra_flying_kick.fbx` | `奥特飞踢.fbx` | `E` 键彩蛋（爆头一击必杀） |

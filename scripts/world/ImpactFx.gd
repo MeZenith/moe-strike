@@ -38,10 +38,11 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 	var hit_normal: Vector3 = data.get("hit_normal", Vector3.UP)
 	var hit_type: String = String(data.get("hit_type", "world"))
 
-	# 计算视觉枪口起点与当前皮肤专属弹道配色（三玖 AK = 活力樱花粉！）
+	# 计算视觉枪口起点与弹道配色（真人玩家走 SkinDB 皮肤专属色如三玖樱花粉；BOT 用经典暖金以便战场区分敌我火力）
 	var muzzle_pos: Vector3 = _resolve_visual_muzzle(shooter_id, start_pos, hit_pos)
-	var skin_col: Color = SkinDB.get_tracer_color(weapon_id) if SkinDB != null else Color(1.0, 0.94, 0.76, 0.92)
-	var is_custom_skin: bool = SkinDB != null and SkinDB.is_equipped_custom_model(weapon_id)
+	var is_bot_shooter: bool = NetworkManager.is_bot_id(shooter_id)
+	var skin_col: Color = Color(1.0, 0.90, 0.58, 0.90) if is_bot_shooter else (SkinDB.get_tracer_color(weapon_id) if SkinDB != null else Color(1.0, 0.94, 0.76, 0.92))
+	var is_custom_skin: bool = (not is_bot_shooter) and SkinDB != null and SkinDB.is_equipped_custom_model(weapon_id)
 
 	# 1. 非近战：枪口星芒闪焰 + 清晰慢速双层曳光弹 + 沿途微星粒子
 	if weapon_id != "knife":

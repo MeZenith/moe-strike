@@ -48,43 +48,43 @@ theme_override_constants/separation = 12
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
-text = "  ▶  开始对战"
+theme_override_font_sizes/font_size = 17
+text = "开始对战   / PLAY"
 
 [node name="BtnNavJoin" type="Button" parent="LeftNav"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
-theme_override_font_sizes/font_size = 16
-text = "  🌐  加入服务器"
+theme_override_font_sizes/font_size = 15
+text = "加入服务器   / JOIN"
 
 [node name="BtnNavArmory" type="Button" parent="LeftNav"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
-theme_override_font_sizes/font_size = 16
-text = "  🎀  武器与皮肤仓库"
+theme_override_font_sizes/font_size = 15
+text = "武器与皮肤仓库   / ARMORY"
 
 [node name="BtnNavRange" type="Button" parent="LeftNav"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
-text = "  🎯  靶场训练场 (M1.5)"
+text = "靶场训练场   / RANGE"
 
 [node name="BtnNavSettings" type="Button" parent="LeftNav"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
-text = "  ⚙  游戏设置"
+text = "游戏设置   / SETTINGS"
 
 [node name="BtnNavQuit" type="Button" parent="LeftNav"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
-text = "  ⏻  退出游戏"
+text = "退出游戏   / QUIT"
 
 [node name="DrawerHost" type="PanelContainer" parent="."]
 unique_name_in_owner = true
@@ -180,7 +180,7 @@ theme_override_constants/separation = 10
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-text = "★ 蔚蓝小队 (蓝)"
+text = "蔚蓝小队 [已选]"
 
 [node name="BtnHostRed" type="Button" parent="DrawerHost/VBox/TeamRow"]
 unique_name_in_owner = true
@@ -272,7 +272,7 @@ theme_override_constants/separation = 10
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-text = "★ 蔚蓝小队 (蓝)"
+text = "蔚蓝小队 [已选]"
 
 [node name="BtnJoinRed" type="Button" parent="DrawerJoin/VBox/TeamRow"]
 unique_name_in_owner = true
@@ -317,7 +317,7 @@ text = "武器与皮肤仓库 // ARMORY"
 layout_mode = 2
 theme_override_colors/font_color = Color(0.30, 0.37, 0.48, 1)
 theme_override_font_sizes/font_size = 12
-text = "拖动左侧/空白处可 360° 旋转观赏当前 3D 枪模"
+text = "鼠标左键拖拽空白处 360° 旋转观赏持枪美少女"
 
 [node name="Scroll" type="ScrollContainer" parent="DrawerArmory/VBox"]
 layout_mode = 2

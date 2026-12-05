@@ -69,6 +69,7 @@ func register_world(world: Node3D) -> void:
 	if multiplayer.is_server():
 		round_time_left = ROUND_DURATION
 		team_scores = {0: 0, 1: 0}
+		NetworkManager.sync_bots_to_match_config()
 		client_sync_match_state.rpc(team_scores, round_time_left)
 
 	_reconcile_players_in_world()
@@ -125,8 +126,9 @@ func _spawn_player_node(peer_id: int, info: Dictionary) -> void:
 		players_container = world_root
 
 	var player: Node3D = _player_scene_cache.instantiate()
-	player.name = "Player_%d" % peer_id
-	player.set_multiplayer_authority(peer_id)
+	player.name = "Bot_%d" % absi(peer_id) if peer_id < 0 else "Player_%d" % peer_id
+	# BOT 的网络控制权归属服务端 (1)，严禁给负数 ID 调用 set_multiplayer_authority
+	player.set_multiplayer_authority(1 if peer_id < 0 else peer_id)
 	players_container.add_child(player)
 
 	var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
@@ -176,14 +178,27 @@ func _collect_player_rids(peer_id: int) -> Array[RID]:
 
 ## [任意端 -> 服务端] 请求执行一次权威开火/挥刀判定
 @rpc("any_peer", "call_local", "reliable")
-func server_request_fire(origin: Vector3, direction: Vector3, weapon_id: String, is_alt: bool, _is_scoped: bool) -> void:
+func server_request_fire(origin: Vector3, direction: Vector3, weapon_id: String, is_alt: bool, is_scoped: bool) -> void:
 	if not multiplayer.is_server() or world_root == null:
 		return
 
 	var shooter_id: int = multiplayer.get_remote_sender_id()
 	if shooter_id == 0:
 		shooter_id = multiplayer.get_unique_id()
+	_execute_authoritative_fire(shooter_id, origin, direction, weapon_id, is_alt, is_scoped)
 
+
+## [仅服务端 BotAI 调用] 执行一次权威 BOT 开火判定，完整复用伤害/爆头/弹道广播链路
+func server_fire_from_bot(bot_id: int, origin: Vector3, direction: Vector3, weapon_id: String) -> void:
+	if not multiplayer.is_server() or world_root == null:
+		return
+	if not NetworkManager.is_bot_id(bot_id):
+		return
+	_execute_authoritative_fire(bot_id, origin, direction, weapon_id, false, weapon_id == "awp")
+
+
+## 统一的权威开火射线判定（真人玩家与 BOT 共用，保证规则 100% 公平一致）
+func _execute_authoritative_fire(shooter_id: int, origin: Vector3, direction: Vector3, weapon_id: String, is_alt: bool, _is_scoped: bool) -> void:
 	if not NetworkManager.players.has(shooter_id):
 		return
 	var shooter_info: Dictionary = NetworkManager.players[shooter_id]
@@ -361,10 +376,14 @@ func server_request_flying_kick(origin: Vector3, direction: Vector3) -> void:
 		var label: String = "奥特飞踢·爆头" if hit_head else "奥特飞踢"
 		client_on_shot_fx.rpc(kicker_id, "knife", origin, hit_pos, -dir, "head" if hit_head else "body")
 		_apply_authoritative_damage(kicker_id, best_victim, dmg, 0, "flying_kick", label, hit_head, origin)
-		# 若未死亡，施加明显击退冲击
+		# 若未死亡，施加明显击退冲击（BOT 直接在服务端本地施加，真人发 RPC）
 		if not hit_head and player_nodes.has(best_victim) and is_instance_valid(player_nodes[best_victim]):
 			var push_vel: Vector3 = (dir + Vector3(0.0, 0.4, 0.0)).normalized() * float(cfg["knockback"])
-			client_apply_knockback.rpc_id(best_victim, push_vel)
+			if NetworkManager.is_bot_id(best_victim):
+				if player_nodes[best_victim].has_method("apply_knockback"):
+					player_nodes[best_victim].apply_knockback(push_vel)
+			else:
+				client_apply_knockback.rpc_id(best_victim, push_vel)
 
 
 ## 权威扣血、击杀与定时重生统一入口（仅服务端调用）
@@ -380,6 +399,12 @@ func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, 
 	victim["armor"] = maxi(0, int(victim.get("armor", 0)) - armor_dmg)
 
 	client_on_damage_feedback.rpc(attacker_id, victim_id, hp_dmg, is_headshot, from_pos)
+
+	# 若受击方是 BOT 且尚未倒下，立刻通知其 BotAI 警觉并回头反击
+	if NetworkManager.is_bot_id(victim_id) and int(victim["hp"]) > 0 and player_nodes.has(victim_id):
+		var vnode: Node = player_nodes[victim_id]
+		if is_instance_valid(vnode) and vnode.has_method("notify_bot_damaged"):
+			vnode.notify_bot_damaged(attacker_id)
 
 	if int(victim["hp"]) <= 0:
 		victim["alive"] = false

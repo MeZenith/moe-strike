@@ -11,28 +11,50 @@ extends Node3D
 const DUST2_GLB_PATH: String = "res://assets/cs16_local/maps/de_dust2/de_dust2.glb"
 const BA_WORLD_SHADER_PATH: String = "res://assets/shaders/ba_toon_world.gdshader"
 
-## 经典 Dust2 蓝方（CT家）与红方（T家）米制参考坐标（各 8 个点位，支持 GDD 8v8 不重叠）
+## 经典 Dust2 蓝方（CT家）与红方（T家）米制实测地面坐标（各 8 个点位，支持 GDD 8v8 不重叠）
 const BLUE_SPAWN_COORDS: Array[Vector3] = [
-	Vector3(-56.5, 1.5, -6.5),
-	Vector3(-58.5, 1.5, -8.5),
-	Vector3(-55.0, 1.5, -9.5),
-	Vector3(-60.0, 1.5, -6.0),
-	Vector3(-57.5, 1.5, -4.5),
-	Vector3(-54.2, 1.5, -6.0),
-	Vector3(-59.5, 1.5, -10.2),
-	Vector3(-56.2, 1.5, -11.4),
+	Vector3(-56.9, -2.5, -6.6),
+	Vector3(-58.2, -2.5, -8.4),
+	Vector3(-55.2, -2.5, -9.2),
+	Vector3(-53.4, -2.5, -10.6),
+	Vector3(-57.5, -2.5, -4.8),
+	Vector3(-54.6, -2.5, -6.2),
+	Vector3(-59.0, -2.5, -10.2),
+	Vector3(-55.8, -2.5, -11.4),
 ]
 
 const RED_SPAWN_COORDS: Array[Vector3] = [
-	Vector3(19.5, 6.5, 16.0),
-	Vector3(21.5, 6.5, 18.0),
-	Vector3(18.0, 6.5, 19.5),
-	Vector3(22.5, 6.5, 14.5),
-	Vector3(20.0, 6.5, 12.5),
-	Vector3(17.2, 6.5, 15.2),
-	Vector3(23.2, 6.5, 17.5),
-	Vector3(19.0, 6.5, 21.6),
+	Vector3(19.3, 4.2, 15.2),
+	Vector3(21.0, 4.2, 17.4),
+	Vector3(18.2, 4.2, 19.6),
+	Vector3(19.3, 4.2, 22.8),
+	Vector3(21.4, 4.2, 14.4),
+	Vector3(17.4, 4.2, 16.5),
+	Vector3(22.4, 4.2, 20.2),
+	Vector3(18.8, 4.2, 24.0),
 ]
+
+## BOT 战术路点图（基于 de_dust2.glb 实测可通行地面坐标，覆盖中门、A大、A小、B洞、双方基地）
+## 每个节点包含：pos（世界坐标）与 links（相连路点 ID 列表，双向联通）
+const BOT_WAYPOINT_DEFS: Dictionary = {
+	"ct_spawn":       {"pos": Vector3(-56.9, -2.5, -6.6),  "links": ["ct_mid", "a_short_stairs", "b_doors"]},
+	"ct_mid":         {"pos": Vector3(-52.1, -2.5, 8.9),   "links": ["ct_spawn", "mid_doors", "b_doors"]},
+	"mid_doors":      {"pos": Vector3(-41.9, -2.5, 10.7),  "links": ["ct_mid", "mid_center", "a_short_cat"]},
+	"mid_center":     {"pos": Vector3(-27.9, -1.4, 10.7),  "links": ["mid_doors", "mid_top", "a_short_cat"]},
+	"mid_top":        {"pos": Vector3(-7.6, 0.8, 10.7),    "links": ["mid_center", "t_mid_entry", "a_long_doors"]},
+	"t_mid_entry":    {"pos": Vector3(8.9, 0.8, 10.7),     "links": ["mid_top", "t_spawn", "b_tun_entry", "a_long_doors"]},
+	"t_spawn":        {"pos": Vector3(19.3, 4.2, 15.2),    "links": ["t_mid_entry", "b_tun_entry"]},
+	"a_short_cat":    {"pos": Vector3(-36.8, 0.8, -6.4),   "links": ["mid_doors", "mid_center", "a_short_stairs"]},
+	"a_short_stairs": {"pos": Vector3(-53.3, 3.2, -7.6),   "links": ["ct_spawn", "a_short_cat", "a_site"]},
+	"a_site":         {"pos": Vector3(-63.5, 3.2, -29.2),  "links": ["a_short_stairs", "a_long_pit"]},
+	"a_long_pit":     {"pos": Vector3(-55.9, 0.8, -34.3),  "links": ["a_site", "a_long_mid"]},
+	"a_long_mid":     {"pos": Vector3(-38.1, 0.8, -33.0),  "links": ["a_long_pit", "a_long_doors"]},
+	"a_long_doors":   {"pos": Vector3(-15.2, 0.8, -27.9),  "links": ["a_long_mid", "mid_top", "t_mid_entry"]},
+	"b_doors":        {"pos": Vector3(-54.6, 0.8, 29.2),   "links": ["ct_spawn", "ct_mid", "b_site"]},
+	"b_site":         {"pos": Vector3(-57.2, 0.8, 39.4),   "links": ["b_doors", "b_upper_tun"]},
+	"b_upper_tun":    {"pos": Vector3(-31.8, 1.5, 41.9),   "links": ["b_site", "b_tun_entry"]},
+	"b_tun_entry":    {"pos": Vector3(-11.4, 0.8, 41.9),   "links": ["b_upper_tun", "t_mid_entry", "t_spawn"]},
+}
 
 ## 预留给玩家放二次元贴纸/海报的墙面挂点（中门、A大、B洞、CT家、T家）
 const POSTER_SPOTS: Array[Dictionary] = [
@@ -49,6 +71,7 @@ const POSTER_SPOTS: Array[Dictionary] = [
 
 var _ba_shader: Shader = null
 var _map_ready: bool = false
+var _bot_waypoints: Dictionary = {}
 
 
 func _ready() -> void:
@@ -56,6 +79,7 @@ func _ready() -> void:
 		_ba_shader = load(BA_WORLD_SHADER_PATH)
 	_build_dust2_map()
 	_build_poster_decal_spots()
+	_init_bot_waypoints()
 
 
 func _build_dust2_map() -> void:
@@ -118,15 +142,37 @@ func _is_invisible_brush_mesh(mi: MeshInstance3D, name_low: String) -> bool:
 	return all_sky_or_trigger
 
 
+## 为地图实体表面生成静态三角网格碰撞体（自动跳过 sky / aaatrigger 空气顶面，防止红方被弹上天）
 func _attach_world_collider(mi: MeshInstance3D) -> void:
+	var faces := PackedVector3Array()
+	var surf_cnt: int = mi.mesh.get_surface_count()
+	for s in range(surf_cnt):
+		var mat: Material = mi.get_active_material(s)
+		var mname: String = mat.resource_name.to_lower() if mat != null else ""
+		if mname == "sky" or mname == "aaatrigger" or mname == "clip" or mname == "black":
+			continue
+		var arrays := mi.mesh.surface_get_arrays(s)
+		if arrays.is_empty():
+			continue
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices = arrays[Mesh.ARRAY_INDEX]
+		if indices != null and indices.size() > 0:
+			for i in range(0, indices.size() - 2, 3):
+				faces.append(verts[indices[i]])
+				faces.append(verts[indices[i + 1]])
+				faces.append(verts[indices[i + 2]])
+		else:
+			faces.append_array(verts)
+
+	if faces.size() < 3:
+		return
+
 	var body := StaticBody3D.new()
 	body.name = mi.name + "_Col"
 	body.collision_layer = 1   # Layer 1: World
 	body.collision_mask = 0
-	var shape := mi.mesh.create_trimesh_shape()
-	if shape == null:
-		body.queue_free()
-		return
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
 	var col := CollisionShape3D.new()
 	col.shape = shape
 	body.add_child(col)
@@ -263,14 +309,46 @@ func get_spawn_point(team: int, index: int = 0) -> Transform3D:
 	return xform
 
 
+## 初始化 BOT 战术路点图（运行期自动向下贴地校正，供 BotAI.gd 寻路使用）
+func _init_bot_waypoints() -> void:
+	_bot_waypoints.clear()
+	for wp_id in BOT_WAYPOINT_DEFS.keys():
+		var raw: Dictionary = BOT_WAYPOINT_DEFS[wp_id]
+		var pos: Vector3 = _snap_to_ground(raw["pos"])
+		_bot_waypoints[wp_id] = {
+			"pos": pos,
+			"links": (raw["links"] as Array).duplicate(),
+		}
+
+
+## 供 BotAI.gd 获取当前地图的完整战术路点图
+func get_bot_waypoints() -> Dictionary:
+	if _bot_waypoints.is_empty():
+		_init_bot_waypoints()
+	return _bot_waypoints
+
+
+## 查找距离指定世界坐标最近的战术路点 ID
+func get_nearest_waypoint(world_pos: Vector3) -> String:
+	var wps := get_bot_waypoints()
+	var best_id := ""
+	var best_d2 := INF
+	for wp_id in wps.keys():
+		var d2: float = (wps[wp_id]["pos"] as Vector3).distance_squared_to(world_pos)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_id = String(wp_id)
+	return best_id
+
+
 func _snap_to_ground(pos: Vector3) -> Vector3:
 	if not is_inside_tree():
 		return pos
 	var space := get_world_3d().direct_space_state
 	if space == null:
 		return pos
-	var from := pos + Vector3(0.0, 4.0, 0.0)
-	var to := pos - Vector3(0.0, 18.0, 0.0)
+	var from := pos + Vector3(0.0, 2.6, 0.0)
+	var to := pos - Vector3(0.0, 12.0, 0.0)
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
 	var hit := space.intersect_ray(query)
 	if not hit.is_empty():

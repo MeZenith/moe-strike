@@ -151,10 +151,10 @@ func _select_team(team: int) -> void:
 	_selected_team = clampi(team, 0, 1)
 	var is_blue := (_selected_team == NetworkManager.TEAM_BLUE)
 	for b in [btn_host_blue, btn_join_blue]:
-		b.text = "★ 蔚蓝小队 (蓝)" if is_blue else "蔚蓝小队 (蓝)"
+		b.text = "蔚蓝小队 [已选]" if is_blue else "蔚蓝小队 (蓝)"
 		b.modulate = Color(1, 1, 1, 1) if is_blue else Color(0.75, 0.80, 0.88, 0.75)
 	for r in [btn_host_red, btn_join_red]:
-		r.text = "★ 樱花小队 (红)" if not is_blue else "樱花小队 (红)"
+		r.text = "樱花小队 [已选]" if not is_blue else "樱花小队 (红)"
 		r.modulate = Color(1, 1, 1, 1) if not is_blue else Color(0.84, 0.76, 0.80, 0.75)
 
 	# 实时联动 3D 展示台切换红/蓝 VRM 美少女与底座氛围环
@@ -273,13 +273,12 @@ func _rebuild_armory_cards() -> void:
 		eq_btn.custom_minimum_size = Vector2(78, 34)
 		eq_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		eq_btn.text = "已装备" if is_eq else "装备"
-		eq_btn.disabled = is_eq
 		_style_action_btn(eq_btn, Color(1.0, 0.45, 0.78) if is_eq else Color(0.05, 0.62, 0.90), Color(0.22, 0.76, 0.98))
 		eq_btn.pressed.connect(func() -> void:
 			SkinDB.equip_skin(wid, sid)
 			if _menu_stage != null and _menu_stage.has_method("refresh_weapon_preview"):
 				_menu_stage.refresh_weapon_preview(wid)
-			_show_toast("已装备：%s" % String(skin.get("display_name", sid)))
+			_show_toast("展示并装备：%s" % String(skin.get("display_name", sid)))
 			_rebuild_armory_cards()
 		)
 		row.add_child(eq_btn)

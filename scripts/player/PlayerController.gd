@@ -25,10 +25,14 @@ const SYNC_INTERVAL: float = 0.05   # 20Hz 状态同步，顺滑且省带宽
 @onready var hitbox_limb: HitboxArea = $Hitboxes/LimbHitbox
 @onready var footstep_audio: AudioStreamPlayer3D = $FootstepAudio
 
+const BOT_AI_SCRIPT: Script = preload("res://scripts/player/BotAI.gd")
+
 var peer_id: int = 1
 var player_name: String = "特工"
 var team: int = NetworkManager.TEAM_BLUE
+var is_bot: bool = false
 var is_alive: bool = true
+var _bot_ai: Node = null
 
 var current_weapon_id: String = "ak47"
 var last_weapon_id: String = "knife"
@@ -78,12 +82,16 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 	peer_id = p_id
 	player_name = p_name
 	team = p_team
+	is_bot = NetworkManager.is_bot_id(p_id)
 	global_transform = spawn_xform
 	_net_target_pos = spawn_xform.origin
 	yaw = rotation.y
 	_net_target_yaw = yaw
 	pitch = 0.0
 	is_alive = true
+
+	var info := NetworkManager.get_player_info(peer_id)
+	current_weapon_id = String(info.get("weapon_id", "ak47"))
 
 	# 绑定三个分区受击盒到当前 peer_id
 	hitbox_head.setup(peer_id, self, "head")
@@ -99,13 +107,26 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		_equip_weapon("ak47", false)
 		_emit_hud_state()
 
-	# 初始化第三人称 VRM 角色（本地玩家仅隐藏头部防遮挡镜头）
+	# 初始化第三人称 VRM 美少女与右手端枪挂点（本地玩家仅投射阴影防穿模；BOT/远端可见端枪）
 	if not NetworkManager.is_headless_mode() and vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
-		vrm_avatar.setup_avatar(team, local_ctrl)
+		vrm_avatar.setup_avatar(team, local_ctrl, true)
+		if not local_ctrl and vrm_avatar.has_method("equip_third_person_weapon"):
+			# BOT 使用轻量原版 p_model 节省 8v8 显存，玩家本人保留高精度痛枪
+			vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
+
+	# 仅在服务端为 BOT 挂载 BotAI 战术大脑
+	if is_bot and multiplayer.multiplayer_peer != null and multiplayer.is_server():
+		_bot_ai = BOT_AI_SCRIPT.new()
+		_bot_ai.name = "BotAI"
+		add_child(_bot_ai)
+		var diff: int = int(NetworkManager.match_config.get("bot_difficulty", 1))
+		_bot_ai.setup(self, diff)
 
 
 func is_local_player() -> bool:
-	if NetworkManager.is_dedicated_server or NetworkManager.is_headless_mode():
+	if is_bot or NetworkManager.is_dedicated_server or NetworkManager.is_headless_mode():
+		return false
+	if multiplayer.multiplayer_peer == null:
 		return false
 	return peer_id == multiplayer.get_unique_id()
 
@@ -153,8 +174,45 @@ func _physics_process(delta: float) -> void:
 
 	if is_local_player():
 		_process_local_player(delta)
+	elif is_bot and multiplayer.multiplayer_peer != null and multiplayer.is_server():
+		_process_bot_server(delta)
 	else:
 		_process_remote_player(delta)
+
+
+## 服务端权威驱动 BOT 移动（共用 GoldSrcMovement 物理公式）并向所有远端客户端同步位置与动画
+func _process_bot_server(delta: float) -> void:
+	if not is_alive:
+		velocity = Vector3.ZERO
+		return
+
+	var cmd: Dictionary = _bot_ai.step_bot(delta) if (_bot_ai != null and _bot_ai.has_method("step_bot")) else {}
+	var wish_dir: Vector3 = cmd.get("wish_dir", Vector3.ZERO)
+	var jump_pressed: bool = bool(cmd.get("jump", false))
+	var firing: bool = bool(cmd.get("firing", false))
+	_is_crouching = bool(cmd.get("crouch", false))
+
+	rotation.y = yaw
+	head_pivot.rotation.x = pitch
+	_update_crouch_geometry(delta)
+
+	var w: Dictionary = WeaponDB.get_weapon(current_weapon_id)
+	var max_spd: float = float(w.get("move_speed", 5.5)) * 0.92
+	velocity = _movement.step(velocity, wish_dir, max_spd, is_on_floor(), jump_pressed, _is_crouching, false, delta)
+	move_and_slide()
+
+	# 房主端直接驱动本地看到的 BOT 美少女动画，同时 20Hz 同步给其余联机客户端
+	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, firing)
+	_sync_accum += delta
+	if _sync_accum >= SYNC_INTERVAL and multiplayer.multiplayer_peer != null:
+		_sync_accum = 0.0
+		_send_local_state_sync()
+
+
+## 供 GameManager 在 BOT 受伤时通知其 BotAI 立刻回头警觉
+func notify_bot_damaged(attacker_id: int) -> void:
+	if _bot_ai != null and _bot_ai.has_method("on_damaged_by"):
+		_bot_ai.on_damaged_by(attacker_id)
 
 
 func _process_local_player(delta: float) -> void:
@@ -508,6 +566,8 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 		_emit_hud_state()
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("death")
+	if _bot_ai != null and _bot_ai.has_method("on_died"):
+		_bot_ai.on_died()
 
 
 ## 由 GameManager 权威通知 3 秒后重生
@@ -536,6 +596,8 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 		_emit_hud_state()
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("respawn")
+	if _bot_ai != null and _bot_ai.has_method("on_respawned"):
+		_bot_ai.on_respawned()
 
 
 ## 接受服务端奥特飞踢身体命中后的击退脉冲
@@ -569,14 +631,15 @@ func _emit_hud_state() -> void:
 # 玩家位置与动作状态网络同步 RPC（星型拓扑：客户端 -> 服务端 -> 其他客户端）
 # ==============================================================================
 
-## 本机发送状态同步：客户端只发给服务端(ID=1)；房主服务端直接定向广播给其他客户端
+## 本机发送状态同步：客户端只发给服务端(ID=1)；服务端直接定向广播给其他真人客户端（自动跳过负数 BOT ID）
 func _send_local_state_sync() -> void:
 	if multiplayer.multiplayer_peer == null:
 		return
 	if multiplayer.is_server():
 		for other_id in NetworkManager.players.keys():
-			if int(other_id) != peer_id:
-				rpc_sync_state.rpc_id(int(other_id), global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+			var oid: int = int(other_id)
+			if oid > 1 and oid != peer_id:
+				rpc_sync_state.rpc_id(oid, global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
 	else:
 		rpc_sync_state.rpc_id(1, global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
 
@@ -593,13 +656,17 @@ func rpc_sync_state(pos: Vector3, sync_yaw: float, sync_pitch: float, vel: Vecto
 	_net_vel = vel
 	_net_crouching = crouching
 	_net_on_floor = on_floor
-	current_weapon_id = weapon_id
+	if current_weapon_id != weapon_id:
+		current_weapon_id = weapon_id
+		if not is_local_player() and vrm_avatar != null and vrm_avatar.has_method("equip_third_person_weapon"):
+			vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
 
-	# 服务端收到客户端发来的单播同步后，统一转发给其余客户端（每端只收一次，无重复发包）
+	# 服务端收到客户端发来的单播同步后，统一转发给其余真人客户端（跳过 BOT 与自身）
 	if multiplayer.is_server() and sender_id == peer_id:
 		for other_id in NetworkManager.players.keys():
-			if int(other_id) != peer_id and int(other_id) != 1:
-				rpc_sync_state.rpc_id(int(other_id), pos, sync_yaw, sync_pitch, vel, crouching, on_floor, weapon_id)
+			var oid: int = int(other_id)
+			if oid > 1 and oid != peer_id:
+				rpc_sync_state.rpc_id(oid, pos, sync_yaw, sync_pitch, vel, crouching, on_floor, weapon_id)
 
 
 @rpc("any_peer", "call_local", "reliable")
