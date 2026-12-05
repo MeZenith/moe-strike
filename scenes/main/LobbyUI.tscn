@@ -161,6 +161,6 @@ autowrap_mode = 3
 layout_mode = 2
 theme_override_colors/font_color = Color(0.39, 0.45, 0.55, 1)
 theme_override_font_sizes/font_size = 12
-text = "按键：WASD移动 | Space连跳 | Ctrl蹲 | Shift静步 | 1-4/Q切枪 | R换弹 | T樱花粉枪皮 | F奥特飞踢(爆头秒杀) | Tab计分板"
+text = "按键：WASD移动 | Space连跳 | Ctrl蹲 | Shift静步 | 1-4/Q切枪 | R换弹 | F武器检视 | E奥特飞踢(爆头秒杀) | Tab计分板"
 horizontal_alignment = 1
 autowrap_mode = 3

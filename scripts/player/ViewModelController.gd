@@ -1,27 +1,38 @@
 extends Node3D
 ## 第一人称武器挂点控制器（ViewModelController）
 ##
+## 挂在节点：Player/HeadPivot/Camera3D/ViewModelRig
 ## 核心职责：
-## 1. 加载 4 把核心武器 v_*.glb（AK47 / M4A1 / AWP / Knife）
-## 2. 自动消除原版 Bip01 偏移（基于 Mesh AABB 居中归零），并缩放到 0.85 适配二次元角色比例
-## 3. 默认开启且支持按 T 键一键切换「猛男粉 / 樱花涂装」着色器覆盖（sakura_weapon.gdshader）
-## 4. 播放开火、换弹、切枪、消音器拆装动画与原版 CS1.6 真实音频，并叠加呼吸/走动晃动和后坐回弹
+## 1. 优先加载自制高精度二次元痛枪（assets/weapons/custom/<id>.glb），缺失时回退原版 CS1.6 模型
+## 2. 所有武器直接渲染原生高质量贴图（已彻底移除旧的樱花粉覆盖着色器）
+## 3. 自动区分两套动画驱动：
+##    - 无 AnimationPlayer 的自制痛枪：启用流畅 Tween 程序化动画（切枪/开火/换弹/F键侧翻检视），
+##      并自动识别独立 `Magazine` 弹匣子节点同步播放「拔出 -> 换匣 -> 咔哒插回」动画！
+##    - 带 AnimationPlayer 的原版枪模：播放内置骨骼动画，同样支持按 F 检视展示
+## 4. 对外提供 get_muzzle_world_position() 供 ImpactFx 从右下真实枪口射出高速细曳光弹
 
-const SAKURA_SHADER_PATH: String = "res://assets/shaders/sakura_weapon.gdshader"
-const ANIME_WEAPON_SCALE: float = 0.85
+const LEGACY_WEAPON_SCALE: float = 0.85
 
-## 每把武器在摄像机前的实测校准位姿（pos 为偏移米，rot_y 为绕 Y 轴朝向校正度）
-## 说明：v_ak47 / v_m4a1 / v_awp 绕 Y 转 -90° 后枪口笔直朝向正前方准星，枪托稳稳落在右下角；
-## 匕首原模型已朝向 -Z，保持 rot_y = 0° 即可。
-const WEAPON_TRANSFORMS: Dictionary = {
-	"ak47": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0},
-	"m4a1": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0},
-	"awp": {"pos": Vector3(0.24, -0.03, -0.02), "rot_y": -90.0},
-	"knife": {"pos": Vector3(0.0, -0.02, -0.08), "rot_y": 0.0},
+## 自制高精度二次元痛枪位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
+## 中野三玖 AK.glb 实测：枪口在 -X（全长 1.185m），绕 Y 转 -90° 后枪口直指正前方 -Z！
+const CUSTOM_WEAPON_TRANSFORMS: Dictionary = {
+	"ak47": {
+		"pos": Vector3(0.22, -0.34, -0.36),
+		"rot_y": -90.0,
+		"scale": 0.72,
+		"muzzle": Vector3(0.22, -0.14, -0.82),
+	},
+}
+
+## 原版 CS1.6 武器回退位姿表（当某把枪尚未放入 assets/weapons/custom/ 时使用）
+const LEGACY_WEAPON_TRANSFORMS: Dictionary = {
+	"ak47": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.20, -0.10, -0.68)},
+	"m4a1": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.20, -0.10, -0.72)},
+	"awp": {"pos": Vector3(0.24, -0.03, -0.02), "rot_y": -90.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.20, -0.10, -0.80)},
+	"knife": {"pos": Vector3(0.0, -0.02, -0.08), "rot_y": 0.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.10, -0.12, -0.38)},
 }
 
 var current_weapon_id: String = ""
-var sakura_skin_enabled: bool = true
 var is_silenced: bool = true
 
 var _weapon_pivot: Node3D = null
@@ -29,12 +40,25 @@ var _weapon_instance: Node3D = null
 var _anim_player: AnimationPlayer = null
 var _audio_fire: AudioStreamPlayer = null
 var _audio_foley: AudioStreamPlayer = null
-var _sakura_shader: Shader = null
 
+# 自制高精度痛枪专用状态与弹匣节点引用
+var _is_custom_model: bool = false
+var _is_procedural: bool = false
+var _magazine_node: Node3D = null
+var _magazine_rest_pos: Vector3 = Vector3.ZERO
+var _magazine_rest_rot: Vector3 = Vector3.ZERO
+
+# 程序化动画（Tween）与后坐力/晃动叠加变量
+var _base_offset: Vector3 = Vector3(0.22, -0.34, -0.36)
+var _muzzle_local_pos: Vector3 = Vector3(0.22, -0.14, -0.82)
 var _bob_time: float = 0.0
 var _recoil_offset: Vector3 = Vector3.ZERO
-var _recoil_rot_x: float = 0.0
-var _base_offset: Vector3 = Vector3(0.20, -0.22, -0.34)
+var _recoil_rot_deg: Vector3 = Vector3.ZERO
+var _proc_pos: Vector3 = Vector3.ZERO
+var _proc_rot_deg: Vector3 = Vector3.ZERO
+var _action_tween: Tween = null
+var _mag_tween: Tween = null
+var _is_inspecting: bool = false
 
 
 func _ready() -> void:
@@ -56,43 +80,50 @@ func _ensure_nodes() -> void:
 		_audio_foley.name = "FoleyAudio"
 		_audio_foley.volume_db = -5.0
 		add_child(_audio_foley)
-	if _sakura_shader == null and ResourceLoader.exists(SAKURA_SHADER_PATH):
-		_sakura_shader = load(SAKURA_SHADER_PATH)
 
 
 func _process(delta: float) -> void:
 	if _weapon_pivot == null:
 		return
-	# 后坐力位移和枪口上跳平滑回弹
-	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
-	_recoil_rot_x = lerpf(_recoil_rot_x, 0.0, minf(1.0, delta * 12.0))
+	# 开火后的瞬时后坐位移与枪口上扬平滑回弹
+	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, minf(1.0, delta * 16.0))
+	_recoil_rot_deg = _recoil_rot_deg.lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
 
 
-## 由 PlayerController 每帧驱动第一人称持枪走路摆动与回弹
+## 由 PlayerController 每帧驱动第一人称持枪呼吸/走动晃动，并与程序化 Tween 和后坐力叠加
 func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> void:
 	if _weapon_pivot == null:
 		return
 	var bob_pos := Vector3.ZERO
+	# 检视武器时减小走路晃动，方便仔细欣赏三玖立绘
+	var sway_mult: float = 0.25 if _is_inspecting else 1.0
 	if is_on_floor and horizontal_speed > 0.35:
 		_bob_time += delta * clampf(horizontal_speed * 2.1, 4.0, 12.0)
-		bob_pos.x = sin(_bob_time) * 0.012
-		bob_pos.y = absf(cos(_bob_time)) * -0.014
+		bob_pos.x = sin(_bob_time) * 0.011 * sway_mult
+		bob_pos.y = absf(cos(_bob_time)) * -0.013 * sway_mult
 	else:
 		_bob_time += delta * 1.4
-		bob_pos.y = sin(_bob_time) * 0.0025
+		bob_pos.y = sin(_bob_time) * 0.0022 * sway_mult
 
-	_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset
-	_weapon_pivot.rotation = Vector3(_recoil_rot_x, 0.0, 0.0)
+	_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset + _proc_pos
+	_weapon_pivot.rotation_degrees = _recoil_rot_deg + _proc_rot_deg
 
 
-## 切换并实例化目标第一人称武器
+## 返回当前第一人称武器在世界空间中的真实枪口坐标（供 ImpactFx 射出极细高速曳光弹）
+func get_muzzle_world_position() -> Vector3:
+	if not is_inside_tree():
+		return Vector3.ZERO
+	return to_global(_muzzle_local_pos + _recoil_offset * 0.5)
+
+
+## 切换并实例化目标第一人称武器（优先加载 assets/weapons/custom/<id>.glb）
 func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	_ensure_nodes()
+	_stop_procedural_tweens()
 	current_weapon_id = weapon_id
 	is_silenced = silenced
-	var cfg: Dictionary = WEAPON_TRANSFORMS.get(weapon_id, {"pos": Vector3(0.02, -0.02, -0.42), "rot_y": 90.0})
-	_base_offset = cfg["pos"]
-	var base_rot_y: float = float(cfg["rot_y"])
+	_is_inspecting = false
+	_magazine_node = null
 
 	if _weapon_instance != null and is_instance_valid(_weapon_instance):
 		_weapon_instance.queue_free()
@@ -103,42 +134,235 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	if w.is_empty():
 		return
 
-	var scene: PackedScene = WeaponDB.safe_load_scene(String(w.get("v_model", "")))
+	_is_custom_model = WeaponDB.has_custom_viewmodel(weapon_id)
+	var model_path: String = WeaponDB.resolve_viewmodel_path(weapon_id)
+	var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get(weapon_id, {}) if _is_custom_model else LEGACY_WEAPON_TRANSFORMS.get(weapon_id, {})
+	if cfg.is_empty():
+		cfg = LEGACY_WEAPON_TRANSFORMS.get(weapon_id, {"pos": Vector3(0.22, -0.20, -0.36), "rot_y": -90.0, "scale": 0.78, "muzzle": Vector3(0.20, -0.12, -0.75)})
+
+	_base_offset = cfg["pos"]
+	_muzzle_local_pos = cfg.get("muzzle", Vector3(0.20, -0.12, -0.75))
+	var base_rot_y: float = float(cfg.get("rot_y", -90.0))
+	var model_scale: float = float(cfg.get("scale", LEGACY_WEAPON_SCALE))
+
+	var scene: PackedScene = WeaponDB.safe_load_scene(model_path)
 	if scene != null:
 		_weapon_instance = scene.instantiate()
 		_weapon_pivot.add_child(_weapon_instance)
-		_prepare_viewmodel_mesh(_weapon_instance, base_rot_y)
+		_prepare_viewmodel_mesh(_weapon_instance, base_rot_y, model_scale)
 		_anim_player = _find_animation_player(_weapon_instance)
+		_is_procedural = (_anim_player == null)
 		if _anim_player != null and not _anim_player.animation_finished.is_connected(_on_anim_finished):
 			_anim_player.animation_finished.connect(_on_anim_finished)
-		_apply_sakura_skin_state()
+		# 搜索独立的弹匣子节点（Magazine），换弹时可做真实抽插动作！
+		_locate_magazine_node(_weapon_instance)
 	else:
-		# 缺失 GLB 时生成简洁几何枪模占位，不崩不白屏
 		_weapon_instance = _create_placeholder_gun(weapon_id)
 		_weapon_pivot.add_child(_weapon_instance)
+		_is_procedural = true
 
-	# 立即把挂点摆到当前武器基准位，保证第一帧就出现在屏幕右下角
 	_weapon_pivot.position = _base_offset
-	_weapon_pivot.rotation = Vector3.ZERO
+	_weapon_pivot.rotation_degrees = Vector3.ZERO
 	play_draw()
 
 
-## 配置第一人称武器朝向、0.85 二次元比例缩放与防剔除保护
-func _prepare_viewmodel_mesh(root: Node3D, rot_y_deg: float) -> void:
+## 配置武器朝向、比例、视锥剔除保护，完整保留自制痛枪原生高清贴图材质
+func _prepare_viewmodel_mesh(root: Node3D, rot_y_deg: float, model_scale: float) -> void:
 	root.position = Vector3.ZERO
 	root.rotation_degrees = Vector3(0.0, rot_y_deg, 0.0)
-	root.scale = Vector3.ONE * ANIME_WEAPON_SCALE
+	root.scale = Vector3.ONE * model_scale
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi == null:
 			continue
-		# 扩大视锥剔除边界，防止骨骼动画把枪模带出静态绑定盒而被引擎误隐身！
-		mi.extra_cull_margin = 2.0
-		# 第一人称武器关闭自身阴影投射，避免在镜头前投下怪异黑影
+		# 扩大剔除边界防骨骼/程序动画把枪带出静态包围盒导致隐身，并关闭自阴影免得镜头前发黑
+		mi.extra_cull_margin = 2.5
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
-## 切枪/开火/换弹动画播完后自动回落到待机动画
+## 在自制痛枪节点树中查找独立弹匣节点 `Magazine`（大小写不敏感）
+func _locate_magazine_node(root: Node3D) -> void:
+	_magazine_node = null
+	for node in root.find_children("*", "Node3D", true, false):
+		if "magazine" in node.name.to_lower():
+			_magazine_node = node as Node3D
+			_magazine_rest_pos = _magazine_node.position
+			_magazine_rest_rot = _magazine_node.rotation_degrees
+			return
+
+
+## 切枪抬起动作（自制痛枪走利落 Tween 上抬，原版枪走骨骼动画）
+func play_draw() -> void:
+	_stop_procedural_tweens()
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	_play_foley_sound(String(w.get("sounds", {}).get("deploy", "")))
+
+	if _is_procedural:
+		_proc_pos = Vector3(0.0, -0.18, 0.08)
+		_proc_rot_deg = Vector3(-26.0, 0.0, 12.0)
+		_action_tween = create_tween()
+		_action_tween.set_parallel(true)
+		_action_tween.tween_property(self, "_proc_pos", Vector3.ZERO, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_action_tween.tween_property(self, "_proc_rot_deg", Vector3.ZERO, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	else:
+		var anims: Dictionary = w.get("anims", {})
+		var key := "draw_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("draw_sil")) else "draw"
+		_play_anim(String(anims.get(key, "draw")))
+
+
+## 开火反馈（立刻打断检视，叠加干脆后坐上扬回弹与 CS1.6 枪声）
+func play_fire(is_alt: bool = false) -> void:
+	if _is_inspecting:
+		cancel_inspect()
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	var anims: Dictionary = w.get("anims", {})
+	var sounds: Dictionary = w.get("sounds", {})
+
+	if current_weapon_id == "knife":
+		if not _is_procedural:
+			_play_anim(String(anims.get("stab", "stab")) if is_alt else _pick_str(anims.get("slash", ["slash1"])))
+		_play_fire_sound(sounds.get("stab", []) if is_alt else sounds.get("fire", []))
+		_recoil_offset = Vector3(-0.03, -0.02, -0.09)
+		_recoil_rot_deg = Vector3(-12.0, 8.0, 0.0)
+		return
+
+	if not _is_procedural:
+		var shoot_key := "shoot_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("shoot_sil")) else "shoot"
+		_play_anim(_pick_str(anims.get(shoot_key, ["shoot1"])))
+
+	var sound_arr: Array = sounds.get("fire", [])
+	if current_weapon_id == "m4a1" and not is_silenced:
+		sound_arr = sounds.get("fire_unsilenced", sound_arr)
+	_play_fire_sound(sound_arr)
+
+	# 干脆的后坐踢枪感（自制痛枪略加重一点视觉回馈，让连发更有冲击力）
+	var kick_z: float = 0.085 if current_weapon_id == "awp" else (0.055 if _is_procedural else 0.042)
+	var kick_pitch: float = 8.5 if current_weapon_id == "awp" else (4.6 if _is_procedural else 3.2)
+	_recoil_offset = Vector3(randf_range(-0.006, 0.006), 0.012, kick_z)
+	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-1.2, 1.2), randf_range(-2.2, 2.2))
+
+
+## 换弹动作（自制痛枪自动压枪 + 三段换弹音效 + 独立 Magazine 弹匣抽插！）
+func play_reload() -> void:
+	_stop_procedural_tweens()
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	var sounds: Dictionary = w.get("sounds", {})
+	var reload_len: float = float(w.get("reload_time", 2.4))
+
+	if not _is_procedural:
+		var anims: Dictionary = w.get("anims", {})
+		var key := "reload_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("reload_sil")) else "reload"
+		_play_anim(String(anims.get(key, "reload")))
+		_play_foley_sound(String(sounds.get("reload_out", "")))
+		return
+
+	# === 自制痛枪程序化换弹：三段倾斜压枪 + 三段音效 ===
+	_action_tween = create_tween()
+	# 第 1 段：向右内侧倾枪退弹匣
+	_action_tween.tween_property(self, "_proc_rot_deg", Vector3(-16.0, 14.0, 26.0), 0.25).set_trans(Tween.TRANS_SINE)
+	_action_tween.parallel().tween_property(self, "_proc_pos", Vector3(-0.04, -0.05, 0.03), 0.25)
+	_action_tween.tween_callback(func() -> void: _play_foley_sound(String(sounds.get("reload_out", ""))))
+	_action_tween.tween_interval(0.75)
+
+	# 第 2 段：插回新弹匣并给枪身一记干脆的咔哒上震
+	_action_tween.tween_callback(func() -> void: _play_foley_sound(String(sounds.get("reload_in", ""))))
+	_action_tween.tween_property(self, "_proc_pos", Vector3(-0.03, -0.01, 0.02), 0.14).set_trans(Tween.TRANS_BACK)
+	_action_tween.tween_property(self, "_proc_pos", Vector3(-0.04, -0.05, 0.03), 0.16)
+	_action_tween.tween_interval(0.32)
+
+	# 第 3 段：拉枪栓（bolt_pull）回正端枪
+	_action_tween.tween_callback(func() -> void: _play_foley_sound(String(sounds.get("bolt", ""))))
+	_action_tween.tween_property(self, "_proc_rot_deg", Vector3(6.0, -8.0, -10.0), 0.16)
+	_action_tween.tween_property(self, "_proc_pos", Vector3(-0.01, -0.02, 0.06), 0.14)
+	var rest_t: float = maxf(0.22, reload_len - 2.0)
+	_action_tween.tween_property(self, "_proc_rot_deg", Vector3.ZERO, rest_t).set_trans(Tween.TRANS_SINE)
+	_action_tween.parallel().tween_property(self, "_proc_pos", Vector3.ZERO, rest_t).set_trans(Tween.TRANS_SINE)
+
+	# === 若模型带有独立 `Magazine` 子节点，同步播放真实弹匣向下拔出再咔哒插回！ ===
+	if _magazine_node != null and is_instance_valid(_magazine_node):
+		_magazine_node.position = _magazine_rest_pos
+		_magazine_node.rotation_degrees = _magazine_rest_rot
+		_mag_tween = create_tween()
+		# 0.22s 后弹匣顺着弧线向下拔出并离开枪身
+		_mag_tween.tween_interval(0.22)
+		_mag_tween.tween_property(_magazine_node, "position", _magazine_rest_pos + Vector3(0.0, -0.28, 0.0), 0.34).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		_mag_tween.parallel().tween_property(_magazine_node, "rotation_degrees", _magazine_rest_rot + Vector3(0.0, 0.0, -18.0), 0.34)
+		# 在屏幕外短暂停留（模拟手掏新弹匣）
+		_mag_tween.tween_interval(0.38)
+		# 从下方利落推回弹匣井咔哒归位
+		_mag_tween.tween_property(_magazine_node, "position", _magazine_rest_pos, 0.26).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		_mag_tween.parallel().tween_property(_magazine_node, "rotation_degrees", _magazine_rest_rot, 0.24)
+
+
+## 按 F 键武器检视：优雅拉近并两侧翻转枪身，360° 炫耀中野三玖高精度痛枪立绘！
+func play_inspect() -> void:
+	if _weapon_instance == null or _is_inspecting:
+		return
+	_stop_procedural_tweens()
+	_is_inspecting = true
+
+	_action_tween = create_tween()
+	# 阶段 1：把枪拉近画面中偏右，侧翻展示左侧大立绘（三玖本体！）
+	_action_tween.tween_property(self, "_proc_pos", Vector3(-0.08, 0.05, -0.05), 0.42).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_action_tween.parallel().tween_property(self, "_proc_rot_deg", Vector3(8.0, 56.0, -22.0), 0.42).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_action_tween.tween_interval(0.95)
+
+	# 阶段 2：柔和翻向另一侧展示右侧细节与枪身涂装
+	_action_tween.tween_property(self, "_proc_pos", Vector3(-0.05, 0.03, -0.04), 0.45).set_trans(Tween.TRANS_SINE)
+	_action_tween.parallel().tween_property(self, "_proc_rot_deg", Vector3(-6.0, -42.0, 26.0), 0.45).set_trans(Tween.TRANS_SINE)
+	_action_tween.tween_interval(0.75)
+
+	# 阶段 3：优雅收回常规端枪姿势
+	_action_tween.tween_property(self, "_proc_pos", Vector3.ZERO, 0.36).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_action_tween.parallel().tween_property(self, "_proc_rot_deg", Vector3.ZERO, 0.36).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_action_tween.tween_callback(func() -> void: _is_inspecting = false)
+
+
+## 开火/换弹/开镜时立刻打断检视，丝滑回正不卡手
+func cancel_inspect() -> void:
+	if not _is_inspecting:
+		return
+	_stop_procedural_tweens()
+	_is_inspecting = false
+	_proc_pos = Vector3.ZERO
+	_proc_rot_deg = Vector3.ZERO
+
+
+func play_silencer_toggle(now_silenced: bool) -> void:
+	cancel_inspect()
+	is_silenced = now_silenced
+	var w := WeaponDB.get_weapon("m4a1")
+	var anims: Dictionary = w.get("anims", {})
+	var sounds: Dictionary = w.get("sounds", {})
+	if now_silenced:
+		if not _is_procedural:
+			_play_anim(String(anims.get("add_silencer", "add_silencer")))
+		_play_foley_sound(String(sounds.get("silencer_on", "")))
+	else:
+		if not _is_procedural:
+			_play_anim(String(anims.get("detach_silencer", "detach_silencer")))
+		_play_foley_sound(String(sounds.get("silencer_off", "")))
+
+
+func play_dryfire() -> void:
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	_play_foley_sound(String(w.get("sounds", {}).get("dryfire", "")))
+
+
+func _stop_procedural_tweens() -> void:
+	if _action_tween != null and _action_tween.is_valid():
+		_action_tween.kill()
+		_action_tween = null
+	if _mag_tween != null and _mag_tween.is_valid():
+		_mag_tween.kill()
+		_mag_tween = null
+	if _magazine_node != null and is_instance_valid(_magazine_node):
+		_magazine_node.position = _magazine_rest_pos
+		_magazine_node.rotation_degrees = _magazine_rest_rot
+	_proc_pos = Vector3.ZERO
+	_proc_rot_deg = Vector3.ZERO
+
+
 func _on_anim_finished(anim_name: StringName) -> void:
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var anims: Dictionary = w.get("anims", {})
@@ -146,101 +370,6 @@ func _on_anim_finished(anim_name: StringName) -> void:
 	var idle_name := String(anims.get(idle_key, "idle"))
 	if String(anim_name) != idle_name:
 		_play_anim(idle_name)
-
-
-## 按 T 键一键切换「樱花粉 / 猛男粉」枪皮涂装
-func toggle_sakura_skin() -> bool:
-	sakura_skin_enabled = not sakura_skin_enabled
-	_apply_sakura_skin_state()
-	return sakura_skin_enabled
-
-
-func _apply_sakura_skin_state() -> void:
-	if _weapon_instance == null or not is_instance_valid(_weapon_instance):
-		return
-	for node in _weapon_instance.find_children("*", "MeshInstance3D", true, false):
-		var mi := node as MeshInstance3D
-		if mi == null or mi.mesh == null:
-			continue
-		for s in range(mi.mesh.get_surface_count()):
-			if not sakura_skin_enabled or _sakura_shader == null:
-				mi.set_surface_override_material(s, null)
-				continue
-
-			var orig: Material = mi.mesh.surface_get_material(s)
-			var mname: String = orig.resource_name.to_lower() if orig != null else ""
-			# 跳过原版手臂皮肤/手指/手套材质（精准用 view_skin 避免误杀 knifeskin.bmp 等武器贴图）
-			if "view_skin" in mname or "hand" in mname or "glove" in mname or "sleeve" in mname or "finger" in mname or "thumb" in mname or "arm" in mname:
-				mi.set_surface_override_material(s, null)
-				continue
-
-			var smat := ShaderMaterial.new()
-			smat.shader = _sakura_shader
-			if orig is BaseMaterial3D and (orig as BaseMaterial3D).albedo_texture != null:
-				smat.set_shader_parameter("albedo_texture", (orig as BaseMaterial3D).albedo_texture)
-				smat.set_shader_parameter("use_texture", true)
-			else:
-				smat.set_shader_parameter("use_texture", false)
-			mi.set_surface_override_material(s, smat)
-
-
-func play_draw() -> void:
-	var w := WeaponDB.get_weapon(current_weapon_id)
-	var anims: Dictionary = w.get("anims", {})
-	var key := "draw_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("draw_sil")) else "draw"
-	_play_anim(String(anims.get(key, "draw")))
-	_play_foley_sound(String(w.get("sounds", {}).get("deploy", "")))
-
-
-func play_fire(is_alt: bool = false) -> void:
-	var w := WeaponDB.get_weapon(current_weapon_id)
-	var anims: Dictionary = w.get("anims", {})
-	var sounds: Dictionary = w.get("sounds", {})
-
-	if current_weapon_id == "knife":
-		_play_anim(String(anims.get("stab", "stab")) if is_alt else _pick_str(anims.get("slash", ["slash1"])))
-		_play_fire_sound(sounds.get("stab", []) if is_alt else sounds.get("fire", []))
-		_recoil_offset = Vector3(-0.03, -0.02, -0.08)
-		return
-
-	var shoot_key := "shoot_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("shoot_sil")) else "shoot"
-	_play_anim(_pick_str(anims.get(shoot_key, ["shoot1"])))
-
-	var sound_arr: Array = sounds.get("fire", [])
-	if current_weapon_id == "m4a1" and not is_silenced:
-		sound_arr = sounds.get("fire_unsilenced", sound_arr)
-	_play_fire_sound(sound_arr)
-
-	# 枪口视觉后坐 kick
-	var kick_z: float = 0.085 if current_weapon_id == "awp" else 0.042
-	_recoil_offset = Vector3(0.0, 0.012, kick_z)
-	_recoil_rot_x = 0.14 if current_weapon_id == "awp" else 0.055
-
-
-func play_reload() -> void:
-	var w := WeaponDB.get_weapon(current_weapon_id)
-	var anims: Dictionary = w.get("anims", {})
-	var key := "reload_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("reload_sil")) else "reload"
-	_play_anim(String(anims.get(key, "reload")))
-	_play_foley_sound(String(w.get("sounds", {}).get("reload_out", "")))
-
-
-func play_silencer_toggle(now_silenced: bool) -> void:
-	is_silenced = now_silenced
-	var w := WeaponDB.get_weapon("m4a1")
-	var anims: Dictionary = w.get("anims", {})
-	var sounds: Dictionary = w.get("sounds", {})
-	if now_silenced:
-		_play_anim(String(anims.get("add_silencer", "add_silencer")))
-		_play_foley_sound(String(sounds.get("silencer_on", "")))
-	else:
-		_play_anim(String(anims.get("detach_silencer", "detach_silencer")))
-		_play_foley_sound(String(sounds.get("silencer_off", "")))
-
-
-func play_dryfire() -> void:
-	var w := WeaponDB.get_weapon(current_weapon_id)
-	_play_foley_sound(String(w.get("sounds", {}).get("dryfire", "")))
 
 
 func _play_anim(anim_name: String) -> void:
@@ -286,7 +415,7 @@ func _create_placeholder_gun(weapon_id: String) -> Node3D:
 	box.size = Vector3(0.06, 0.12, 0.55 if weapon_id != "knife" else 0.25)
 	mi.mesh = box
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.52, 0.75, 1.0)
+	mat.albedo_color = Color(0.28, 0.72, 0.96, 1.0)
 	mi.material_override = mat
 	holder.add_child(mi)
 	return holder

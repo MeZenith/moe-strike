@@ -68,6 +68,14 @@ var _is_dead: bool = false
 var _override_timer: float = 0.0
 var _current_anim: String = ""
 var _fallback_bob: float = 0.0
+var _expr_tween: Tween = null
+
+## VRM 1.0 / VRoid 常见面部 BlendShape 表情关键词映射（用于爆头 happy / 受击 surprised 联动）
+const EXPRESSION_ALIASES: Dictionary = {
+	"happy": ["happy", "joy", "fun", "smile", "fcl_all_joy", "fcl_all_fun"],
+	"surprised": ["surprised", "shock", "fcl_all_surprised"],
+	"angry": ["angry", "fcl_all_angry"],
+}
 
 ## 静态缓存已加载的原始 FBX 动画，避免每个玩家重复解析磁盘
 static var _raw_anim_cache: Dictionary = {}
@@ -382,3 +390,43 @@ func _play_if_exists(anim_name: String, force_restart: bool = false) -> void:
 		return
 	_current_anim = anim_name
 	_anim_player.play(anim_name, 0.12)
+
+
+## 联动触发 VRM 面部表情（例如爆头敌人时露出 happy 开心笑脸，受击时触发 surprised）
+func trigger_expression(expr_name: String, duration: float = 1.8) -> void:
+	if _avatar_root == null or not is_instance_valid(_avatar_root):
+		return
+	var aliases: Array = EXPRESSION_ALIASES.get(expr_name.to_lower(), [expr_name.to_lower()])
+	var matched: Array[Dictionary] = []
+
+	for node in _avatar_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		var bs_count: int = mi.get_blend_shape_count()
+		for i in range(bs_count):
+			var bs_name: String = mi.mesh.get_blend_shape_name(i).to_lower()
+			for kw in aliases:
+				if String(kw) in bs_name:
+					matched.append({"mesh": mi, "idx": i})
+					break
+
+	if matched.is_empty():
+		return
+
+	if _expr_tween != null and _expr_tween.is_valid():
+		_expr_tween.kill()
+	_expr_tween = create_tween()
+
+	# 快速拉起表情权重到 1.0，保持 duration 秒后平滑复原为 0.0
+	for item in matched:
+		var m: MeshInstance3D = item["mesh"]
+		var idx: int = int(item["idx"])
+		m.set_blend_shape_value(idx, 1.0)
+	_expr_tween.tween_interval(maxf(0.2, duration))
+	_expr_tween.tween_callback(func() -> void:
+		for item in matched:
+			var m: MeshInstance3D = item["mesh"]
+			if is_instance_valid(m):
+				m.set_blend_shape_value(int(item["idx"]), 0.0)
+	)

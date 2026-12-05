@@ -14,6 +14,8 @@ extends Node
 const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife"]
 
 # 资源根路径（集中写死，方便日后整体迁移）
+# 自制高精度二次元痛枪优先从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb）
+const CUSTOM_MODEL_ROOT := "res://assets/weapons/custom/"
 const MODEL_ROOT := "res://assets/cs16_local/models/weapons/"
 const AUDIO_WEAPON_ROOT := "res://assets/cs16_local/audio/weapons/"
 const AUDIO_PLAYER_ROOT := "res://assets/cs16_local/audio/player/"
@@ -354,6 +356,20 @@ func get_weapon_label(id: String) -> String:
 	if w.is_empty():
 		return id
 	return String(w.get("display_name", id))
+
+
+## 获取某把武器的第一人称模型路径（优先自制痛枪 assets/weapons/custom/<id>.glb，缺失回退 cs16_local）
+func resolve_viewmodel_path(id: String) -> String:
+	var custom_path: String = CUSTOM_MODEL_ROOT + id + ".glb"
+	if ResourceLoader.exists(custom_path):
+		return custom_path
+	var w := get_weapon(id)
+	return String(w.get("v_model", ""))
+
+
+## 判断当前武器是否命中了自制高精度痛枪模型
+func has_custom_viewmodel(id: String) -> bool:
+	return ResourceLoader.exists(CUSTOM_MODEL_ROOT + id + ".glb")
 
 
 # ------------------------------------------------------------------

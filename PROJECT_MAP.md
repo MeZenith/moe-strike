@@ -1,6 +1,7 @@
 # PROJECT_MAP.md — 萌弹反击 (Moe-Strike)
 
 > Godot 4.7.2 · 多人在线 3D FPS · CS1.6 GoldSrc 经典手感 × 蔚蓝档案风二次元视觉 × CF 经典 HUD 布局
+> 最高设计规范见根目录 `GDD.md`（v1.1）。
 
 ## 1. 引擎与规范
 - **引擎**：`D:\Godot\Godot_v4.7.2-stable_win64_console.exe`（Godot 4.7，GDScript，Forward+）
@@ -21,7 +22,8 @@
 res://
 ├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
 ├── assets/
-│   ├── cs16_local/                     # [.gitignore] 原版提取素材
+│   ├── weapons/custom/                 # 自制高精度二次元痛枪（优先加载：<weapon_id>.glb，如 ak47.glb）
+│   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
 │   │   ├── maps/de_dust2/de_dust2.glb
 │   │   ├── models/weapons/{ak47,m4a1,awp,knife}/ (v_*, p_*, w_*.glb)
 │   │   └── audio/
@@ -33,8 +35,8 @@ res://
 │   ├── animations/mixamo/              # 18个 Mixamo 步枪动作 (.fbx，英文映射名)
 │   ├── fonts/SourceHanSansSC-Regular.otf
 │   ├── shaders/
-│   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新/粉红三渲二地图着色器
-│   │   └── sakura_weapon.gdshader      # 猛男粉/樱花涂装枪皮覆盖着色器
+│   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新/粉红三渲二地图着色器（ACES 防过曝版）
+│   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
 │   └── decals/                         # 预留墙面二次元贴纸/海报挂点素材
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 LobbyUI）
@@ -51,11 +53,11 @@ res://
     │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳算法
     │   ├── PlayerController.gd         # 输入、视角、后坐力、切枪、奥特飞踢、网络同步
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
-    │   ├── ViewModelController.gd      # 第一人称枪模挂点（归零、0.85缩放、樱花粉切皮、动画/音效）
-    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Mixamo 动画驱动、奥特飞踢播放
+    │   ├── ViewModelController.gd      # 第一人称枪模（优先自制痛枪+Tween程序化动画/Magazine弹匣抽插/F检视，回退CS原版）
+    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Mixamo 动画驱动、爆头 happy/受击 surprised 表情联动
     ├── world/
-    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、生成碰撞、刷 BA 粉红/清新材质、布置贴纸 Decal 挂点
-    │   └── ImpactFx.gd                 # 弹道拖尾、命中火花、爆头樱花特效
+    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、生成碰撞、刷 BA 粉红/清新材质、贴纸挂点、8v8出生点
+    │   └── ImpactFx.gd                 # 枪口高速极细曳光弹、AWP气浪尾迹、墙面弹孔+火星溅射、爆头精致星芒
     └── ui/
         ├── LobbyUI.gd
         └── GameHUD.gd
@@ -93,8 +95,8 @@ res://
   - `rpc("client_sync_match_state", scores: Dictionary, time_left: float)`
 - 信号：`kill_feed_received(entry: Dictionary)`, `damage_feedback_received(data: Dictionary)`, `match_state_updated`
 
-## 5. 按键映射（已在 `project.godot` 配置）
-`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 奥特飞踢（爆头一击必杀） · `T` 切换樱花粉枪皮 · `Tab` 计分板 · `Esc` 鼠标解锁/菜单
+## 5. 按键映射（已在 `project.godot` 配置，对齐 `GDD.md`）
+`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视（展示痛枪立绘） · `E` 奥特飞踢（爆头一击必杀 / 后续兼顾下包拆包交互） · `Tab` 计分板 · `Esc` 暂停/设置菜单
 
 ## 6. 动画文件英文映射表（`res://assets/animations/mixamo/`）
 | 英文文件名 | 源中文文件名 | 用途 |

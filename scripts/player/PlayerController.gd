@@ -38,7 +38,6 @@ var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
 var is_reloading: bool = false
 var is_silenced: bool = true
 var scope_level: int = 0   # 0=关镜, 1=一倍镜(FOV 40), 2=二倍镜(FOV 15)
-var sakura_skin_enabled: bool = true
 
 var yaw: float = 0.0
 var pitch: float = 0.0
@@ -140,11 +139,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_try_start_reload()
 	elif event.is_action_pressed("alt_fire"):
 		_handle_alt_fire()
-	elif event.is_action_pressed("toggle_skin"):
-		if view_model.has_method("toggle_sakura_skin"):
-			sakura_skin_enabled = view_model.toggle_sakura_skin()
-			_emit_hud_state()
+	elif event.is_action_pressed("inspect_weapon"):
+		# F 键武器检视：侧翻展示痛枪三玖立绘（开镜或换弹时不触发）
+		if scope_level == 0 and not is_reloading and view_model.has_method("play_inspect"):
+			view_model.play_inspect()
 	elif event.is_action_pressed("flying_kick"):
+		# E 键奥特飞踢彩蛋（爆头一击必杀）
 		_try_flying_kick()
 
 
@@ -345,6 +345,8 @@ func _handle_alt_fire() -> void:
 		return
 	if current_weapon_id == "awp":
 		# AWP 两段开镜循环：关 -> 1倍 -> 2倍 -> 关
+		if view_model.has_method("cancel_inspect"):
+			view_model.cancel_inspect()
 		scope_level = (scope_level + 1) % 3
 		_emit_hud_state()
 	elif current_weapon_id == "m4a1":
@@ -458,15 +460,32 @@ func _play_player_sound(key: String) -> void:
 
 
 func _on_damage_feedback(data: Dictionary) -> void:
+	var attacker_id: int = int(data.get("attacker_id", -1))
+	var victim_id: int = int(data.get("victim_id", -1))
+	var is_hs: bool = bool(data.get("is_headshot", false))
+
+	# 联动 VRM 角色面部表情：爆头触发开心 happy 笑脸，受击触发 surprised
+	if vrm_avatar != null and vrm_avatar.has_method("trigger_expression"):
+		if attacker_id == peer_id and is_hs:
+			vrm_avatar.trigger_expression("happy", 2.2)
+		elif victim_id == peer_id:
+			vrm_avatar.trigger_expression("surprised", 1.2)
+
 	if not is_local_player():
 		return
 	var my_id: int = multiplayer.get_unique_id()
-	var is_hs: bool = bool(data.get("is_headshot", false))
-	if int(data.get("attacker_id", -1)) == my_id:
+	if attacker_id == my_id:
 		_play_player_sound("headshot" if is_hs else "body_hit")
-	elif int(data.get("victim_id", -1)) == my_id:
+	elif victim_id == my_id:
 		_play_player_sound("pain")
 	_emit_hud_state()
+
+
+## 供 ImpactFx 获取本地玩家第一人称右下枪口的世界坐标
+func get_muzzle_world_position() -> Vector3:
+	if view_model != null and view_model.has_method("get_muzzle_world_position"):
+		return view_model.get_muzzle_world_position()
+	return camera.global_position if camera != null else global_position
 
 
 ## 由 GameManager 权威通知死亡
@@ -536,7 +555,6 @@ func _emit_hud_state() -> void:
 		"reloading": is_reloading,
 		"silenced": is_silenced,
 		"scope_level": scope_level,
-		"sakura_skin": sakura_skin_enabled,
 		"kick_cd": kick_cooldown_left,
 		"kick_max_cd": float(WeaponDB.FLYING_KICK["cooldown"]),
 		"spread": current_spread_px,

@@ -138,7 +138,6 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	var reloading: bool = bool(state.get("reloading", false))
 	var silenced: bool = bool(state.get("silenced", true))
 	var scope_lv: int = int(state.get("scope_level", 0))
-	var sakura: bool = bool(state.get("sakura_skin", true))
 	var kick_cd: float = float(state.get("kick_cd", 0.0))
 	var spread: float = float(state.get("spread", 10.0))
 	var respawn_left: float = float(state.get("respawn_left", 0.0))
@@ -170,9 +169,8 @@ func _on_player_hud_state(state: Dictionary) -> void:
 		w_short += "·消音" if silenced else ""
 	if reloading:
 		w_short += "·换弹"
-	var skin_tag: String = "T:粉" if sakura else "T:原"
-	var kick_tag: String = "F:踢" if kick_cd <= 0.05 else ("F:%.0fs" % ceilf(kick_cd))
-	mini_status_lbl.text = "%s · %s · %s" % [w_short, skin_tag, kick_tag]
+	var kick_tag: String = "E:飞踢" if kick_cd <= 0.05 else ("E:%.0fs" % ceilf(kick_cd))
+	mini_status_lbl.text = "%s · F:检视 · %s" % [w_short, kick_tag]
 
 	# 正圆 AWP 开镜遮罩 + 极简 1x/2x 倍率标
 	scope_overlay.visible = alive and (scope_lv > 0)
