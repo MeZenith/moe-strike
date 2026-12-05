@@ -1,0 +1,58 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/Dust2Stylizer.gd" id="1_stylizer"]
+[ext_resource type="Script" path="res://scripts/world/ImpactFx.gd" id="2_impact"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMat_ba"]
+sky_top_color = Color(0.24, 0.64, 0.98, 1)
+sky_horizon_color = Color(0.84, 0.94, 1, 1)
+ground_bottom_color = Color(0.95, 0.88, 0.93, 1)
+ground_horizon_color = Color(0.92, 0.95, 1, 1)
+sun_angle_max = 28.0
+sun_curve = 0.08
+
+[sub_resource type="Sky" id="Sky_ba"]
+sky_material = SubResource("SkyMat_ba")
+
+[sub_resource type="Environment" id="Env_ba"]
+background_mode = 2
+sky = SubResource("Sky_ba")
+ambient_light_source = 3
+ambient_light_color = Color(0.86, 0.91, 1, 1)
+ambient_light_energy = 0.72
+tonemap_mode = 2
+tonemap_exposure = 1.08
+glow_enabled = true
+glow_intensity = 0.35
+glow_bloom = 0.12
+fog_enabled = true
+fog_light_color = Color(0.88, 0.94, 1, 1)
+fog_density = 0.0022
+
+[node name="Dust2World" type="Node3D"]
+script = ExtResource("1_stylizer")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Env_ba")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.766044, -0.454519, 0.454519, 0, 0.707107, 0.707107, -0.642788, -0.541675, 0.541675, 0, 26, 0)
+light_color = Color(1, 0.97, 0.94, 1)
+light_energy = 1.35
+shadow_enabled = true
+shadow_blur = 1.6
+
+[node name="SkyFillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.866025, 0.25, -0.433013, 0, 0.866025, 0.5, 0.5, 0.433013, -0.75, 0, 18, 0)
+light_color = Color(0.75, 0.88, 1, 1)
+light_energy = 0.42
+shadow_enabled = false
+
+[node name="MapGeometry" type="Node3D" parent="."]
+
+[node name="DecalSpots" type="Node3D" parent="."]
+
+[node name="ImpactFx" type="Node3D" parent="."]
+script = ExtResource("2_impact")
+
+[node name="Players" type="Node3D" parent="."]

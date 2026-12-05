@@ -1,0 +1,503 @@
+extends Node
+## 权威对局管理器（Autoload 单例）
+##
+## 职责：
+## - 管理战局场景（Dust2World）中的玩家生成、移除与 3 秒重生
+## - 服务端权威判定：枪械命中射线、爆头/身体/四肢分级伤害、刀战背刺、奥特飞踢彩蛋（爆头一击必杀！）
+## - 维护团队比分、计分板与击杀播报，并通过 RPC 广播特效和反馈
+
+const PLAYER_SCENE_PATH: String = "res://scenes/player/Player.tscn"
+const RESPAWN_DELAY: float = 3.0
+const ROUND_DURATION: float = 600.0
+const FIRE_MASK: int = 5     # Layer 1 (World=1) + Layer 3 (Hitbox=4)
+const HITBOX_MASK: int = 4   # 仅 Layer 3 (Hitbox=4)
+
+signal kill_feed_received(entry: Dictionary)
+signal damage_feedback_received(data: Dictionary)
+signal shot_fx_received(data: Dictionary)
+signal match_state_updated
+signal local_player_spawned(player: Node)
+
+## 团队总击杀比分：{0: 蓝方分, 1: 红方分}
+var team_scores: Dictionary = {0: 0, 1: 0}
+var round_time_left: float = ROUND_DURATION
+## 当前加载的世界场景根节点（Dust2World）
+var world_root: Node3D = null
+## 当前战场内的玩家节点映射：peer_id -> PlayerController
+var player_nodes: Dictionary = {}
+
+# 服务端防连点/冷却记录（毫秒时间戳）
+var _last_fire_msec: Dictionary = {}
+var _last_kick_msec: Dictionary = {}
+var _spawn_counter: Dictionary = {0: 0, 1: 0}
+var _sync_timer: float = 0.0
+var _player_scene_cache: PackedScene = null
+
+
+func _ready() -> void:
+	NetworkManager.player_list_changed.connect(_on_player_list_changed)
+	NetworkManager.returned_to_lobby.connect(_on_returned_to_lobby)
+
+
+func _process(delta: float) -> void:
+	if world_root == null or multiplayer.multiplayer_peer == null:
+		return
+	if not multiplayer.is_server():
+		return
+
+	# 服务端权威驱动对局倒计时，每秒同步一次给所有客户端
+	round_time_left = maxf(0.0, round_time_left - delta)
+	_sync_timer += delta
+	if _sync_timer >= 1.0:
+		_sync_timer = 0.0
+		client_sync_match_state.rpc(team_scores, round_time_left)
+		# 时间耗尽时自动开启新一轮
+		if round_time_left <= 0.0:
+			round_time_left = ROUND_DURATION
+			team_scores = {0: 0, 1: 0}
+			client_sync_match_state.rpc(team_scores, round_time_left)
+
+
+## 世界场景就绪后注册进来，立刻按当前花名册同步玩家节点
+func register_world(world: Node3D) -> void:
+	world_root = world
+	player_nodes.clear()
+	_last_fire_msec.clear()
+	_last_kick_msec.clear()
+	_spawn_counter = {0: 0, 1: 0}
+
+	if multiplayer.is_server():
+		round_time_left = ROUND_DURATION
+		team_scores = {0: 0, 1: 0}
+		client_sync_match_state.rpc(team_scores, round_time_left)
+
+	_reconcile_players_in_world()
+
+
+## 卸载世界场景时解绑
+func unregister_world() -> void:
+	world_root = null
+	player_nodes.clear()
+
+
+func _on_returned_to_lobby() -> void:
+	unregister_world()
+
+
+func _on_player_list_changed() -> void:
+	if world_root != null:
+		_reconcile_players_in_world()
+
+
+## 对齐世界场景里的玩家节点与 NetworkManager.players 花名册
+func _reconcile_players_in_world() -> void:
+	if world_root == null:
+		return
+
+	# 1. 移除已离线的玩家节点
+	var to_remove: Array = []
+	for pid in player_nodes.keys():
+		if not NetworkManager.players.has(pid):
+			to_remove.append(pid)
+	for pid in to_remove:
+		var node: Node = player_nodes[pid]
+		if is_instance_valid(node):
+			node.queue_free()
+		player_nodes.erase(pid)
+
+	# 2. 为新加入的玩家生成节点
+	for pid in NetworkManager.players.keys():
+		if not player_nodes.has(pid):
+			_spawn_player_node(int(pid), NetworkManager.players[pid])
+
+
+func _spawn_player_node(peer_id: int, info: Dictionary) -> void:
+	if world_root == null:
+		return
+	if _player_scene_cache == null:
+		if not ResourceLoader.exists(PLAYER_SCENE_PATH):
+			push_warning("[GameManager] 玩家场景尚未就绪：%s" % PLAYER_SCENE_PATH)
+			return
+		_player_scene_cache = load(PLAYER_SCENE_PATH)
+
+	var players_container: Node = world_root.get_node_or_null("Players")
+	if players_container == null:
+		players_container = world_root
+
+	var player: Node3D = _player_scene_cache.instantiate()
+	player.name = "Player_%d" % peer_id
+	player.set_multiplayer_authority(peer_id)
+	players_container.add_child(player)
+
+	var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+	var spawn_idx: int = int(_spawn_counter.get(team, 0))
+	_spawn_counter[team] = spawn_idx + 1
+	var spawn_xform: Transform3D = get_spawn_transform(team, spawn_idx)
+
+	if player.has_method("setup_player"):
+		player.setup_player(peer_id, String(info.get("name", "特工")), team, spawn_xform)
+	else:
+		player.global_transform = spawn_xform
+
+	player_nodes[peer_id] = player
+
+	if not NetworkManager.is_dedicated_server and peer_id == multiplayer.get_unique_id():
+		local_player_spawned.emit(player)
+
+
+## 获取指定阵营的出生点 Transform3D（优先从世界场景读取）
+func get_spawn_transform(team: int, index: int = 0) -> Transform3D:
+	if world_root != null and world_root.has_method("get_spawn_point"):
+		return world_root.get_spawn_point(team, index)
+
+	# 兜底出生点（基于 de_dust2.glb 实测米制坐标）
+	var pos := Vector3(-58.0 + float(index % 4) * 2.2, 0.5, -7.5) if team == NetworkManager.TEAM_BLUE else Vector3(20.0 - float(index % 4) * 2.2, 5.5, 19.0)
+	return Transform3D(Basis.IDENTITY, pos)
+
+
+## 收集某玩家身上的全部碰撞体 RID，射线检测时排除自己防止打到自己
+func _collect_player_rids(peer_id: int) -> Array[RID]:
+	var rids: Array[RID] = []
+	if not player_nodes.has(peer_id):
+		return rids
+	var root: Node = player_nodes[peer_id]
+	if not is_instance_valid(root):
+		return rids
+	if root is CollisionObject3D:
+		rids.append(root.get_rid())
+	for child in root.find_children("*", "CollisionObject3D", true, false):
+		rids.append((child as CollisionObject3D).get_rid())
+	return rids
+
+
+# ==============================================================================
+# 服务端权威开火与伤害结算
+# ==============================================================================
+
+## [任意端 -> 服务端] 请求执行一次权威开火/挥刀判定
+@rpc("any_peer", "call_local", "reliable")
+func server_request_fire(origin: Vector3, direction: Vector3, weapon_id: String, is_alt: bool, _is_scoped: bool) -> void:
+	if not multiplayer.is_server() or world_root == null:
+		return
+
+	var shooter_id: int = multiplayer.get_remote_sender_id()
+	if shooter_id == 0:
+		shooter_id = multiplayer.get_unique_id()
+
+	if not NetworkManager.players.has(shooter_id):
+		return
+	var shooter_info: Dictionary = NetworkManager.players[shooter_id]
+	if not bool(shooter_info.get("alive", false)):
+		return
+
+	var weapon: Dictionary = WeaponDB.get_weapon(weapon_id)
+	if weapon.is_empty():
+		return
+
+	# 校验射速冷却（留 0.80 宽容系数防止轻微网络抖动吞子弹）
+	var now_ms: int = Time.get_ticks_msec()
+	var fire_rate: float = float(weapon.get("fire_rate", 0.1))
+	if weapon_id == "knife" and is_alt:
+		fire_rate = 0.85
+	var last_ms: int = int(_last_fire_msec.get(shooter_id, 0))
+	if now_ms - last_ms < int(fire_rate * 800.0):
+		return
+	_last_fire_msec[shooter_id] = now_ms
+
+	var dir: Vector3 = direction.normalized()
+	if dir.length_squared() < 0.01:
+		return
+
+	var is_melee: bool = String(weapon.get("category", "")) == "melee"
+	var max_dist: float = 2.35 if is_melee else 260.0
+	var end_pos: Vector3 = origin + dir * max_dist
+
+	var space_state: PhysicsDirectSpaceState3D = world_root.get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(origin, end_pos, FIRE_MASK)
+	query.collide_with_areas = true
+	query.collide_with_bodies = true
+	query.exclude = _collect_player_rids(shooter_id)
+
+	var result: Dictionary = space_state.intersect_ray(query)
+	if result.is_empty():
+		# 未命中任何物体：只广播弹道轨迹
+		if not is_melee:
+			client_on_shot_fx.rpc(shooter_id, weapon_id, origin, end_pos, -dir, "air")
+		return
+
+	var hit_pos: Vector3 = result["position"]
+	var hit_normal: Vector3 = result["normal"]
+	var collider: Object = result["collider"]
+
+	# 判断是否命中玩家受击盒 HitboxArea
+	if collider != null and collider.has_method("get_owner_peer_id"):
+		var victim_id: int = int(collider.get_owner_peer_id())
+		var hit_zone: String = String(collider.get("hit_zone")) if collider.get("hit_zone") != null else "chest"
+
+		if victim_id != shooter_id and NetworkManager.players.has(victim_id):
+			var victim_info: Dictionary = NetworkManager.players[victim_id]
+			var same_team: bool = int(victim_info.get("team", -1)) == int(shooter_info.get("team", -2))
+			if bool(victim_info.get("alive", false)) and not same_team:
+				var dmg_result := _compute_weapon_damage(weapon, hit_zone, is_alt, victim_id, dir, int(victim_info.get("armor", 0)))
+				var is_headshot: bool = (hit_zone == "head")
+				var fx_tag: String = "head" if is_headshot else "body"
+				client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, fx_tag)
+				_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
+				return
+
+	# 命中地图墙面/地面
+	client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, "world")
+
+
+func _compute_weapon_damage(weapon: Dictionary, hit_zone: String, is_alt: bool, victim_id: int, attack_dir: Vector3, victim_armor: int) -> Dictionary:
+	var base_dmg: float = float(weapon.get("damage", 30.0))
+
+	if String(weapon.get("id", "")) == "knife" and is_alt:
+		# 匕首右键重刺：检查是否从背后偷袭（方向同向点积 > 0.35 算背刺一击必杀）
+		base_dmg = 65.0
+		if player_nodes.has(victim_id) and is_instance_valid(player_nodes[victim_id]):
+			var victim_fwd: Vector3 = -(player_nodes[victim_id] as Node3D).global_transform.basis.z
+			victim_fwd.y = 0.0
+			var atk_flat := Vector3(attack_dir.x, 0.0, attack_dir.z)
+			if victim_fwd.length_squared() > 0.01 and atk_flat.length_squared() > 0.01:
+				if victim_fwd.normalized().dot(atk_flat.normalized()) > 0.35:
+					base_dmg = float(weapon.get("stab_damage", 180.0))
+	else:
+		match hit_zone:
+			"head":
+				base_dmg *= float(weapon.get("head_mult", 4.0))
+			"limb":
+				base_dmg *= float(weapon.get("limb_mult", 0.75))
+
+	# 简易护甲减伤：有护甲时抵消约 25% 伤害，头部与重狙/背刺穿透更高
+	var hp_dmg: float = base_dmg
+	var armor_dmg: float = 0.0
+	if victim_armor > 0 and hit_zone != "limb":
+		var absorb_ratio: float = 0.15 if hit_zone == "head" else 0.28
+		armor_dmg = minf(float(victim_armor), base_dmg * absorb_ratio)
+		hp_dmg = maxf(1.0, base_dmg - armor_dmg * 0.7)
+
+	return {"hp_dmg": int(round(hp_dmg)), "armor_dmg": int(round(armor_dmg))}
+
+
+# ==============================================================================
+# 服务端权威奥特飞踢彩蛋（F 键：踢中头部一击必杀！）
+# ==============================================================================
+
+## [任意端 -> 服务端] 请求执行奥特飞踢判定
+@rpc("any_peer", "call_local", "reliable")
+func server_request_flying_kick(origin: Vector3, direction: Vector3) -> void:
+	if not multiplayer.is_server() or world_root == null:
+		return
+
+	var kicker_id: int = multiplayer.get_remote_sender_id()
+	if kicker_id == 0:
+		kicker_id = multiplayer.get_unique_id()
+
+	if not NetworkManager.players.has(kicker_id):
+		return
+	var kicker_info: Dictionary = NetworkManager.players[kicker_id]
+	if not bool(kicker_info.get("alive", false)):
+		return
+
+	var cfg: Dictionary = WeaponDB.FLYING_KICK
+	var now_ms: int = Time.get_ticks_msec()
+	var last_ms: int = int(_last_kick_msec.get(kicker_id, 0))
+	if now_ms - last_ms < int(float(cfg["cooldown"]) * 900.0):
+		return
+	_last_kick_msec[kicker_id] = now_ms
+
+	var dir: Vector3 = direction.normalized()
+	if dir.length_squared() < 0.01:
+		return
+
+	# 在飞踢前方两个采样点用球形区域扫掠敌方受击盒，优先判定头部爆头！
+	var space_state: PhysicsDirectSpaceState3D = world_root.get_world_3d().direct_space_state
+	var sphere := SphereShape3D.new()
+	sphere.radius = 0.65
+	var exclude_rids := _collect_player_rids(kicker_id)
+
+	var best_victim: int = -1
+	var hit_head: bool = false
+	var hit_pos: Vector3 = origin + dir * 1.5
+
+	for dist in [1.1, 2.0]:
+		var params := PhysicsShapeQueryParameters3D.new()
+		params.shape = sphere
+		params.transform = Transform3D(Basis.IDENTITY, origin + dir * float(dist))
+		params.collision_mask = HITBOX_MASK
+		params.collide_with_areas = true
+		params.collide_with_bodies = false
+		params.exclude = exclude_rids
+
+		var hits: Array[Dictionary] = space_state.intersect_shape(params, 16)
+		for h in hits:
+			var col: Object = h.get("collider", null)
+			if col == null or not col.has_method("get_owner_peer_id"):
+				continue
+			var vid: int = int(col.get_owner_peer_id())
+			if vid == kicker_id or not NetworkManager.players.has(vid):
+				continue
+			var vinfo: Dictionary = NetworkManager.players[vid]
+			if not bool(vinfo.get("alive", false)):
+				continue
+			if int(vinfo.get("team", -1)) == int(kicker_info.get("team", -2)):
+				continue
+
+			var zone: String = String(col.get("hit_zone")) if col.get("hit_zone") != null else "chest"
+			if zone == "head":
+				best_victim = vid
+				hit_head = true
+				hit_pos = (col as Node3D).global_position
+				break
+			elif best_victim == -1:
+				best_victim = vid
+				hit_pos = (col as Node3D).global_position
+		if hit_head:
+			break
+
+	if best_victim != -1:
+		var dmg: int = int(cfg["head_damage"]) if hit_head else int(cfg["body_damage"])
+		var label: String = "奥特飞踢·爆头" if hit_head else "奥特飞踢"
+		client_on_shot_fx.rpc(kicker_id, "knife", origin, hit_pos, -dir, "head" if hit_head else "body")
+		_apply_authoritative_damage(kicker_id, best_victim, dmg, 0, label, hit_head, origin)
+		# 若未死亡，施加明显击退冲击
+		if not hit_head and player_nodes.has(best_victim) and is_instance_valid(player_nodes[best_victim]):
+			var push_vel: Vector3 = (dir + Vector3(0.0, 0.4, 0.0)).normalized() * float(cfg["knockback"])
+			client_apply_knockback.rpc_id(best_victim, push_vel)
+
+
+## 权威扣血、击杀与定时重生统一入口（仅服务端调用）
+func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, armor_dmg: int, weapon_label: String, is_headshot: bool, from_pos: Vector3) -> void:
+	if not NetworkManager.players.has(victim_id) or not NetworkManager.players.has(attacker_id):
+		return
+	var victim: Dictionary = NetworkManager.players[victim_id]
+	var attacker: Dictionary = NetworkManager.players[attacker_id]
+	if not bool(victim.get("alive", false)):
+		return
+
+	victim["hp"] = maxi(0, int(victim.get("hp", 100)) - hp_dmg)
+	victim["armor"] = maxi(0, int(victim.get("armor", 0)) - armor_dmg)
+
+	client_on_damage_feedback.rpc(attacker_id, victim_id, hp_dmg, is_headshot, from_pos)
+
+	if int(victim["hp"]) <= 0:
+		victim["alive"] = false
+		victim["deaths"] = int(victim.get("deaths", 0)) + 1
+		attacker["kills"] = int(attacker.get("kills", 0)) + 1
+
+		var atk_team: int = int(attacker.get("team", NetworkManager.TEAM_BLUE))
+		team_scores[atk_team] = int(team_scores.get(atk_team, 0)) + 1
+
+		# 广播击杀播报与最新分数、花名册
+		client_on_kill_feed.rpc(
+			attacker_id,
+			String(attacker.get("name", "特工")),
+			atk_team,
+			victim_id,
+			String(victim.get("name", "特工")),
+			int(victim.get("team", NetworkManager.TEAM_RED)),
+			weapon_label,
+			is_headshot
+		)
+		client_sync_match_state.rpc(team_scores, round_time_left)
+		client_on_player_died.rpc(victim_id, attacker_id, is_headshot)
+		NetworkManager.broadcast_player_list()
+
+		# 启动 3 秒后权威重生计时器
+		_schedule_respawn(victim_id)
+	else:
+		NetworkManager.broadcast_player_list()
+
+
+func _schedule_respawn(peer_id: int) -> void:
+	var timer := get_tree().create_timer(RESPAWN_DELAY)
+	timer.timeout.connect(func() -> void:
+		if not multiplayer.is_server() or world_root == null:
+			return
+		if not NetworkManager.players.has(peer_id):
+			return
+		var info: Dictionary = NetworkManager.players[peer_id]
+		info["alive"] = true
+		info["hp"] = 100
+		info["armor"] = 100
+		var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+		var idx: int = int(_spawn_counter.get(team, 0))
+		_spawn_counter[team] = idx + 1
+		var spawn_xform: Transform3D = get_spawn_transform(team, idx)
+		NetworkManager.broadcast_player_list()
+		client_respawn_player.rpc(peer_id, spawn_xform)
+	)
+
+
+# ==============================================================================
+# 服务端广播给各客户端的反馈 RPC
+# ==============================================================================
+
+@rpc("authority", "call_local", "unreliable")
+func client_on_shot_fx(shooter_id: int, weapon_id: String, start_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_type: String) -> void:
+	shot_fx_received.emit({
+		"shooter_id": shooter_id,
+		"weapon_id": weapon_id,
+		"start_pos": start_pos,
+		"hit_pos": hit_pos,
+		"hit_normal": hit_normal,
+		"hit_type": hit_type,
+	})
+
+
+@rpc("authority", "call_local", "reliable")
+func client_on_damage_feedback(attacker_id: int, victim_id: int, damage: int, is_headshot: bool, from_pos: Vector3) -> void:
+	damage_feedback_received.emit({
+		"attacker_id": attacker_id,
+		"victim_id": victim_id,
+		"damage": damage,
+		"is_headshot": is_headshot,
+		"from_pos": from_pos,
+	})
+
+
+@rpc("authority", "call_local", "reliable")
+func client_on_kill_feed(killer_id: int, killer_name: String, killer_team: int, victim_id: int, victim_name: String, victim_team: int, weapon_label: String, is_headshot: bool) -> void:
+	kill_feed_received.emit({
+		"killer_id": killer_id,
+		"killer_name": killer_name,
+		"killer_team": killer_team,
+		"victim_id": victim_id,
+		"victim_name": victim_name,
+		"victim_team": victim_team,
+		"weapon_label": weapon_label,
+		"is_headshot": is_headshot,
+	})
+
+
+@rpc("authority", "call_local", "reliable")
+func client_sync_match_state(scores: Dictionary, time_left: float) -> void:
+	team_scores = scores.duplicate(true)
+	round_time_left = time_left
+	match_state_updated.emit()
+
+
+@rpc("authority", "call_local", "reliable")
+func client_on_player_died(victim_id: int, _killer_id: int, is_headshot: bool) -> void:
+	if player_nodes.has(victim_id) and is_instance_valid(player_nodes[victim_id]):
+		var node: Node = player_nodes[victim_id]
+		if node.has_method("on_authoritative_died"):
+			node.on_authoritative_died(is_headshot)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_respawn_player(peer_id: int, spawn_xform: Transform3D) -> void:
+	if player_nodes.has(peer_id) and is_instance_valid(player_nodes[peer_id]):
+		var node: Node = player_nodes[peer_id]
+		if node.has_method("on_authoritative_respawn"):
+			node.on_authoritative_respawn(spawn_xform)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_apply_knockback(impulse: Vector3) -> void:
+	var my_id: int = multiplayer.get_unique_id()
+	if player_nodes.has(my_id) and is_instance_valid(player_nodes[my_id]):
+		var node: Node = player_nodes[my_id]
+		if node.has_method("apply_knockback"):
+			node.apply_knockback(impulse)

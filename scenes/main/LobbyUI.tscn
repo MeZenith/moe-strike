@@ -1,0 +1,166 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/LobbyUI.gd" id="1_lobby"]
+
+[node name="LobbyUI" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_lobby")
+
+[node name="SkyBg" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.85, 0.94, 1, 1)
+
+[node name="AccentStripTop" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_bottom = 8.0
+grow_horizontal = 2
+color = Color(0.22, 0.74, 0.97, 1)
+
+[node name="AccentStripPink" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -6.0
+grow_horizontal = 2
+grow_vertical = 0
+color = Color(0.96, 0.45, 0.71, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="MainCard" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(560, 0)
+layout_mode = 2
+
+[node name="VBox" type="VBoxContainer" parent="Center/MainCard"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Center/MainCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.06, 0.09, 0.16, 1)
+theme_override_font_sizes/font_size = 30
+text = "萌弹反击 // MOE-STRIKE"
+horizontal_alignment = 1
+
+[node name="Subtitle" type="Label" parent="Center/MainCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.28, 0.33, 0.41, 1)
+theme_override_font_sizes/font_size = 14
+text = "CS1.6 经典 GoldSrc 手感 × 蔚蓝档案风二次元 Dust2 联机原型"
+horizontal_alignment = 1
+
+[node name="HSep1" type="HSeparator" parent="Center/MainCard/VBox"]
+layout_mode = 2
+
+[node name="FormGrid" type="GridContainer" parent="Center/MainCard/VBox"]
+layout_mode = 2
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 10
+columns = 2
+
+[node name="NameLbl" type="Label" parent="Center/MainCard/VBox/FormGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.16, 0.23, 1)
+text = "特工昵称"
+
+[node name="NameInput" type="LineEdit" parent="Center/MainCard/VBox/FormGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "输入你的昵称"
+
+[node name="IpLbl" type="Label" parent="Center/MainCard/VBox/FormGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.16, 0.23, 1)
+text = "服务器 IP"
+
+[node name="IpInput" type="LineEdit" parent="Center/MainCard/VBox/FormGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "127.0.0.1"
+
+[node name="PortLbl" type="Label" parent="Center/MainCard/VBox/FormGrid"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.12, 0.16, 0.23, 1)
+text = "端口 Port"
+
+[node name="PortInput" type="LineEdit" parent="Center/MainCard/VBox/FormGrid"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "27015"
+
+[node name="TeamRow" type="HBoxContainer" parent="Center/MainCard/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="BtnTeamBlue" type="Button" parent="Center/MainCard/VBox/TeamRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "★ 蓝方 · 蔚蓝小队"
+
+[node name="BtnTeamRed" type="Button" parent="Center/MainCard/VBox/TeamRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "红方 · 樱花小队"
+
+[node name="ActionRow" type="HBoxContainer" parent="Center/MainCard/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="BtnHost" type="Button" parent="Center/MainCard/VBox/ActionRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "创建房间并进入 (Host)"
+
+[node name="BtnJoin" type="Button" parent="Center/MainCard/VBox/ActionRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+text = "加入战局 (Join)"
+
+[node name="BtnDedicated" type="Button" parent="Center/MainCard/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "仅启动专用服务端 (Dedicated Server)"
+
+[node name="StatusLabel" type="Label" parent="Center/MainCard/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.02, 0.45, 0.72, 1)
+theme_override_font_sizes/font_size = 13
+text = "就绪：本地双开时，窗口1点「创建房间」，窗口2直接点「加入战局」即可！"
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="HintLabel" type="Label" parent="Center/MainCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.39, 0.45, 0.55, 1)
+theme_override_font_sizes/font_size = 12
+text = "按键：WASD移动 | Space连跳 | Ctrl蹲 | Shift静步 | 1-4/Q切枪 | R换弹 | T樱花粉枪皮 | F奥特飞踢(爆头秒杀) | Tab计分板"
+horizontal_alignment = 1
+autowrap_mode = 3

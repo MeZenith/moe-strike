@@ -1,0 +1,119 @@
+# PROJECT_MAP.md — 萌弹反击 (Moe-Strike)
+
+> Godot 4.7.2 · 多人在线 3D FPS · CS1.6 GoldSrc 经典手感 × 蔚蓝档案风二次元视觉 × CF 经典 HUD 布局
+
+## 1. 引擎与规范
+- **引擎**：`D:\Godot\Godot_v4.7.2-stable_win64_console.exe`（Godot 4.7，GDScript，Forward+）
+- **单位与坐标**：米制（1.0 = 1m，Y 向上，前向 `-Z`）；角色胶囊体站立高 `1.70m`（眼高 `1.52m`），下蹲高 `1.15m`（眼高 `1.00m`），半径 `0.36m`。
+- **注释语言**：关键算法、网络同步、物理公式与配置项一律使用**通俗中文注释**。
+- **版权隔离**：`assets/cs16_local/` 已写入 `.gitignore`，严禁提交原版 CS1.6 提取素材；代码内引用其资源时需优雅降级（文件缺失时不崩）。
+- **无头模式**：`--server` 或 `DisplayServer.get_name() == "headless"` 自动跳过 HUD/大厅/VRM/Shader 视觉渲染，仅跑 ENet 服务端 + 物理地图碰撞 + Hitbox 判定。
+
+## 2. 物理碰撞层（Collision Layers）
+| Layer | Bit | 名称 | 用途 |
+|---|---|---|---|
+| 1 | `1` | `World` | `de_dust2` 地图静态碰撞体 |
+| 2 | `2` | `PlayerBody` | 玩家 `CharacterBody3D` 移动胶囊体 |
+| 3 | `4` | `Hitbox` | 玩家分区受击盒 `Area3D`（Head / Chest / Limb），射线与飞踢检测仅命中 Layer 1 + Layer 3（Mask = `5`） |
+
+## 3. 目录与场景树规划
+```text
+res://
+├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
+├── assets/
+│   ├── cs16_local/                     # [.gitignore] 原版提取素材
+│   │   ├── maps/de_dust2/de_dust2.glb
+│   │   ├── models/weapons/{ak47,m4a1,awp,knife}/ (v_*, p_*, w_*.glb)
+│   │   └── audio/
+│   │       ├── weapons/{ak47,m4a1,awp,knife,_shared}/*.wav
+│   │       └── player/{footstep,hit,pain,move}/*.wav
+│   ├── characters/
+│   │   ├── red_girl.vrm                # 红方美少女 (VRM 1.0, 1.662m, 54骨)
+│   │   └── blue_girl.vrm               # 蓝方美少女 (VRM 1.0, 1.662m, 54骨)
+│   ├── animations/mixamo/              # 18个 Mixamo 步枪动作 (.fbx，英文映射名)
+│   ├── fonts/SourceHanSansSC-Regular.otf
+│   ├── shaders/
+│   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新/粉红三渲二地图着色器
+│   │   └── sakura_weapon.gdshader      # 猛男粉/樱花涂装枪皮覆盖着色器
+│   └── decals/                         # 预留墙面二次元贴纸/海报挂点素材
+├── scenes/
+│   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 LobbyUI）
+│   ├── main/LobbyUI.tscn               # 蔚蓝档案风联机大厅
+│   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝出生点 + Players容器
+│   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
+│   └── ui/GameHUD.tscn                 # CF 布局 + 蔚蓝档案视觉 HUD
+└── scripts/
+    ├── autoload/
+    │   ├── WeaponDB.gd                 # 武器配置表 + 奥特飞踢配置 + 资源路径
+    │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步
+    │   └── GameManager.gd              # 权威伤害/爆头/飞踢结算、计分板、击杀播报、重生调度
+    ├── player/
+    │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳算法
+    │   ├── PlayerController.gd         # 输入、视角、后坐力、切枪、奥特飞踢、网络同步
+    │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
+    │   ├── ViewModelController.gd      # 第一人称枪模挂点（归零、0.85缩放、樱花粉切皮、动画/音效）
+    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Mixamo 动画驱动、奥特飞踢播放
+    ├── world/
+    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、生成碰撞、刷 BA 粉红/清新材质、布置贴纸 Decal 挂点
+    │   └── ImpactFx.gd                 # 弹道拖尾、命中火花、爆头樱花特效
+    └── ui/
+        ├── LobbyUI.gd
+        └── GameHUD.gd
+```
+
+## 4. Autoload 与核心接口约定
+
+### 4.1 `WeaponDB` (`res://scripts/autoload/WeaponDB.gd`)
+- 武器 ID：`ak47`（槽1）、`m4a1`（槽2）、`awp`（槽3）、`knife`（槽4）
+- 核心字段：`id`, `display_name`, `slot`, `category` (`rifle`/`sniper`/`melee`), `damage`, `head_mult`, `limb_mult`, `fire_rate`（秒/发）, `auto`（是否连发）, `mag_size`, `reserve_max`, `reload_time`, `move_speed`（m/s）, `scoped_speed`, `recoil_pitch`, `recoil_yaw`, `spread_base`, `spread_move`, `spread_air`, `has_scope`, `has_silencer`, `v_model`, `p_model`, `anims`（动画名映射）, `sounds`（音频路径表）。
+- 已知 GLB 动画名（已由 Godot 4.7.2 验证）：
+  - `v_ak47.glb` / `v_awp.glb`: `draw`, `idle1`, `reload`, `shoot1`, `shoot2`, `shoot3`
+  - `v_m4a1.glb`: `draw`, `idle`, `reload`, `shoot1..3`, `add_silencer`, `detach_silencer`, `draw_unsil`, `idle_unsil`, `reload_unsil`, `shoot1_unsil..shoot3_unsil`
+  - `v_knife.glb`: `draw`, `idle`, `slash1`, `slash2`, `midslash1`, `midslash2`, `stab`, `stab_miss`
+- **奥特飞踢彩蛋配置**：`FLYING_KICK = { cooldown: 4.0, range: 2.3, dash_speed: 9.5, body_damage: 60, head_damage: 999, knockback: 8.5, duration: 0.65 }`
+
+### 4.2 `NetworkManager` (`res://scripts/autoload/NetworkManager.gd`)
+- 常量：`DEFAULT_PORT = 27015`, `MAX_CLIENTS = 16`, `TEAM_BLUE = 0`（蓝方/保卫者）, `TEAM_RED = 1`（红方/潜伏者）
+- 状态：`players: Dictionary` (`peer_id -> { id, name, team, kills, deaths, alive, hp, armor, weapon_id }`), `is_dedicated_server: bool`
+- 方法：
+  - `start_server(port: int = DEFAULT_PORT) -> Error`
+  - `join_server(ip: String, port: int, player_name: String, team: int) -> Error`
+  - `disconnect_network() -> void`
+  - `is_headless_mode() -> bool`
+- 信号：`server_started`, `connected_to_host`, `connection_failed`, `player_list_changed`, `match_started`, `returned_to_lobby`
+
+### 4.3 `GameManager` (`res://scripts/autoload/GameManager.gd`)
+- 状态：`team_scores = { 0: 0, 1: 0 }`, `round_time_left: float`, `world_root: Node3D`, `player_nodes: Dictionary` (`peer_id -> PlayerController`)
+- 权威 RPC（均由服务端校验后广播）：
+  - `rpc_id(1, "server_request_fire", origin: Vector3, direction: Vector3, weapon_id: String, is_alt: bool, is_scoped: bool)`
+  - `rpc_id(1, "server_request_flying_kick", origin: Vector3, direction: Vector3)`
+  - `rpc("client_on_shot_fx", shooter_id: int, weapon_id: String, start_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_type: String)` (`world` / `body` / `head`)
+  - `rpc("client_on_kill_feed", killer_id: int, killer_name: String, killer_team: int, victim_id: int, victim_name: String, victim_team: int, weapon_label: String, is_headshot: bool)`
+  - `rpc("client_on_damage_feedback", attacker_id: int, victim_id: int, damage: int, is_headshot: bool, hit_from_pos: Vector3)`
+  - `rpc("client_sync_match_state", scores: Dictionary, time_left: float)`
+- 信号：`kill_feed_received(entry: Dictionary)`, `damage_feedback_received(data: Dictionary)`, `match_state_updated`
+
+## 5. 按键映射（已在 `project.godot` 配置）
+`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 奥特飞踢（爆头一击必杀） · `T` 切换樱花粉枪皮 · `Tab` 计分板 · `Esc` 鼠标解锁/菜单
+
+## 6. 动画文件英文映射表（`res://assets/animations/mixamo/`）
+| 英文文件名 | 源中文文件名 | 用途 |
+|---|---|---|
+| `rifle_aim_idle.fbx` | `瞄准待机.fbx` | 站立持枪待机 |
+| `rifle_walk_fwd.fbx` | `持枪行走.fbx` | 向前移动 |
+| `rifle_walk_back.fbx` | `后退.fbx` | 向后移动 |
+| `rifle_walk_fl.fbx` | `向左前方行走.fbx` | 左前移动 |
+| `rifle_walk_fr.fbx` | `向右前方行走.fbx` | 右前移动 |
+| `rifle_crouch_fwd.fbx` | `蹲着直走.fbx` | 蹲行前移 |
+| `rifle_crouch_left.fbx` | `向左蹲着走.fbx` | 蹲行左移 |
+| `rifle_crouch_right.fbx` | `向右蹲着走.fbx` | 蹲行右移 |
+| `rifle_turn_left.fbx` | `拿着步枪左转.fbx` | 原地左转 |
+| `rifle_turn_right.fbx` | `拿着步枪右转.fbx` | 原地右转 |
+| `rifle_jump.fbx` | `跳.fbx` | 跳跃/空中 |
+| `rifle_fire.fbx` | `步枪射击.fbx` | 单发/点射 |
+| `rifle_strafe.fbx` | `扫射.fbx` | 连发/扫射 |
+| `rifle_throw.fbx` | `丢雷.fbx` | 投掷/预留换弹过渡 |
+| `death_1.fbx` | `死亡1.fbx` | 死亡动作 1 |
+| `death_2.fbx` | `死亡2.fbx` | 死亡动作 2 |
+| `death_3.fbx` | `死亡3.fbx` | 死亡动作 3 |
+| `ultra_flying_kick.fbx` | `奥特飞踢.fbx` | `F` 键彩蛋（爆头一击必杀） |

@@ -1,0 +1,81 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/player/PlayerController.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/player/ViewModelController.gd" id="2_vm"]
+[ext_resource type="Script" path="res://scripts/player/VrmAvatarController.gd" id="3_vrm"]
+[ext_resource type="Script" path="res://scripts/player/HitboxArea.gd" id="4_hitbox"]
+
+[sub_resource type="CapsuleShape3D" id="Cap_body"]
+radius = 0.36
+height = 1.7
+
+[sub_resource type="SphereShape3D" id="Sphere_head"]
+radius = 0.19
+
+[sub_resource type="BoxShape3D" id="Box_chest"]
+size = Vector3(0.46, 0.62, 0.32)
+
+[sub_resource type="BoxShape3D" id="Box_limb"]
+size = Vector3(0.42, 0.72, 0.32)
+
+[node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("1_player")
+
+[node name="BodyCollider" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+shape = SubResource("Cap_body")
+
+[node name="HeadPivot" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.52, 0)
+
+[node name="Camera3D" type="Camera3D" parent="HeadPivot"]
+fov = 75.0
+near = 0.04
+far = 350.0
+
+[node name="ViewModelRig" type="Node3D" parent="HeadPivot/Camera3D"]
+script = ExtResource("2_vm")
+
+[node name="VrmAvatar" type="Node3D" parent="."]
+script = ExtResource("3_vrm")
+
+[node name="Hitboxes" type="Node3D" parent="."]
+
+[node name="HeadHitbox" type="Area3D" parent="Hitboxes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.56, 0)
+collision_layer = 4
+collision_mask = 0
+monitoring = false
+script = ExtResource("4_hitbox")
+hit_zone = "head"
+
+[node name="HeadCol" type="CollisionShape3D" parent="Hitboxes/HeadHitbox"]
+shape = SubResource("Sphere_head")
+
+[node name="ChestHitbox" type="Area3D" parent="Hitboxes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+collision_layer = 4
+collision_mask = 0
+monitoring = false
+script = ExtResource("4_hitbox")
+hit_zone = "chest"
+
+[node name="ChestCol" type="CollisionShape3D" parent="Hitboxes/ChestHitbox"]
+shape = SubResource("Box_chest")
+
+[node name="LimbHitbox" type="Area3D" parent="Hitboxes"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.38, 0)
+collision_layer = 4
+collision_mask = 0
+monitoring = false
+script = ExtResource("4_hitbox")
+hit_zone = "limb"
+
+[node name="LimbCol" type="CollisionShape3D" parent="Hitboxes/LimbHitbox"]
+shape = SubResource("Box_limb")
+
+[node name="FootstepAudio" type="AudioStreamPlayer3D" parent="."]
+max_distance = 28.0
+unit_size = 5.0

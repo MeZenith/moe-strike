@@ -1,0 +1,25 @@
+# =============================================================================
+# 萌弹反击 (moe-strike) .gitignore
+# =============================================================================
+
+# [版权隔离 - 严禁提交原版 CS1.6 提取素材到公开仓库]
+assets/cs16_local/
+assets/cs16_local/**
+
+# Godot 4 引擎缓存与导入元数据
+.godot/
+*.tmp
+*.bak
+
+# 导出产物与本地配置
+builds/
+export_presets.cfg
+override.cfg
+
+# 操作系统与编辑器杂项
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.log

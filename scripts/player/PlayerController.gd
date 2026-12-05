@@ -1,0 +1,575 @@
+extends CharacterBody3D
+## 玩家主控制器（PlayerController）
+##
+## 串联：
+## - GoldSrcMovement（急停、地面/空中加速、连跳、下蹲、静步、按武器限速）
+## - 4 把核心武器（AK47/M4A1/AWP/Knife）：连发后坐力与回弹、AWP 两段开镜/瞬镜、M4A1 消音器、切刀加速、樱花粉切皮
+## - F 键彩蛋：奥特飞踢冲刺 + 请求服务端头部一击必杀判定
+## - 多人网络状态同步（位置、俯仰/偏航角、当前武器、动作状态）与分区受击盒（Head/Chest/Limb）
+
+signal hud_state_changed(state: Dictionary)
+
+const STAND_HEIGHT: float = 1.70
+const CROUCH_HEIGHT: float = 1.15
+const STAND_EYE_Y: float = 1.52
+const CROUCH_EYE_Y: float = 1.00
+const MOUSE_SENSITIVITY: float = 0.0022
+const SYNC_INTERVAL: float = 0.05   # 20Hz 状态同步，顺滑且省带宽
+
+@onready var body_col: CollisionShape3D = $BodyCollider
+@onready var head_pivot: Node3D = $HeadPivot
+@onready var camera: Camera3D = $HeadPivot/Camera3D
+@onready var view_model: Node3D = $HeadPivot/Camera3D/ViewModelRig
+@onready var vrm_avatar: Node3D = $VrmAvatar
+@onready var hitbox_head: HitboxArea = $Hitboxes/HeadHitbox
+@onready var hitbox_chest: HitboxArea = $Hitboxes/ChestHitbox
+@onready var hitbox_limb: HitboxArea = $Hitboxes/LimbHitbox
+@onready var footstep_audio: AudioStreamPlayer3D = $FootstepAudio
+
+var peer_id: int = 1
+var player_name: String = "特工"
+var team: int = NetworkManager.TEAM_BLUE
+var is_alive: bool = true
+
+var current_weapon_id: String = "ak47"
+var last_weapon_id: String = "knife"
+var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0}
+var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+var is_reloading: bool = false
+var is_silenced: bool = true
+var scope_level: int = 0   # 0=关镜, 1=一倍镜(FOV 40), 2=二倍镜(FOV 15)
+var sakura_skin_enabled: bool = true
+
+var yaw: float = 0.0
+var pitch: float = 0.0
+var kick_cooldown_left: float = 0.0
+var current_spread_px: float = 8.0
+
+var _movement := GoldSrcMovement.new()
+var _is_crouching: bool = false
+var _fire_cd: float = 0.0
+var _reload_timer: float = 0.0
+var _kick_active_timer: float = 0.0
+var _respawn_left: float = 0.0
+var _recoil_pitch: float = 0.0
+var _recoil_yaw: float = 0.0
+var _spray_count: int = 0
+var _step_distance: float = 0.0
+var _sync_accum: float = 0.0
+var _hud_accum: float = 0.0
+
+# 远端玩家平滑插值目标
+var _net_target_pos: Vector3 = Vector3.ZERO
+var _net_target_yaw: float = 0.0
+var _net_target_pitch: float = 0.0
+var _net_vel: Vector3 = Vector3.ZERO
+var _net_crouching: bool = false
+var _net_on_floor: bool = true
+
+
+func _ready() -> void:
+	collision_layer = 2   # Layer 2: PlayerBody
+	collision_mask = 1    # 与 Layer 1 World 碰撞
+
+	# 监听伤害反馈（本地玩家播放爆头叮咚/受击声）
+	GameManager.damage_feedback_received.connect(_on_damage_feedback)
+
+
+## 由 GameManager 生成玩家时调用，初始化身份、受击盒、VRM 角色与本地摄像机
+func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform3D) -> void:
+	peer_id = p_id
+	player_name = p_name
+	team = p_team
+	global_transform = spawn_xform
+	_net_target_pos = spawn_xform.origin
+	yaw = rotation.y
+	_net_target_yaw = yaw
+	pitch = 0.0
+	is_alive = true
+
+	# 绑定三个分区受击盒到当前 peer_id
+	hitbox_head.setup(peer_id, self, "head")
+	hitbox_chest.setup(peer_id, self, "chest")
+	hitbox_limb.setup(peer_id, self, "limb")
+
+	var local_ctrl: bool = is_local_player()
+	camera.current = local_ctrl and not NetworkManager.is_headless_mode()
+	view_model.visible = local_ctrl and not NetworkManager.is_headless_mode()
+
+	if local_ctrl and not NetworkManager.is_headless_mode():
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_equip_weapon("ak47", false)
+		_emit_hud_state()
+
+	# 初始化第三人称 VRM 角色（本地玩家仅隐藏头部防遮挡镜头）
+	if not NetworkManager.is_headless_mode() and vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
+		vrm_avatar.setup_avatar(team, local_ctrl)
+
+
+func is_local_player() -> bool:
+	if NetworkManager.is_dedicated_server or NetworkManager.is_headless_mode():
+		return false
+	return peer_id == multiplayer.get_unique_id()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_local_player() or not is_alive:
+		return
+
+	# 鼠标视角控制（开镜时自动降低灵敏度方便狙击微调）
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var sens: float = MOUSE_SENSITIVITY * (0.35 if scope_level == 2 else (0.58 if scope_level == 1 else 1.0))
+		var motion := event as InputEventMouseMotion
+		yaw -= motion.relative.x * sens
+		pitch = clampf(pitch - motion.relative.y * sens, deg_to_rad(-88.0), deg_to_rad(88.0))
+		rotation.y = yaw
+		head_pivot.rotation.x = pitch
+
+	# 切枪快捷键 1/2/3/4/Q
+	if event.is_action_pressed("weapon_1"):
+		_equip_weapon("ak47")
+	elif event.is_action_pressed("weapon_2"):
+		_equip_weapon("m4a1")
+	elif event.is_action_pressed("weapon_3"):
+		_equip_weapon("awp")
+	elif event.is_action_pressed("weapon_4"):
+		_equip_weapon("knife")
+	elif event.is_action_pressed("weapon_last"):
+		_equip_weapon(last_weapon_id)
+	elif event.is_action_pressed("reload"):
+		_try_start_reload()
+	elif event.is_action_pressed("alt_fire"):
+		_handle_alt_fire()
+	elif event.is_action_pressed("toggle_skin"):
+		if view_model.has_method("toggle_sakura_skin"):
+			sakura_skin_enabled = view_model.toggle_sakura_skin()
+			_emit_hud_state()
+	elif event.is_action_pressed("flying_kick"):
+		_try_flying_kick()
+
+
+func _physics_process(delta: float) -> void:
+	if _respawn_left > 0.0:
+		_respawn_left = maxf(0.0, _respawn_left - delta)
+
+	if is_local_player():
+		_process_local_player(delta)
+	else:
+		_process_remote_player(delta)
+
+
+func _process_local_player(delta: float) -> void:
+	if not is_alive:
+		_hud_accum += delta
+		if _hud_accum >= 0.08:
+			_hud_accum = 0.0
+			_emit_hud_state()
+		return
+
+	# 计时器衰减
+	_fire_cd = maxf(0.0, _fire_cd - delta)
+	kick_cooldown_left = maxf(0.0, kick_cooldown_left - delta)
+	_kick_active_timer = maxf(0.0, _kick_active_timer - delta)
+
+	if is_reloading:
+		_reload_timer -= delta
+		if _reload_timer <= 0.0:
+			_finish_reload()
+
+	# 后坐力视角平滑回正
+	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 9.0))
+	_recoil_yaw = lerpf(_recoil_yaw, 0.0, minf(1.0, delta * 9.0))
+	if _fire_cd <= 0.0:
+		_spray_count = maxi(0, _spray_count - 1)
+
+	# 蹲下状态与身高/受击盒平滑调整
+	_is_crouching = Input.is_action_pressed("crouch")
+	_update_crouch_geometry(delta)
+
+	# 读取 WASD 输入，转成世界水平期望方向
+	var input_vec := Vector2.ZERO
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		input_vec = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var wish_dir := (global_transform.basis * Vector3(input_vec.x, 0.0, input_vec.y))
+	wish_dir.y = 0.0
+
+	var w: Dictionary = WeaponDB.get_weapon(current_weapon_id)
+	var max_spd: float = float(w.get("move_speed", 5.6))
+	if scope_level > 0 and float(w.get("scoped_speed", 0.0)) > 0.0:
+		max_spd = float(w.get("scoped_speed", 3.81))
+
+	var is_walking: bool = Input.is_action_pressed("walk")
+	var jump_pressed: bool = (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and Input.is_action_just_pressed("jump")
+	var was_on_floor: bool = is_on_floor()
+
+	# 调用纯 GDScript GoldSrc 核心算法！
+	velocity = _movement.step(velocity, wish_dir, max_spd, was_on_floor, jump_pressed, _is_crouching, is_walking, delta)
+	if was_on_floor and jump_pressed:
+		_play_player_sound("jump")
+
+	move_and_slide()
+
+	# 脚步声触发（静步或蹲走保持安静）
+	var horiz_speed := Vector2(velocity.x, velocity.z).length()
+	if is_on_floor() and horiz_speed > 1.2 and not is_walking and not _is_crouching:
+		_step_distance += horiz_speed * delta
+		if _step_distance >= 2.1:
+			_step_distance = 0.0
+			_play_player_sound("footstep_dirt")
+
+	# 开火检测（支持自动连发与单发）
+	var want_fire: bool = false
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		if bool(w.get("auto", false)):
+			want_fire = Input.is_action_pressed("fire")
+		else:
+			want_fire = Input.is_action_just_pressed("fire")
+	if want_fire and _fire_cd <= 0.0 and not is_reloading and _kick_active_timer <= 0.0:
+		_execute_primary_fire()
+
+	# 相机 FOV（AWM 两段开镜：75° -> 40° -> 15°）
+	var target_fov: float = 15.0 if scope_level == 2 else (40.0 if scope_level == 1 else 75.0)
+	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 18.0))
+	head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
+
+	# 动态准星扩散像素估算
+	var base_sp: float = float(w.get("spread_base", 1.0))
+	var dyn_sp: float = base_sp + horiz_speed * 1.4 + float(_spray_count) * 1.8 + (6.0 if not is_on_floor() else 0.0)
+	current_spread_px = clampf(dyn_sp * 3.2, 4.0, 56.0)
+
+	# 驱动第一人称枪模摆动与第三人称 VRM 动画
+	if view_model.has_method("update_sway"):
+		view_model.visible = (scope_level == 0)
+		view_model.update_sway(horiz_speed, is_on_floor(), delta)
+	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, want_fire)
+
+	# 定时同步状态给服务端与其他玩家
+	_sync_accum += delta
+	if _sync_accum >= SYNC_INTERVAL and multiplayer.multiplayer_peer != null:
+		_sync_accum = 0.0
+		rpc_sync_state.rpc(global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+
+	_hud_accum += delta
+	if _hud_accum >= 0.05:
+		_hud_accum = 0.0
+		_emit_hud_state()
+
+
+func _process_remote_player(delta: float) -> void:
+	# 远端玩家平滑插值，避免抖动
+	global_position = global_position.lerp(_net_target_pos, minf(1.0, delta * 16.0))
+	rotation.y = lerp_angle(rotation.y, _net_target_yaw, minf(1.0, delta * 16.0))
+	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, _net_target_pitch, minf(1.0, delta * 16.0))
+	_is_crouching = _net_crouching
+	_update_crouch_geometry(delta)
+	_update_vrm_anim(_net_vel, _net_on_floor, _net_crouching, false)
+
+
+func _update_crouch_geometry(delta: float) -> void:
+	var target_eye: float = CROUCH_EYE_Y if _is_crouching else STAND_EYE_Y
+	head_pivot.position.y = lerpf(head_pivot.position.y, target_eye, minf(1.0, delta * 14.0))
+	var cap := body_col.shape as CapsuleShape3D
+	if cap != null:
+		var target_h: float = CROUCH_HEIGHT if _is_crouching else STAND_HEIGHT
+		cap.height = lerpf(cap.height, target_h, minf(1.0, delta * 14.0))
+		body_col.position.y = cap.height * 0.5
+	# 让头部受击盒始终贴合眼高（精准同步站/蹲爆头位置）
+	hitbox_head.position.y = head_pivot.position.y + 0.04
+	hitbox_chest.position.y = head_pivot.position.y * 0.68
+
+
+func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
+	if weapon_id == current_weapon_id and view_model.get("current_weapon_id") == weapon_id:
+		return
+	if WeaponDB.get_weapon(weapon_id).is_empty():
+		return
+	if not current_weapon_id.is_empty() and current_weapon_id != weapon_id:
+		last_weapon_id = current_weapon_id
+
+	current_weapon_id = weapon_id
+	is_reloading = false
+	scope_level = 0
+	_fire_cd = 0.28   # 切枪出枪短暂硬直
+
+	if view_model.has_method("equip_weapon"):
+		view_model.equip_weapon(weapon_id, is_silenced)
+	if sync_net and multiplayer.multiplayer_peer != null:
+		rpc_sync_state.rpc(global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+	_emit_hud_state()
+
+
+func _execute_primary_fire() -> void:
+	var w: Dictionary = WeaponDB.get_weapon(current_weapon_id)
+	var is_melee: bool = String(w.get("category", "")) == "melee"
+
+	if not is_melee:
+		var mag: int = int(ammo_in_mag.get(current_weapon_id, 0))
+		if mag <= 0:
+			if view_model.has_method("play_dryfire"):
+				view_model.play_dryfire()
+			_try_start_reload()
+			return
+		ammo_in_mag[current_weapon_id] = mag - 1
+
+	_fire_cd = float(w.get("fire_rate", 0.1))
+	_spray_count = mini(_spray_count + 1, 15)
+
+	# 计算带移动/空中/连发散布的射击方向（AWM 开镜即瞬镜精准，不开镜腰射极大散布）
+	var shoot_dir: Vector3 = _calc_spread_direction(w)
+	var origin: Vector3 = camera.global_position
+
+	# 播放本地第一人称开火动画与声音
+	if view_model.has_method("play_fire"):
+		view_model.play_fire(false)
+	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
+		vrm_avatar.play_action("fire")
+
+	# 叠加真实后坐力上抬与轻微左右晃动
+	var r_pitch: float = float(w.get("recoil_pitch", 0.012))
+	var r_yaw: float = float(w.get("recoil_yaw", 0.004))
+	_recoil_pitch = minf(_recoil_pitch + r_pitch * (1.0 + float(_spray_count) * 0.08), 0.24)
+	yaw += randf_range(-r_yaw, r_yaw)
+	rotation.y = yaw
+
+	# 向权威服务端提交开火判定！
+	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, scope_level > 0)
+
+	# AWP 开枪后自动拉栓退镜（经典 CS1.6 瞬镜/甩狙手感）
+	if current_weapon_id == "awp" and scope_level > 0:
+		scope_level = 0
+	_emit_hud_state()
+
+
+func _handle_alt_fire() -> void:
+	if is_reloading or _kick_active_timer > 0.0:
+		return
+	if current_weapon_id == "awp":
+		# AWP 两段开镜循环：关 -> 1倍 -> 2倍 -> 关
+		scope_level = (scope_level + 1) % 3
+		_emit_hud_state()
+	elif current_weapon_id == "m4a1":
+		# M4A1 右键装/卸消音器
+		is_silenced = not is_silenced
+		_fire_cd = 0.85
+		if view_model.has_method("play_silencer_toggle"):
+			view_model.play_silencer_toggle(is_silenced)
+		_emit_hud_state()
+	elif current_weapon_id == "knife" and _fire_cd <= 0.0:
+		# 匕首右键重刺（背刺一击必杀）
+		_fire_cd = 0.90
+		if view_model.has_method("play_fire"):
+			view_model.play_fire(true)
+		GameManager.server_request_fire.rpc_id(1, camera.global_position, -camera.global_transform.basis.z, "knife", true, false)
+
+
+func _calc_spread_direction(w: Dictionary) -> Vector3:
+	var forward: Vector3 = -camera.global_transform.basis.z
+	if String(w.get("category", "")) == "melee":
+		return forward.normalized()
+
+	var horiz_spd := Vector2(velocity.x, velocity.z).length()
+	var spread_deg: float = float(w.get("spread_base", 0.5))
+	if current_weapon_id == "awp" and scope_level > 0 and horiz_spd < 0.8 and is_on_floor():
+		# AWP 急停开镜（含瞬镜）几乎指哪打哪！
+		spread_deg = 0.05
+	else:
+		if horiz_spd > 0.7:
+			spread_deg += float(w.get("spread_move", 2.5)) * clampf(horiz_spd / 5.5, 0.2, 1.4)
+		if not is_on_floor():
+			spread_deg += float(w.get("spread_air", 7.0))
+		spread_deg += float(_spray_count) * 0.28
+
+	var rad := deg_to_rad(spread_deg)
+	var basis_cam := camera.global_transform.basis
+	var offset: Vector3 = basis_cam.x * randf_range(-rad, rad) + basis_cam.y * randf_range(-rad, rad)
+	return (forward + offset).normalized()
+
+
+func _try_start_reload() -> void:
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	var mag_max: int = int(w.get("mag_size", 0))
+	if mag_max <= 0 or is_reloading:
+		return
+	var cur_mag: int = int(ammo_in_mag.get(current_weapon_id, 0))
+	var cur_res: int = int(ammo_reserve.get(current_weapon_id, 0))
+	if cur_mag >= mag_max or cur_res <= 0:
+		return
+
+	is_reloading = true
+	scope_level = 0
+	_reload_timer = float(w.get("reload_time", 2.3))
+	if view_model.has_method("play_reload"):
+		view_model.play_reload()
+	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
+		vrm_avatar.play_action("reload")
+	_emit_hud_state()
+
+
+func _finish_reload() -> void:
+	is_reloading = false
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	var mag_max: int = int(w.get("mag_size", 30))
+	var cur_mag: int = int(ammo_in_mag.get(current_weapon_id, 0))
+	var cur_res: int = int(ammo_reserve.get(current_weapon_id, 0))
+	var need: int = mini(mag_max - cur_mag, cur_res)
+	ammo_in_mag[current_weapon_id] = cur_mag + need
+	ammo_reserve[current_weapon_id] = cur_res - need
+	_emit_hud_state()
+
+
+## F 键彩蛋：奥特飞踢！向前高燃飞扑冲刺，踢中敌人头部直接一击必杀！
+func _try_flying_kick() -> void:
+	if kick_cooldown_left > 0.0 or _kick_active_timer > 0.0:
+		return
+	var cfg: Dictionary = WeaponDB.FLYING_KICK
+	kick_cooldown_left = float(cfg["cooldown"])
+	_kick_active_timer = float(cfg["duration"])
+	scope_level = 0
+	is_reloading = false
+
+	# 赋予向前上方飞扑初速度
+	var fwd: Vector3 = -camera.global_transform.basis.z
+	var dash_dir := Vector3(fwd.x, 0.0, fwd.z).normalized()
+	velocity = dash_dir * float(cfg["dash_speed"]) + Vector3(0.0, 4.2, 0.0)
+
+	# 广播给所有人播放超燃奥特飞踢动作，并向服务端请求权威头部秒杀判定
+	rpc_play_remote_action.rpc("flying_kick")
+	GameManager.server_request_flying_kick.rpc_id(1, camera.global_position, fwd)
+	_play_player_sound("jump")
+	_emit_hud_state()
+
+
+func _update_vrm_anim(vel: Vector3, on_floor: bool, crouching: bool, firing: bool) -> void:
+	if NetworkManager.is_headless_mode():
+		return
+	if vrm_avatar != null and vrm_avatar.has_method("update_locomotion"):
+		var local_vel: Vector3 = global_transform.basis.inverse() * vel
+		vrm_avatar.update_locomotion(local_vel, on_floor, crouching, firing)
+
+
+func _play_player_sound(key: String) -> void:
+	if NetworkManager.is_headless_mode() or footstep_audio == null:
+		return
+	var arr: Array = WeaponDB.PLAYER_SOUNDS.get(key, [])
+	var s := WeaponDB.safe_load_audio_variant(arr)
+	if s != null:
+		footstep_audio.stream = s
+		footstep_audio.play()
+
+
+func _on_damage_feedback(data: Dictionary) -> void:
+	if not is_local_player():
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	var is_hs: bool = bool(data.get("is_headshot", false))
+	if int(data.get("attacker_id", -1)) == my_id:
+		_play_player_sound("headshot" if is_hs else "body_hit")
+	elif int(data.get("victim_id", -1)) == my_id:
+		_play_player_sound("pain")
+	_emit_hud_state()
+
+
+## 由 GameManager 权威通知死亡
+func on_authoritative_died(_is_headshot: bool) -> void:
+	is_alive = false
+	scope_level = 0
+	is_reloading = false
+	_respawn_left = GameManager.RESPAWN_DELAY
+	velocity = Vector3.ZERO
+	# 死亡时关闭受击盒，避免鞭尸误判定
+	hitbox_head.monitorable = false
+	hitbox_chest.monitorable = false
+	hitbox_limb.monitorable = false
+	if is_local_player():
+		view_model.visible = false
+		_play_player_sound("death")
+		_emit_hud_state()
+	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
+		vrm_avatar.play_action("death")
+
+
+## 由 GameManager 权威通知 3 秒后重生
+func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
+	global_transform = spawn_xform
+	_net_target_pos = spawn_xform.origin
+	yaw = rotation.y
+	_net_target_yaw = yaw
+	pitch = 0.0
+	velocity = Vector3.ZERO
+	is_alive = true
+	_respawn_left = 0.0
+	is_reloading = false
+	scope_level = 0
+	# 重生补满所有武器弹药
+	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0}
+	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+
+	hitbox_head.monitorable = true
+	hitbox_chest.monitorable = true
+	hitbox_limb.monitorable = true
+
+	if is_local_player():
+		view_model.visible = true
+		_equip_weapon(current_weapon_id, false)
+		_emit_hud_state()
+	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
+		vrm_avatar.play_action("respawn")
+
+
+## 接受服务端奥特飞踢身体命中后的击退脉冲
+func apply_knockback(impulse: Vector3) -> void:
+	velocity += impulse
+
+
+func _emit_hud_state() -> void:
+	if not is_local_player():
+		return
+	var info := NetworkManager.get_player_info(peer_id)
+	hud_state_changed.emit({
+		"hp": int(info.get("hp", 100)),
+		"armor": int(info.get("armor", 100)),
+		"alive": is_alive,
+		"team": team,
+		"weapon_id": current_weapon_id,
+		"mag": int(ammo_in_mag.get(current_weapon_id, 0)),
+		"reserve": int(ammo_reserve.get(current_weapon_id, 0)),
+		"reloading": is_reloading,
+		"silenced": is_silenced,
+		"scope_level": scope_level,
+		"sakura_skin": sakura_skin_enabled,
+		"kick_cd": kick_cooldown_left,
+		"kick_max_cd": float(WeaponDB.FLYING_KICK["cooldown"]),
+		"spread": current_spread_px,
+		"respawn_left": _respawn_left,
+	})
+
+
+# ==============================================================================
+# 玩家位置与动作状态网络同步 RPC
+# ==============================================================================
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func rpc_sync_state(pos: Vector3, sync_yaw: float, sync_pitch: float, vel: Vector3, crouching: bool, on_floor: bool, weapon_id: String) -> void:
+	# 仅接受该玩家自身权威端发来的同步包
+	var sender_id: int = multiplayer.get_remote_sender_id()
+	if sender_id != peer_id and sender_id != 1:
+		return
+	_net_target_pos = pos
+	_net_target_yaw = sync_yaw
+	_net_target_pitch = sync_pitch
+	_net_vel = vel
+	_net_crouching = crouching
+	_net_on_floor = on_floor
+	current_weapon_id = weapon_id
+
+	# 服务端收到非房主客户端的状态后，转发给其他所有客户端
+	if multiplayer.is_server() and sender_id == peer_id:
+		for other_id in NetworkManager.players.keys():
+			if int(other_id) != peer_id and int(other_id) != 1:
+				rpc_sync_state.rpc_id(int(other_id), pos, sync_yaw, sync_pitch, vel, crouching, on_floor, weapon_id)
+
+
+@rpc("any_peer", "call_local", "reliable")
+func rpc_play_remote_action(action_name: String) -> void:
+	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
+		vrm_avatar.play_action(action_name)

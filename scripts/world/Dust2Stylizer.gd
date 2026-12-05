@@ -1,0 +1,279 @@
+extends Node3D
+## Dust2 蔚蓝档案风场景构建与风格化器
+##
+## 功能：
+## 1. 运行时实例化 de_dust2.glb，并为所有实体几何生成精确静态碰撞体（Layer 1 World）
+## 2. 自动剔除原版 BSP 的天空盒墙（sky）与触发器（aaatrigger），保留通透蔚蓝晴空
+## 3. 给地图所有材质覆盖蔚蓝档案明亮清新 / 樱花粉三渲二着色器，保留砖缝细节
+## 4. 在中门、A大、B洞等 6 处显眼墙面放置预留的二次元贴纸/海报 Decal 挂点
+## 5. 提供红蓝双方经典出生点，并用向下射线自动贴地防卡墙或悬空
+
+const DUST2_GLB_PATH: String = "res://assets/cs16_local/maps/de_dust2/de_dust2.glb"
+const BA_WORLD_SHADER_PATH: String = "res://assets/shaders/ba_toon_world.gdshader"
+
+## 经典 Dust2 蓝方（CT家）与红方（T家）米制参考坐标（按 gltf_export 变换 (-y, z, -x)*0.0254 换算）
+const BLUE_SPAWN_COORDS: Array[Vector3] = [
+	Vector3(-56.5, 1.5, -6.5),
+	Vector3(-58.5, 1.5, -8.5),
+	Vector3(-55.0, 1.5, -9.5),
+	Vector3(-60.0, 1.5, -6.0),
+	Vector3(-57.5, 1.5, -4.5),
+]
+
+const RED_SPAWN_COORDS: Array[Vector3] = [
+	Vector3(19.5, 6.5, 16.0),
+	Vector3(21.5, 6.5, 18.0),
+	Vector3(18.0, 6.5, 19.5),
+	Vector3(22.5, 6.5, 14.5),
+	Vector3(20.0, 6.5, 12.5),
+]
+
+## 预留给玩家放二次元贴纸/海报的墙面挂点（中门、A大、B洞、CT家、T家）
+const POSTER_SPOTS: Array[Dictionary] = [
+	{"name": "MidDoor_Poster_1", "label": "中门贴纸位 A", "pos": Vector3(-42.5, 0.2, 10.5), "rot_y": 90.0},
+	{"name": "MidDoor_Poster_2", "label": "中门贴纸位 B", "pos": Vector3(-36.5, 0.8, 12.2), "rot_y": -90.0},
+	{"name": "ALong_Poster", "label": "A大道海报位", "pos": Vector3(-26.0, 2.6, -27.0), "rot_y": 0.0},
+	{"name": "BTunnel_Poster", "label": "B洞口海报位", "pos": Vector3(-20.0, 2.2, 34.0), "rot_y": 180.0},
+	{"name": "BlueBase_Poster", "label": "蓝方基地涂鸦位", "pos": Vector3(-56.0, -0.4, -4.0), "rot_y": 180.0},
+	{"name": "RedBase_Poster", "label": "红方基地涂鸦位", "pos": Vector3(20.0, 4.6, 11.0), "rot_y": 0.0},
+]
+
+@onready var map_container: Node3D = $MapGeometry
+@onready var decal_container: Node3D = $DecalSpots
+
+var _ba_shader: Shader = null
+var _map_ready: bool = false
+
+
+func _ready() -> void:
+	if ResourceLoader.exists(BA_WORLD_SHADER_PATH):
+		_ba_shader = load(BA_WORLD_SHADER_PATH)
+	_build_dust2_map()
+	_build_poster_decal_spots()
+
+
+func _build_dust2_map() -> void:
+	if not ResourceLoader.exists(DUST2_GLB_PATH):
+		push_warning("[Dust2Stylizer] 未找到本地 Dust2 GLB，已生成简易蔚蓝测试地板兜底：%s" % DUST2_GLB_PATH)
+		_build_fallback_arena()
+		_map_ready = true
+		return
+
+	var map_scene: PackedScene = load(DUST2_GLB_PATH)
+	if map_scene == null:
+		_build_fallback_arena()
+		_map_ready = true
+		return
+
+	var map_instance: Node3D = map_scene.instantiate()
+	map_instance.name = "Dust2_GLB"
+	map_container.add_child(map_instance)
+
+	var is_headless: bool = NetworkManager.is_headless_mode()
+	var collider_count: int = 0
+
+	# 遍历地图里全部 MeshInstance3D：剔除天空/触发器、生成静态碰撞、刷蔚蓝档案卡通材质
+	for node in map_instance.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+
+		var mesh_name_low: String = mi.name.to_lower()
+		if _is_invisible_brush_mesh(mi, mesh_name_low):
+			mi.visible = false
+			continue
+
+		# 生成精确的三角网格碰撞体并放在 Layer 1 (World)
+		_attach_world_collider(mi)
+		collider_count += 1
+
+		# 仅渲染客户端刷新蔚蓝档案明亮清新 / 粉红卡通材质
+		if not is_headless and _ba_shader != null:
+			_stylize_mesh_ba(mi)
+
+	_map_ready = true
+	print("[Dust2Stylizer] de_dust2.glb 加载完成：生成 %d 个地形碰撞体，蔚蓝档案风格材质已生效！" % collider_count)
+
+
+## 判断是否为原版 BSP 的天空面或不可见触发器面（不生成碰撞、不遮挡蔚蓝天空）
+func _is_invisible_brush_mesh(mi: MeshInstance3D, name_low: String) -> bool:
+	if "aaatrigger" in name_low or "clip" in name_low:
+		return true
+	var surf_cnt: int = mi.mesh.get_surface_count()
+	if surf_cnt == 0:
+		return true
+	var all_sky_or_trigger: bool = true
+	for i in range(surf_cnt):
+		var mat: Material = mi.get_active_material(i)
+		var mname: String = mat.resource_name.to_lower() if mat != null else ""
+		if mname != "sky" and mname != "aaatrigger" and mname != "black":
+			all_sky_or_trigger = false
+			break
+	return all_sky_or_trigger
+
+
+func _attach_world_collider(mi: MeshInstance3D) -> void:
+	var body := StaticBody3D.new()
+	body.name = mi.name + "_Col"
+	body.collision_layer = 1   # Layer 1: World
+	body.collision_mask = 0
+	var shape := mi.mesh.create_trimesh_shape()
+	if shape == null:
+		body.queue_free()
+		return
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	body.add_child(col)
+	mi.add_child(body)
+
+
+## 为 Dust2 原贴图刷上蔚蓝档案明亮清新 / 樱花粉三渲二着色器
+func _stylize_mesh_ba(mi: MeshInstance3D) -> void:
+	var surf_cnt: int = mi.mesh.get_surface_count()
+	for i in range(surf_cnt):
+		var orig_mat: Material = mi.get_active_material(i)
+		var mname: String = orig_mat.resource_name.to_lower() if orig_mat != null else ""
+
+		# 单独隐藏天空盒/触发器子表面（换成透明材质避免遮天）
+		if mname == "sky" or mname == "aaatrigger":
+			var empty_mat := StandardMaterial3D.new()
+			empty_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			empty_mat.albedo_color = Color(1, 1, 1, 0)
+			mi.set_surface_override_material(i, empty_mat)
+			continue
+
+		var smat := ShaderMaterial.new()
+		smat.shader = _ba_shader
+
+		# 提取原材质贴图，保留砖墙/木箱/地面清晰纹理
+		if orig_mat is BaseMaterial3D and (orig_mat as BaseMaterial3D).albedo_texture != null:
+			smat.set_shader_parameter("albedo_texture", (orig_mat as BaseMaterial3D).albedo_texture)
+
+		# 按区域材质名微调配色：木箱偏清新天蓝、门/框偏活力樱花粉、砂岩墙面偏通透奶油粉白
+		if "crt" in mname or "crate" in mname:
+			smat.set_shader_parameter("tint_color", Color(0.86, 0.95, 1.0, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.45, 0.68, 0.95, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.12)
+		elif "door" in mname or "trim" in mname or "wndw" in mname:
+			smat.set_shader_parameter("tint_color", Color(1.0, 0.88, 0.94, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.75, 0.56, 0.82, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.58)
+		elif "road" in mname or "sand" in mname:
+			smat.set_shader_parameter("tint_color", Color(1.0, 0.96, 0.98, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.58, 0.70, 0.94, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.32)
+		else:
+			smat.set_shader_parameter("tint_color", Color(0.98, 0.97, 1.0, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.60, 0.69, 0.92, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.28)
+
+		smat.set_shader_parameter("rim_strength", 0.50)
+		smat.set_shader_parameter("cel_steps", 3.0)
+		mi.set_surface_override_material(i, smat)
+
+
+## 在中门/A大/B洞等位置预留二次元贴纸/海报 Decal 挂点（用户后续只需往 assets/decals/ 放 PNG 贴图！）
+func _build_poster_decal_spots() -> void:
+	if NetworkManager.is_headless_mode():
+		return
+
+	# 如果 assets/decals/ 下用户放了自己的自定义贴图，自动轮流贴到挂点上！
+	var custom_textures: Array[Texture2D] = _scan_custom_decals()
+
+	for idx in range(POSTER_SPOTS.size()):
+		var spot: Dictionary = POSTER_SPOTS[idx]
+		var holder := Node3D.new()
+		holder.name = String(spot["name"])
+		holder.position = spot["pos"]
+		holder.rotation_degrees = Vector3(0.0, float(spot["rot_y"]), 0.0)
+		decal_container.add_child(holder)
+
+		var decal := Decal.new()
+		decal.name = "StickerDecal"
+		decal.size = Vector3(2.2, 2.2, 1.4)
+		decal.cull_mask = 1
+		if not custom_textures.is_empty():
+			decal.texture_albedo = custom_textures[idx % custom_textures.size()]
+		else:
+			# 默认给一张程序生成的清爽二次元“萌弹海报预留框”占位纹理
+			decal.texture_albedo = _make_placeholder_sticker_texture(idx)
+		holder.add_child(decal)
+
+
+func _scan_custom_decals() -> Array[Texture2D]:
+	var result: Array[Texture2D] = []
+	var dir := DirAccess.open("res://assets/decals")
+	if dir == null:
+		return result
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while not fname.is_empty():
+		var low := fname.to_lower()
+		if not dir.current_is_dir() and (low.ends_with(".png") or low.ends_with(".webp") or low.ends_with(".jpg")):
+			var full := "res://assets/decals/" + fname
+			if ResourceLoader.exists(full):
+				var tex: Resource = load(full)
+				if tex is Texture2D:
+					result.append(tex)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	return result
+
+
+## 生成清爽的蔚蓝档案风“海报预留贴纸”纹理，提醒念安这里以后可以替换二次元美图
+func _make_placeholder_sticker_texture(seed_idx: int) -> ImageTexture:
+	var img := Image.create(128, 128, false, Image.FORMAT_RGBA8)
+	var accent := Color(0.22, 0.74, 0.97, 0.88) if seed_idx % 2 == 0 else Color(0.96, 0.45, 0.71, 0.88)
+	var bg := Color(1.0, 0.99, 1.0, 0.72)
+	for y in range(128):
+		for x in range(128):
+			var border: bool = (x < 6 or x >= 122 or y < 6 or y >= 122)
+			var stripe: bool = ((x + y) % 24 < 6) and (y < 26 or y > 102)
+			if border or stripe:
+				img.set_pixel(x, y, accent)
+			else:
+				img.set_pixel(x, y, bg)
+	return ImageTexture.create_from_image(img)
+
+
+## 获取带向下射线自动贴地校正的红蓝出生点，保证玩家 100% 稳稳站在地面上
+func get_spawn_point(team: int, index: int = 0) -> Transform3D:
+	var pool: Array[Vector3] = BLUE_SPAWN_COORDS if team == NetworkManager.TEAM_BLUE else RED_SPAWN_COORDS
+	var base_pos: Vector3 = pool[index % pool.size()]
+	var grounded_pos: Vector3 = _snap_to_ground(base_pos)
+
+	# 蓝方朝向中门/A大 (+X 方向)，红方朝向中门/B方向 (-X 方向)
+	var look_target: Vector3 = Vector3(-40.0, grounded_pos.y, 8.0) if team == NetworkManager.TEAM_BLUE else Vector3(-25.0, grounded_pos.y, 12.0)
+	var xform := Transform3D(Basis.IDENTITY, grounded_pos)
+	if grounded_pos.distance_to(look_target) > 0.5:
+		xform = xform.looking_at(look_target, Vector3.UP)
+	return xform
+
+
+func _snap_to_ground(pos: Vector3) -> Vector3:
+	if not is_inside_tree():
+		return pos
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return pos
+	var from := pos + Vector3(0.0, 4.0, 0.0)
+	var to := pos - Vector3(0.0, 18.0, 0.0)
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	var hit := space.intersect_ray(query)
+	if not hit.is_empty():
+		return (hit["position"] as Vector3) + Vector3(0.0, 0.12, 0.0)
+	return pos
+
+
+## 当本地缺失 de_dust2.glb 时自动生成一个干净对称的蔚蓝测试场，防止崩溃
+func _build_fallback_arena() -> void:
+	var floor_mesh := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(160.0, 1.0, 160.0)
+	floor_mesh.mesh = box
+	floor_mesh.position = Vector3(-20.0, -0.5, 5.0)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.95, 0.92, 0.96, 1.0)
+	floor_mesh.material_override = mat
+	map_container.add_child(floor_mesh)
+	_attach_world_collider(floor_mesh)
