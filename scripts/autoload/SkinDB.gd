@@ -19,6 +19,7 @@ signal skin_changed(weapon_id: String, skin_id: String)
 
 const DEFAULT_TRACER_COLOR := Color(1.0, 0.94, 0.76, 0.92)   # 默认暖金淡白曳光
 const MIKU_ICON_ROOT := "res://assets/ui/kill_icons/miku_ak/"
+const ICE_SFX_ROOT := "res://assets/audio/kill_sfx/ice/"
 
 ## 全部皮肤配置表（以后新增 M4 / AWP / 匕首痛枪直接往这里加条目即可）
 const SKINS: Dictionary = {
@@ -27,7 +28,7 @@ const SKINS: Dictionary = {
 		"skin_id": "ak47_miku",
 		"weapon_id": "ak47",
 		"display_name": "中野三玖 · 天使痛枪",
-		"description": "高精度蓝粉白二次元痛枪，附带独立弹匣抽插、樱花粉专属曳光与 10 款三玖连杀/爆头徽章。",
+		"description": "高精度蓝粉白二次元痛枪，附带独立弹匣抽插、樱花粉专属曳光、10 款三玖徽章与 10 条递进式冰晶击杀音效。",
 		"model_path": "res://assets/weapons/custom/ak47.glb",
 		"is_custom": true,
 		"tracer_color": Color(1.0, 0.45, 0.78, 0.96),   # 三玖专属樱花粉弹道
@@ -43,6 +44,22 @@ const SKINS: Dictionary = {
 			"hs_4": MIKU_ICON_ROOT + "hs_4.png",
 			"hs_5": MIKU_ICON_ROOT + "hs_5.png",
 		},
+		# 1~5 连杀递进式冰晶击杀音效（从清脆到华丽和弦逐级升调）
+		"kill_sounds": [
+			ICE_SFX_ROOT + "ice_kill_1.wav",
+			ICE_SFX_ROOT + "ice_kill_2.wav",
+			ICE_SFX_ROOT + "ice_kill_3.wav",
+			ICE_SFX_ROOT + "ice_kill_4.wav",
+			ICE_SFX_ROOT + "ice_kill_5.wav",
+		],
+		# 1~5 爆头连杀专属冰晶碎裂音效
+		"hs_sounds": [
+			ICE_SFX_ROOT + "ice_hs_1.wav",
+			ICE_SFX_ROOT + "ice_hs_2.wav",
+			ICE_SFX_ROOT + "ice_hs_3.wav",
+			ICE_SFX_ROOT + "ice_hs_4.wav",
+			ICE_SFX_ROOT + "ice_hs_5.wav",
+		],
 	},
 
 	# ================= AK-47 · 经典原版（回退占位）=================
@@ -98,8 +115,9 @@ var equipped_skins: Dictionary = {
 	"knife": "knife_default",
 }
 
-## 图标贴图缓存，避免连续击杀时反复读磁盘
+## 图标贴图与击杀音效缓存，避免连续击杀时反复读磁盘
 var _icon_cache: Dictionary = {}
+var _sfx_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -217,4 +235,34 @@ func get_kill_icon_texture(weapon_id: String, streak: int, is_headshot: bool) ->
 		return tex as Texture2D
 
 	_icon_cache[path] = null
+	return null
+
+
+## 获取连杀（1~5）或爆头连杀（1~5）对应的皮肤专属递进击杀音效（如三玖 AK 冰晶音效）
+func get_kill_sound_stream(weapon_id: String, streak: int, is_headshot: bool) -> AudioStream:
+	var skin := get_equipped_skin(weapon_id)
+	var list_key := "hs_sounds" if is_headshot else "kill_sounds"
+	var sound_list: Array = skin.get(list_key, [])
+	if sound_list.is_empty():
+		return null
+
+	var idx: int = clampi(streak - 1, 0, sound_list.size() - 1)
+	var path: String = String(sound_list[idx])
+	if path.is_empty():
+		return null
+
+	if _sfx_cache.has(path):
+		return _sfx_cache[path]
+
+	if not ResourceLoader.exists(path):
+		push_warning("[SkinDB] 击杀音效资源缺失：%s" % path)
+		_sfx_cache[path] = null
+		return null
+
+	var res: Resource = load(path)
+	if res is AudioStream:
+		_sfx_cache[path] = res
+		return res as AudioStream
+
+	_sfx_cache[path] = null
 	return null

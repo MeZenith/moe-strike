@@ -38,6 +38,7 @@ var current_weapon_id: String = "ak47"
 var last_weapon_id: String = "knife"
 var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0}
 var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+var infinite_ammo: bool = false     # 靶场训练场默认开启无限备弹（按 B 控台可随时开关）
 var is_reloading: bool = false
 var is_silenced: bool = true
 var scope_level: int = 0   # 0=关镜, 1=一倍镜(FOV 40), 2=二倍镜(FOV 15)
@@ -104,6 +105,9 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 
 	if local_ctrl and not NetworkManager.is_headless_mode():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		infinite_ammo = NetworkManager.is_training_range
+		if infinite_ammo:
+			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0}
 		_equip_weapon("ak47", false)
 		_emit_hud_state()
 
@@ -470,11 +474,42 @@ func _finish_reload() -> void:
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var mag_max: int = int(w.get("mag_size", 30))
 	var cur_mag: int = int(ammo_in_mag.get(current_weapon_id, 0))
-	var cur_res: int = int(ammo_reserve.get(current_weapon_id, 0))
-	var need: int = mini(mag_max - cur_mag, cur_res)
-	ammo_in_mag[current_weapon_id] = cur_mag + need
-	ammo_reserve[current_weapon_id] = cur_res - need
+	if infinite_ammo:
+		# 靶场无限备弹模式：换弹直接满匣且备弹始终维持 999
+		ammo_in_mag[current_weapon_id] = mag_max
+		ammo_reserve[current_weapon_id] = 999
+	else:
+		var cur_res: int = int(ammo_reserve.get(current_weapon_id, 0))
+		var need: int = mini(mag_max - cur_mag, cur_res)
+		ammo_in_mag[current_weapon_id] = cur_mag + need
+		ammo_reserve[current_weapon_id] = cur_res - need
 	_emit_hud_state()
+
+
+## 供靶场快捷控台一键切换「无限备弹」开关
+func set_infinite_ammo(enabled: bool) -> void:
+	infinite_ammo = enabled
+	if infinite_ammo:
+		ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0}
+		for wid in ["ak47", "m4a1", "awp"]:
+			var w := WeaponDB.get_weapon(wid)
+			ammo_in_mag[wid] = int(w.get("mag_size", 30))
+	else:
+		ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+	_emit_hud_state()
+
+
+## 供靶场快捷控台一键切换武器并立即装备指定皮肤（同时补满当前弹匣）
+func force_equip_weapon_and_skin(weapon_id: String, skin_id: String = "") -> void:
+	if not skin_id.is_empty() and SkinDB != null:
+		SkinDB.equip_skin(weapon_id, skin_id)
+	var w := WeaponDB.get_weapon(weapon_id)
+	if not w.is_empty():
+		var mag_max: int = int(w.get("mag_size", 0))
+		if mag_max > 0:
+			ammo_in_mag[weapon_id] = mag_max
+		current_weapon_id = ""   # 允许原地重装同把武器的新皮肤
+		_equip_weapon(weapon_id, false)
 
 
 ## F 键彩蛋：奥特飞踢！向前高燃飞扑冲刺，踢中敌人头部直接一击必杀！

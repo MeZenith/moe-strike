@@ -8,6 +8,7 @@ extends Node
 const LOBBY_SCENE_PATH: String = "res://scenes/main/LobbyUI.tscn"
 const MENU_3D_SCENE_PATH: String = "res://scenes/main/MainMenu3D.tscn"
 const WORLD_SCENE_PATH: String = "res://scenes/world/Dust2World.tscn"
+const RANGE_SCENE_PATH: String = "res://scenes/world/RangeWorld.tscn"
 const HUD_SCENE_PATH: String = "res://scenes/ui/GameHUD.tscn"
 
 @onready var world_container: Node3D = $WorldContainer
@@ -60,14 +61,15 @@ func _on_match_started() -> void:
 
 	_clear_world_and_hud()
 
-	# 加载 Dust2 战场世界
-	if ResourceLoader.exists(WORLD_SCENE_PATH):
-		var world_scene: PackedScene = load(WORLD_SCENE_PATH)
+	# 按模式加载对应世界场景：单人靶场训练场 vs Dust2 联机战场
+	var target_world_path: String = RANGE_SCENE_PATH if NetworkManager.is_training_range else WORLD_SCENE_PATH
+	if ResourceLoader.exists(target_world_path):
+		var world_scene: PackedScene = load(target_world_path)
 		_current_world = world_scene.instantiate()
 		world_container.add_child(_current_world)
 		GameManager.register_world(_current_world)
 	else:
-		push_warning("[Main] 战场场景尚未创建：%s" % WORLD_SCENE_PATH)
+		push_warning("[Main] 战场场景尚未创建：%s" % target_world_path)
 
 	# 仅非专用服务端客户端挂载 HUD
 	if not NetworkManager.is_dedicated_server and not NetworkManager.is_headless_mode():

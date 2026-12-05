@@ -37,6 +37,8 @@ var local_player_name: String = "阿罗娜小队"
 var local_team: int = TEAM_BLUE
 ## 当前是否已经进入战场对局
 var in_match: bool = false
+## 当前是否处于单人离线「靶场训练场」模式
+var is_training_range: bool = false
 ## 建房配置（驱动 BOT 自动补位系统：mode / team_size / enable_bots / bot_difficulty）
 var match_config: Dictionary = {
 	"mode": "tdm",
@@ -157,6 +159,32 @@ func join_server(ip: String, port: int = DEFAULT_PORT, player_name: String = "",
 	return OK
 
 
+## 启动单人离线「靶场训练场」（使用 OfflineMultiplayerPeer，零端口冲突、一键秒进！）
+func start_training_range(player_name: String = "", team: int = TEAM_BLUE) -> Error:
+	disconnect_network()
+	local_player_name = _sanitize_name(player_name)
+	local_team = clampi(team, TEAM_BLUE, TEAM_RED)
+
+	var peer := OfflineMultiplayerPeer.new()
+	multiplayer.multiplayer_peer = peer
+	is_dedicated_server = false
+	is_training_range = true
+	in_match = true
+	match_config = {
+		"mode": "range",
+		"team_size": 1,
+		"enable_bots": false,
+		"bot_difficulty": 1,
+	}
+	players.clear()
+	players[1] = _make_player_record(1, local_player_name, local_team, false)
+	print("[NetworkManager] 已进入单人靶场训练场，特工：%s" % local_player_name)
+	status_message.emit("已进入蔚蓝档案靶场训练场（按 B 呼出快捷控台）")
+	player_list_changed.emit()
+	match_started.emit()
+	return OK
+
+
 ## 断开当前网络连接并重置状态
 func disconnect_network() -> void:
 	if multiplayer.multiplayer_peer != null:
@@ -165,6 +193,7 @@ func disconnect_network() -> void:
 	players.clear()
 	_next_bot_id = BOT_ID_START
 	is_dedicated_server = false
+	is_training_range = false
 	in_match = false
 
 

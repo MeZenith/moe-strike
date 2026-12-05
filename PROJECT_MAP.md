@@ -24,6 +24,7 @@ res://
 ├── assets/
 │   ├── weapons/custom/                 # 自制高精度二次元痛枪（如 ak47.glb = 中野三玖 AK）
 │   ├── ui/kill_icons/miku_ak/          # 10 张 Flood Fill 透明三玖连杀/爆头徽章 (kill_1..5, hs_1..5)
+│   ├── audio/kill_sfx/ice/             # 10 条递进式冰晶击杀/爆头音效 (ice_kill_1..5, ice_hs_1..5)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
 │   │   ├── maps/de_dust2/de_dust2.glb
 │   │   ├── models/weapons/{ak47,m4a1,awp,knife}/ (v_*, p_*, w_*.glb)
@@ -45,12 +46,13 @@ res://
 │   ├── main/MainMenu3D.tscn            # 3D 实景展示台（VRM 美少女 Mixamo 持枪待机 + RightHand 实体端枪 + 仓库居中构图 + 360° 拖拽）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（灵敏度/开镜倍率/FOV/准星/画面/音量，持久到 user://settings.cfg）
 │   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝 8v8 出生点 + Players容器
+│   ├── world/RangeWorld.tscn           # 蔚蓝档案风靶场训练场（10/20/35m固定靶 + 移动靶 + 压枪测试墙 + B键控台）
 │   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
 │   └── ui/GameHUD.tscn                 # CF 布局 + 无黑框极简 HUD + 正圆 AWP 开镜 + 底部连杀/爆头三玖徽章
 └── scripts/
     ├── autoload/
     │   ├── WeaponDB.gd                 # 武器配置表 + 奥特飞踢配置 + 资源路径
-    │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/1~5连杀与爆头图标）
+    │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/1~5连杀与爆头图标 + 10条递进式冰晶击杀音效）
     │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，驱动玩家灵敏度/FOV/准星/画面/音量）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算、计分板、击杀播报、3秒重生调度
@@ -63,7 +65,10 @@ res://
     │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Rest-Pose 共轭 Mixamo 18 动作重定向、RightHand 端枪挂点、面部表情联动
     ├── world/
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷 BA 粉红/清新材质、贴纸挂点、8v8出生点、BOT路点图
-    │   └── ImpactFx.gd                 # 枪口高速极细曳光弹、AWP气浪尾迹、墙面弹孔+火星溅射、爆头精致星芒
+    │   ├── RangeController.gd          # 蔚蓝档案风靶场训练场（三排固定靶、横向移动靶、压枪测试墙、B键快捷控台、实时统计）
+    │   ├── RangeTarget.gd              # 靶场人形靶（头/胸/四肢分区受击盒、3D部位伤害浮字、倒靶复位与三玖徽章/冰晶音效联动）
+    │   ├── RangeTargetHitbox.gd        # 靶场人形靶 Layer 3 受击盒代理（供 GameManager 权威射线统一命中）
+    │   └── ImpactFx.gd                 # 枪口高速极细曳光弹、AWP气浪尾迹、墙面弹孔(靶场180发池化+清墙)+火星溅射、爆头精致星芒
     └── ui/
         ├── LobbyUI.gd
         └── GameHUD.gd
@@ -102,7 +107,7 @@ res://
 - 信号：`kill_feed_received(entry: Dictionary)`, `damage_feedback_received(data: Dictionary)`, `match_state_updated`
 
 ## 5. 按键映射（已在 `project.godot` 配置，对齐 `GDD.md`）
-`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视（展示痛枪立绘） · `E` 奥特飞踢（爆头一击必杀 / 后续兼顾下包拆包交互） · `Tab` 计分板 · `Esc` 暂停/设置菜单
+`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视（展示痛枪立绘） · `E` 奥特飞踢（爆头一击必杀 / 后续兼顾下包拆包交互） · `B` 靶场快捷控台 · `Tab` 计分板 · `Esc` 暂停/设置菜单
 
 ## 6. 动画文件英文映射表（`res://assets/animations/mixamo/`）
 | 英文文件名 | 源中文文件名 | 用途 |

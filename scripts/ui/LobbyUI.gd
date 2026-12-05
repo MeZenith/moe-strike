@@ -96,10 +96,7 @@ func _load_saved_profile() -> void:
 func _connect_signals() -> void:
 	btn_nav_play.pressed.connect(func() -> void: _toggle_drawer(drawer_host, "character"))
 	btn_nav_join.pressed.connect(func() -> void: _toggle_drawer(drawer_join, "character"))
-	btn_nav_range.pressed.connect(func() -> void:
-		_close_all_drawers()
-		_show_toast("靶场训练场将于 M1.5 开放（含固定/移动靶、爆头伤害与 TTK 统计）")
-	)
+	btn_nav_range.pressed.connect(_on_enter_training_range)
 	btn_nav_armory.pressed.connect(func() -> void:
 		_rebuild_armory_cards()
 		_toggle_drawer(drawer_armory, "weapon")
@@ -190,6 +187,18 @@ func _on_start_dedicated() -> void:
 	var port: int = _parse_port(host_port_edit)
 	_show_toast("正在启动纯专用服务端...")
 	NetworkManager.start_dedicated_server(port)
+
+
+## 一键单人秒进蔚蓝档案风靶场训练场（免开服、免端口，自带三排固定靶/移动靶/压枪墙/B键控台）
+func _on_enter_training_range() -> void:
+	var pname: String = host_name_edit.text.strip_edges()
+	if SettingsManager != null:
+		if not pname.is_empty():
+			SettingsManager.player_name = pname
+		SettingsManager.preferred_team = _selected_team
+		SettingsManager.save_settings()
+	_show_toast("正在进入蔚蓝档案靶场训练场...")
+	NetworkManager.start_training_range(pname, _selected_team)
 
 
 func _on_do_join() -> void:

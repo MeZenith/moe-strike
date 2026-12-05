@@ -263,10 +263,19 @@ func _spawn_bullet_hole(pos: Vector3, normal: Vector3) -> void:
 	hole.rotate_object_local(Vector3.FORWARD, randf() * TAU)
 
 	_bullet_holes.append(hole)
-	while _bullet_holes.size() > MAX_BULLET_HOLES:
+	var max_holes: int = 180 if NetworkManager.is_training_range else MAX_BULLET_HOLES
+	while _bullet_holes.size() > max_holes:
 		var oldest: Node3D = _bullet_holes.pop_front()
 		if is_instance_valid(oldest):
 			oldest.queue_free()
+
+
+## 供靶场压枪测试墙「一键清墙」按钮清空场上所有弹孔
+func clear_bullet_holes() -> void:
+	for h in _bullet_holes:
+		if is_instance_valid(h):
+			h.queue_free()
+	_bullet_holes.clear()
 
 
 ## 墙面命中后的皮肤同色星光火星 + 绽放冲击微环（三玖 AK 打墙炸出粉蓝星芒超爽！）

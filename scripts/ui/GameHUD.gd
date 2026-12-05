@@ -63,11 +63,17 @@ var _kill_entries: Array[Dictionary] = []
 var _is_paused: bool = false
 var _kill_streak: int = 0             # 本条命累计连杀数（1~5，死亡清零）
 var _badge_tween: Tween = null
+var _kill_sfx_player: AudioStreamPlayer = null
 
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
 	radar_canvas.draw.connect(_on_radar_draw)
+
+	# 专属击杀/爆头冰晶音效播放器（2D 立体声直出，不受 3D 距离衰减）
+	_kill_sfx_player = AudioStreamPlayer.new()
+	_kill_sfx_player.name = "KillStreakSfxPlayer"
+	add_child(_kill_sfx_player)
 
 	GameManager.local_player_spawned.connect(_bind_local_player)
 	GameManager.kill_feed_received.connect(_on_kill_feed)
@@ -319,10 +325,18 @@ func _on_kill_feed(entry: Dictionary) -> void:
 			(old["node"] as Control).queue_free()
 
 
-## 在屏幕中下方弹出 CF/瓦罗兰特风格连杀/爆头徽章（支持三玖 10 款专属透明图标 + 弹性缩放动效）
+## 在屏幕中下方弹出 CF/瓦罗兰特风格连杀/爆头徽章，并同步播放对应档位的皮肤递进冰晶音效
 func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback_label: String = "") -> void:
 	if kill_badge_holder == null:
 		return
+
+	# 按连杀数（1~5）播放皮肤专属冰晶击杀/爆头音效（如三玖 AK 1~5 递进冰晶）
+	if _kill_sfx_player != null and SkinDB != null:
+		var sfx: AudioStream = SkinDB.get_kill_sound_stream(weapon_id, streak, is_headshot)
+		if sfx != null:
+			_kill_sfx_player.stream = sfx
+			_kill_sfx_player.volume_db = SettingsManager.get_hit_db(0.0) if SettingsManager != null else 0.0
+			_kill_sfx_player.play()
 
 	var tex: Texture2D = SkinDB.get_kill_icon_texture(weapon_id, streak, is_headshot) if SkinDB != null else null
 	if tex != null:
@@ -357,6 +371,11 @@ func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback
 	_badge_tween.tween_interval(1.80)
 	_badge_tween.tween_property(kill_badge_holder, "modulate:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE)
 	_badge_tween.tween_callback(func() -> void: kill_badge_holder.visible = false)
+
+
+## 供靶场训练场「重置连杀」按钮清零当前 1~5 连杀计数
+func reset_kill_streak() -> void:
+	_kill_streak = 0
 
 
 func _refresh_scoreboard() -> void:

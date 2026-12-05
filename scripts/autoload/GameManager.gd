@@ -69,7 +69,8 @@ func register_world(world: Node3D) -> void:
 	if multiplayer.is_server():
 		round_time_left = ROUND_DURATION
 		team_scores = {0: 0, 1: 0}
-		NetworkManager.sync_bots_to_match_config()
+		if not NetworkManager.is_training_range:
+			NetworkManager.sync_bots_to_match_config()
 		client_sync_match_state.rpc(team_scores, round_time_left)
 
 	_reconcile_players_in_world()
@@ -243,6 +244,18 @@ func _execute_authoritative_fire(shooter_id: int, origin: Vector3, direction: Ve
 	var hit_pos: Vector3 = result["position"]
 	var hit_normal: Vector3 = result["normal"]
 	var collider: Object = result["collider"]
+
+	# 优先判断是否命中靶场人形靶受击盒（RangeTargetHitbox）
+	if collider != null and collider.has_method("is_range_hitbox") and bool(collider.is_range_hitbox()):
+		var r_zone: String = String(collider.get("hit_zone")) if collider.get("hit_zone") != null else "chest"
+		var r_dmg := _compute_weapon_damage(weapon, r_zone, is_alt, -999, dir, 0)
+		var r_hs: bool = (r_zone == "head")
+		var r_fx: String = "head" if r_hs else "body"
+		client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, r_fx)
+		client_on_damage_feedback.rpc(shooter_id, -999, int(r_dmg["hp_dmg"]), r_hs, origin)
+		if collider.has_method("apply_range_hit"):
+			collider.apply_range_hit(int(r_dmg["hp_dmg"]), r_zone, hit_pos, weapon_id, shooter_id)
+		return
 
 	# 判断是否命中玩家受击盒 HitboxArea
 	if collider != null and collider.has_method("get_owner_peer_id"):
