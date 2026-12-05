@@ -1,18 +1,15 @@
 extends Control
-## CF（穿越火线）经典布局 × 蔚蓝档案（Blue Archive）明亮清新二次元风 HUD
+## CF（穿越火线）经典布局 × 蔚蓝档案全透明无黑框极简 HUD
 ##
-## 布局总览：
-## - 左上角：实时动态小地图雷达（自己朝向箭头 + 蓝方队友 + 红方敌人）
-## - 顶部居中：蓝方比分 | 倒计时 MM:SS | 红方比分（微倾斜蓝粉双色高光条）
-## - 右上角：击杀播报流（含爆头金红标签与「⚡奥特飞踢·爆头」专属樱粉徽章）
-## - 左下角：HP 血量 + AC 护甲大数字与能量条 + 阵营徽章
-## - 右下角：弹匣 / 备弹大数字、1-4 武器槽高亮、樱花粉枪皮状态与奥特飞踢冷却条
-## - 屏幕中央：动态扩散十字准星、命中红叉/爆头樱粉大叉、AWM 开镜遮罩、死亡倒计时
-## - 弹窗层：Tab 双列计分板、Esc 暂停/返回大厅菜单
+## 视觉原则：
+## - 顶部比分、左下血甲、右下弹药全部使用 StyleBoxEmpty 全透明无黑框，绝不遮挡视野
+## - 所有数字与文字统一 3px 深色半透明描边 + 轻投影，在明亮地图上照样锐利清晰
+## - 左上 128×128 轻透雷达（0.32 透明度），无多余文字
+## - AWP 开镜使用正圆光学 Shader（awp_scope.gdshader），全屏恒定正圆 + 1px 细黑密位十字
 
 const KILL_FEED_MAX: int = 5
 const KILL_FEED_TTL: float = 5.5
-const RADAR_RANGE_M: float = 55.0   # 雷达视野半径（米）
+const RADAR_RANGE_M: float = 55.0
 
 @onready var radar_canvas: Control = %RadarCanvas
 @onready var score_blue_lbl: Label = %ScoreBlue
@@ -20,17 +17,15 @@ const RADAR_RANGE_M: float = 55.0   # 雷达视野半径（米）
 @onready var timer_lbl: Label = %MatchTimer
 @onready var kill_feed_box: VBoxContainer = %KillFeedBox
 
-@onready var team_badge_lbl: Label = %TeamBadge
 @onready var hp_lbl: Label = %HpValue
 @onready var hp_bar: ProgressBar = %HpBar
 @onready var armor_lbl: Label = %ArmorValue
 @onready var armor_bar: ProgressBar = %ArmorBar
 
-@onready var weapon_name_lbl: Label = %WeaponName
-@onready var ammo_lbl: Label = %AmmoValue
+@onready var ammo_mag_lbl: Label = %AmmoMag
+@onready var ammo_res_lbl: Label = %AmmoReserve
 @onready var slot_box: HBoxContainer = %SlotBox
-@onready var skin_status_lbl: Label = %SkinStatus
-@onready var kick_status_lbl: Label = %KickStatus
+@onready var mini_status_lbl: Label = %MiniStatus
 
 @onready var crosshair_root: Control = %CrosshairRoot
 @onready var ch_top: ColorRect = %ChTop
@@ -60,7 +55,7 @@ var _is_paused: bool = false
 
 
 func _ready() -> void:
-	_apply_ba_hud_theme()
+	_apply_minimal_hud_theme()
 	radar_canvas.draw.connect(_on_radar_draw)
 
 	GameManager.local_player_spawned.connect(_bind_local_player)
@@ -73,7 +68,6 @@ func _ready() -> void:
 	btn_lobby.pressed.connect(func() -> void: NetworkManager.leave_match_to_lobby())
 	btn_quit.pressed.connect(func() -> void: get_tree().quit())
 
-	# 若本地玩家在 HUD 挂载前已生成，立即补绑
 	var my_id: int = multiplayer.get_unique_id()
 	if GameManager.player_nodes.has(my_id):
 		_bind_local_player(GameManager.player_nodes[my_id])
@@ -103,7 +97,6 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
-	# 实时刷新雷达与 Tab 计分板开关
 	radar_canvas.queue_redraw()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
 	if scoreboard_panel.visible != show_tab:
@@ -111,18 +104,14 @@ func _process(delta: float) -> void:
 		if show_tab:
 			_refresh_scoreboard()
 
-	# 命中红叉淡出
 	if _hit_marker_timer > 0.0:
 		_hit_marker_timer = maxf(0.0, _hit_marker_timer - delta)
 		hit_marker_lbl.modulate.a = clampf(_hit_marker_timer / 0.18, 0.0, 1.0)
 
-	# 受击红边淡出
 	if _damage_flash_alpha > 0.0:
 		_damage_flash_alpha = maxf(0.0, _damage_flash_alpha - delta * 2.4)
 		damage_flash.color.a = _damage_flash_alpha
 
-	# 击杀播报过期清理
-	var changed := false
 	for i in range(_kill_entries.size() - 1, -1, -1):
 		_kill_entries[i]["ttl"] = float(_kill_entries[i]["ttl"]) - delta
 		if float(_kill_entries[i]["ttl"]) <= 0.0:
@@ -130,9 +119,6 @@ func _process(delta: float) -> void:
 			if is_instance_valid(row):
 				row.queue_free()
 			_kill_entries.remove_at(i)
-			changed = true
-	if changed:
-		pass
 
 
 func _resume_game() -> void:
@@ -141,12 +127,11 @@ func _resume_game() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-## 接收本地玩家状态快照，刷新左下血甲、右下弹药武器、准星与开镜遮罩
+## 接收本地玩家状态快照，刷新全透明极简 HUD
 func _on_player_hud_state(state: Dictionary) -> void:
 	var hp: int = int(state.get("hp", 100))
 	var armor: int = int(state.get("armor", 100))
 	var alive: bool = bool(state.get("alive", true))
-	var team: int = int(state.get("team", NetworkManager.TEAM_BLUE))
 	var wid: String = String(state.get("weapon_id", "ak47"))
 	var mag: int = int(state.get("mag", 0))
 	var res: int = int(state.get("reserve", 0))
@@ -158,53 +143,51 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	var spread: float = float(state.get("spread", 10.0))
 	var respawn_left: float = float(state.get("respawn_left", 0.0))
 
-	# 左下：血量与护甲
-	team_badge_lbl.text = "● 蔚蓝小队 (BLUE)" if team == NetworkManager.TEAM_BLUE else "● 樱花小队 (RED)"
-	team_badge_lbl.add_theme_color_override("font_color", Color(0.22, 0.74, 0.97) if team == NetworkManager.TEAM_BLUE else Color(0.96, 0.45, 0.71))
+	# 左下：极简大号 HP / AC 与 6px 能量条
 	hp_lbl.text = str(hp)
 	hp_bar.value = hp
 	armor_lbl.text = str(armor)
 	armor_bar.value = armor
 
-	# 右下：武器与弹药
-	var w_label: String = WeaponDB.get_weapon_label(wid)
-	if wid == "m4a1":
-		w_label += " [消音]" if silenced else " [无消音]"
-	weapon_name_lbl.text = w_label + (" · 换弹中..." if reloading else "")
-	ammo_lbl.text = "∞" if wid == "knife" else "%02d / %03d" % [mag, res]
+	# 右下：44px 大号弹匣 + 小号备弹 + 极简 1/2/3/4 槽位 + 小角标
+	if wid == "knife":
+		ammo_mag_lbl.text = "∞"
+		ammo_res_lbl.text = ""
+	else:
+		ammo_mag_lbl.text = "%02d" % mag
+		ammo_res_lbl.text = "/ %03d" % res
 
-	# 更新 1-4 武器槽高亮
 	var active_slot: int = WeaponDB.get_slot_by_weapon_id(wid)
 	for i in range(slot_box.get_child_count()):
 		var lbl := slot_box.get_child(i) as Label
 		if lbl != null:
 			var is_cur := (i + 1 == active_slot)
-			lbl.add_theme_color_override("font_color", Color(0.96, 0.45, 0.71) if is_cur else Color(0.75, 0.82, 0.92, 0.75))
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.76) if is_cur else Color(1.0, 1.0, 1.0, 0.55))
+			lbl.add_theme_font_size_override("font_size", 16 if is_cur else 12)
 
-	skin_status_lbl.text = "[T] 樱花涂装: ON" if sakura else "[T] 樱花涂装: 原版"
-	skin_status_lbl.add_theme_color_override("font_color", Color(1.0, 0.58, 0.80) if sakura else Color(0.75, 0.82, 0.92))
-	if kick_cd <= 0.05:
-		kick_status_lbl.text = "[F] 奥特飞踢: 就绪!"
-		kick_status_lbl.add_theme_color_override("font_color", Color(0.22, 0.85, 1.0))
-	else:
-		kick_status_lbl.text = "[F] 奥特飞踢: %.1fs" % kick_cd
-		kick_status_lbl.add_theme_color_override("font_color", Color(0.65, 0.72, 0.82))
+	var w_short: String = WeaponDB.get_weapon_label(wid)
+	if wid == "m4a1":
+		w_short += "·消音" if silenced else ""
+	if reloading:
+		w_short += "·换弹"
+	var skin_tag: String = "T:粉" if sakura else "T:原"
+	var kick_tag: String = "F:踢" if kick_cd <= 0.05 else ("F:%.0fs" % ceilf(kick_cd))
+	mini_status_lbl.text = "%s · %s · %s" % [w_short, skin_tag, kick_tag]
 
-	# 准星与 AWM 开镜遮罩
+	# 正圆 AWP 开镜遮罩 + 极简 1x/2x 倍率标
 	scope_overlay.visible = alive and (scope_lv > 0)
 	if scope_overlay.visible:
-		scope_zoom_lbl.text = "AWP 光学瞄具 · %s" % ("2.0x" if scope_lv == 2 else "1.0x")
+		scope_zoom_lbl.text = "2x" if scope_lv == 2 else "1x"
 	crosshair_root.visible = alive and (scope_lv == 0)
 	_update_crosshair_gap(spread)
 
-	# 死亡提示条
 	death_banner.visible = not alive
 	if not alive:
 		death_lbl.text = "已被击败 · %.1f 秒后重返战场" % respawn_left
 
 
 func _update_crosshair_gap(gap: float) -> void:
-	var g := clampf(gap, 4.0, 48.0)
+	var g := clampf(gap, 4.0, 46.0)
 	ch_top.position = Vector2(-1.0, -g - 10.0)
 	ch_bottom.position = Vector2(-1.0, g)
 	ch_left.position = Vector2(-g - 10.0, -1.0)
@@ -230,7 +213,7 @@ func _on_damage_feedback(data: Dictionary) -> void:
 		hit_marker_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.72) if hs else Color(1.0, 1.0, 1.0))
 		hit_marker_lbl.modulate.a = 1.0
 	elif int(data.get("victim_id", -1)) == my_id:
-		_damage_flash_alpha = 0.36
+		_damage_flash_alpha = 0.34
 
 
 func _on_kill_feed(entry: Dictionary) -> void:
@@ -242,11 +225,11 @@ func _on_kill_feed(entry: Dictionary) -> void:
 
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.06, 0.11, 0.20, 0.80)
-	sb.border_width_left = 4
+	sb.bg_color = Color(0.05, 0.09, 0.16, 0.38)
+	sb.border_width_left = 3
 	sb.border_color = Color(0.22, 0.74, 0.97) if k_team == NetworkManager.TEAM_BLUE else Color(0.96, 0.45, 0.71)
-	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(6)
+	sb.set_corner_radius_all(4)
+	sb.set_content_margin_all(5)
 	panel.add_theme_stylebox_override("panel", sb)
 
 	var lbl := Label.new()
@@ -256,8 +239,9 @@ func _on_kill_feed(entry: Dictionary) -> void:
 	elif is_hs:
 		hs_badge = " [爆头]"
 	lbl.text = "%s  [%s%s]  %s" % [k_name, w_label, hs_badge, v_name]
-	lbl.add_theme_font_size_override("font_size", 14)
-	lbl.add_theme_color_override("font_color", Color(1.0, 0.80, 0.92) if is_hs else Color(0.96, 0.98, 1.0))
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", Color(1.0, 0.80, 0.92) if is_hs else Color(1.0, 1.0, 1.0))
+	_apply_text_outline(lbl)
 	panel.add_child(lbl)
 
 	kill_feed_box.add_child(panel)
@@ -287,24 +271,24 @@ func _refresh_scoreboard() -> void:
 		]
 		row.add_theme_font_size_override("font_size", 15)
 		row.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+		_apply_text_outline(row)
 		if int(info.get("team", 0)) == NetworkManager.TEAM_BLUE:
 			blue_list_box.add_child(row)
 		else:
 			red_list_box.add_child(row)
 
 
-## 左上角 CF 经典雷达实时自绘（蔚蓝档案通透圆盘风格）
+## 左上角 128×128 轻透动态雷达（底盘透明度 0.32，绝不厚重挡画面）
 func _on_radar_draw() -> void:
 	var size: Vector2 = radar_canvas.size
 	var center: Vector2 = size * 0.5
-	var radius: float = minf(size.x, size.y) * 0.48
+	var radius: float = minf(size.x, size.y) * 0.47
 
-	# 背景圆盘与刻度环
-	radar_canvas.draw_circle(center, radius, Color(0.05, 0.11, 0.20, 0.78))
-	radar_canvas.draw_arc(center, radius, 0.0, TAU, 48, Color(0.22, 0.74, 0.97, 0.95), 2.5)
-	radar_canvas.draw_arc(center, radius * 0.55, 0.0, TAU, 32, Color(0.22, 0.74, 0.97, 0.28), 1.0)
-	radar_canvas.draw_line(center + Vector2(-radius, 0), center + Vector2(radius, 0), Color(0.5, 0.8, 1.0, 0.2), 1.0)
-	radar_canvas.draw_line(center + Vector2(0, -radius), center + Vector2(0, radius), Color(0.5, 0.8, 1.0, 0.2), 1.0)
+	radar_canvas.draw_circle(center, radius, Color(0.05, 0.10, 0.18, 0.32))
+	radar_canvas.draw_arc(center, radius, 0.0, TAU, 48, Color(0.28, 0.82, 1.0, 0.78), 1.8)
+	radar_canvas.draw_arc(center, radius * 0.55, 0.0, TAU, 32, Color(0.50, 0.86, 1.0, 0.22), 1.0)
+	radar_canvas.draw_line(center + Vector2(-radius, 0), center + Vector2(radius, 0), Color(0.6, 0.88, 1.0, 0.18), 1.0)
+	radar_canvas.draw_line(center + Vector2(0, -radius), center + Vector2(0, radius), Color(0.6, 0.88, 1.0, 0.18), 1.0)
 
 	if _local_player == null or not is_instance_valid(_local_player):
 		return
@@ -313,7 +297,6 @@ func _on_radar_draw() -> void:
 	var my_yaw: float = float(_local_player.get("yaw"))
 	var my_id: int = multiplayer.get_unique_id()
 
-	# 绘制其他玩家相对位置（按本机视角旋转，让正前方始终朝雷达上方）
 	for pid in GameManager.player_nodes.keys():
 		if int(pid) == my_id:
 			continue
@@ -326,29 +309,36 @@ func _on_radar_draw() -> void:
 		var rel: Vector3 = (node as Node3D).global_position - my_pos
 		var rot_x: float = rel.x * cos(-my_yaw) - rel.z * sin(-my_yaw)
 		var rot_z: float = rel.x * sin(-my_yaw) + rel.z * cos(-my_yaw)
-		var pt := Vector2(rot_x, rot_z) / RADAR_RANGE_M * (radius - 8.0)
-		if pt.length() > radius - 6.0:
-			pt = pt.normalized() * (radius - 6.0)
-		var dot_col := Color(0.22, 0.82, 1.0) if int(info.get("team", 0)) == NetworkManager.TEAM_BLUE else Color(1.0, 0.42, 0.72)
-		radar_canvas.draw_circle(center + pt, 4.5, dot_col)
+		var pt := Vector2(rot_x, rot_z) / RADAR_RANGE_M * (radius - 7.0)
+		if pt.length() > radius - 5.0:
+			pt = pt.normalized() * (radius - 5.0)
+		var dot_col := Color(0.22, 0.84, 1.0) if int(info.get("team", 0)) == NetworkManager.TEAM_BLUE else Color(1.0, 0.42, 0.72)
+		radar_canvas.draw_circle(center + pt, 3.8, dot_col)
 
-	# 自己居中向上箭头
 	var tri := PackedVector2Array([
-		center + Vector2(0, -7),
-		center + Vector2(-5, 5),
-		center + Vector2(5, 5),
+		center + Vector2(0, -6),
+		center + Vector2(-4, 4),
+		center + Vector2(4, 4),
 	])
-	radar_canvas.draw_colored_polygon(tri, Color(1.0, 1.0, 1.0))
+	radar_canvas.draw_colored_polygon(tri, Color(1.0, 1.0, 1.0, 0.95))
 
 
-## 应用蔚蓝档案风清爽斜切卡片样式
-func _apply_ba_hud_theme() -> void:
-	for path in ["TopCenter/ScorePanel", "BottomLeft/VitalPanel", "BottomRight/AmmoPanel", "DeathBanner", "ScoreboardPanel", "PausePanel"]:
+## 无黑框全透明样式 + 统一 3px 深色半透明描边与轻投影
+func _apply_minimal_hud_theme() -> void:
+	# 1. 顶部、左下、右下三块常驻 HUD 全部清空底框（StyleBoxEmpty）！
+	var empty_sb := StyleBoxEmpty.new()
+	for path in ["TopCenter/ScorePanel", "BottomLeft/VitalPanel", "BottomRight/AmmoPanel"]:
+		var panel: PanelContainer = get_node_or_null(path)
+		if panel != null:
+			panel.add_theme_stylebox_override("panel", empty_sb)
+
+	# 2. 弹窗类（死亡提示/Tab 计分板/Esc 暂停）保持干净清爽半透卡片
+	for path in ["DeathBanner", "ScoreboardPanel", "PausePanel"]:
 		var panel: PanelContainer = get_node_or_null(path)
 		if panel == null:
 			continue
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.06, 0.11, 0.21, 0.80)
+		sb.bg_color = Color(0.06, 0.11, 0.21, 0.82)
 		sb.border_color = Color(0.22, 0.74, 0.97, 0.90)
 		sb.set_border_width_all(1)
 		sb.border_width_top = 3
@@ -356,12 +346,33 @@ func _apply_ba_hud_theme() -> void:
 		sb.set_content_margin_all(12)
 		panel.add_theme_stylebox_override("panel", sb)
 
+	# 3. 细长 6px 亮蓝 / 樱粉进度条 + 轻透底槽
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.04, 0.08, 0.16, 0.38)
+	bar_bg.set_corner_radius_all(3)
+
 	var hp_fill := StyleBoxFlat.new()
-	hp_fill.bg_color = Color(0.22, 0.78, 0.98, 1.0)
-	hp_fill.set_corner_radius_all(4)
+	hp_fill.bg_color = Color(0.22, 0.82, 1.0, 0.95)
+	hp_fill.set_corner_radius_all(3)
+	hp_bar.add_theme_stylebox_override("background", bar_bg)
 	hp_bar.add_theme_stylebox_override("fill", hp_fill)
 
 	var arm_fill := StyleBoxFlat.new()
-	arm_fill.bg_color = Color(0.96, 0.45, 0.71, 1.0)
-	arm_fill.set_corner_radius_all(4)
+	arm_fill.bg_color = Color(1.0, 0.46, 0.74, 0.95)
+	arm_fill.set_corner_radius_all(3)
+	armor_bar.add_theme_stylebox_override("background", bar_bg)
 	armor_bar.add_theme_stylebox_override("fill", arm_fill)
+
+	# 4. 为所有 HUD Label 统一加上 3px 深色半透明描边与轻投影，明亮背景下依旧清晰锐利
+	for node in find_children("*", "Label", true, false):
+		_apply_text_outline(node as Label)
+
+
+func _apply_text_outline(lbl: Label) -> void:
+	if lbl == null:
+		return
+	lbl.add_theme_constant_override("outline_size", 3)
+	lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.08, 0.16, 0.85))
+	lbl.add_theme_constant_override("shadow_offset_x", 1)
+	lbl.add_theme_constant_override("shadow_offset_y", 1)
+	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.45))

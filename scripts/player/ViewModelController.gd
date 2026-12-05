@@ -10,12 +10,14 @@ extends Node3D
 const SAKURA_SHADER_PATH: String = "res://assets/shaders/sakura_weapon.gdshader"
 const ANIME_WEAPON_SCALE: float = 0.85
 
-## 每把武器在摄像机前的精细握持偏移（米，Y 向上，-Z 为前方）
-const WEAPON_OFFSETS: Dictionary = {
-	"ak47": Vector3(0.20, -0.22, -0.34),
-	"m4a1": Vector3(0.21, -0.22, -0.34),
-	"awp": Vector3(0.22, -0.24, -0.38),
-	"knife": Vector3(0.18, -0.24, -0.32),
+## 每把武器在摄像机前的实测校准位姿（pos 为偏移米，rot_y 为绕 Y 轴朝向校正度）
+## 说明：v_ak47 / v_m4a1 / v_awp 原导出模型在动画态下枪口指向 +X，绕 Y 转 +90° 后枪口笔直指向 -Z（正前方），
+## 且右手天然落在屏幕右侧；再沿 -Z 前推约 0.42m 即可稳稳端在相机前下方视野内！
+const WEAPON_TRANSFORMS: Dictionary = {
+	"ak47": {"pos": Vector3(0.02, -0.02, -0.48), "rot_y": 90.0},
+	"m4a1": {"pos": Vector3(0.02, -0.02, -0.46), "rot_y": 90.0},
+	"awp": {"pos": Vector3(0.02, -0.03, -0.45), "rot_y": 90.0},
+	"knife": {"pos": Vector3(0.0, -0.02, -0.08), "rot_y": 0.0},
 }
 
 var current_weapon_id: String = ""
@@ -88,7 +90,9 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	_ensure_nodes()
 	current_weapon_id = weapon_id
 	is_silenced = silenced
-	_base_offset = WEAPON_OFFSETS.get(weapon_id, Vector3(0.20, -0.22, -0.34))
+	var cfg: Dictionary = WEAPON_TRANSFORMS.get(weapon_id, {"pos": Vector3(0.02, -0.02, -0.42), "rot_y": 90.0})
+	_base_offset = cfg["pos"]
+	var base_rot_y: float = float(cfg["rot_y"])
 
 	if _weapon_instance != null and is_instance_valid(_weapon_instance):
 		_weapon_instance.queue_free()
@@ -103,36 +107,45 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	if scene != null:
 		_weapon_instance = scene.instantiate()
 		_weapon_pivot.add_child(_weapon_instance)
-		_center_and_scale_viewmodel(_weapon_instance)
+		_prepare_viewmodel_mesh(_weapon_instance, base_rot_y)
 		_anim_player = _find_animation_player(_weapon_instance)
+		if _anim_player != null and not _anim_player.animation_finished.is_connected(_on_anim_finished):
+			_anim_player.animation_finished.connect(_on_anim_finished)
 		_apply_sakura_skin_state()
 	else:
 		# 缺失 GLB 时生成简洁几何枪模占位，不崩不白屏
 		_weapon_instance = _create_placeholder_gun(weapon_id)
 		_weapon_pivot.add_child(_weapon_instance)
 
+	# 立即把挂点摆到当前武器基准位，保证第一帧就出现在屏幕右下角
+	_weapon_pivot.position = _base_offset
+	_weapon_pivot.rotation = Vector3.ZERO
 	play_draw()
 
 
-## 消除原版 Bip01 骨骼带来的偏心偏移，并缩放到 0.85 适配二次元角色比例
-func _center_and_scale_viewmodel(root: Node3D) -> void:
+## 配置第一人称武器朝向、0.85 二次元比例缩放与防剔除保护
+func _prepare_viewmodel_mesh(root: Node3D, rot_y_deg: float) -> void:
+	root.position = Vector3.ZERO
+	root.rotation_degrees = Vector3(0.0, rot_y_deg, 0.0)
 	root.scale = Vector3.ONE * ANIME_WEAPON_SCALE
-	var combined_aabb := AABB()
-	var has_aabb := false
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
-		if mi == null or mi.mesh == null:
+		if mi == null:
 			continue
-		var aabb: AABB = mi.mesh.get_aabb()
-		if not has_aabb:
-			combined_aabb = aabb
-			has_aabb = true
-		else:
-			combined_aabb = combined_aabb.merge(aabb)
-	if has_aabb:
-		var center: Vector3 = combined_aabb.get_center()
-		# 将模型中心归零到挂点原点，避免 Bip01 根偏移把枪甩出屏幕外
-		root.position = -center * ANIME_WEAPON_SCALE
+		# 扩大视锥剔除边界，防止骨骼动画把枪模带出静态绑定盒而被引擎误隐身！
+		mi.extra_cull_margin = 2.0
+		# 第一人称武器关闭自身阴影投射，避免在镜头前投下怪异黑影
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## 切枪/开火/换弹动画播完后自动回落到待机动画
+func _on_anim_finished(anim_name: StringName) -> void:
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	var anims: Dictionary = w.get("anims", {})
+	var idle_key := "idle_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("idle_sil")) else "idle"
+	var idle_name := String(anims.get(idle_key, "idle"))
+	if String(anim_name) != idle_name:
+		_play_anim(idle_name)
 
 
 ## 按 T 键一键切换「樱花粉 / 猛男粉」枪皮涂装
@@ -156,8 +169,8 @@ func _apply_sakura_skin_state() -> void:
 
 			var orig: Material = mi.mesh.surface_get_material(s)
 			var mname: String = orig.resource_name.to_lower() if orig != null else ""
-			# 尽量跳过原版手臂皮肤/手套材质，让涂装重点覆盖枪身（若识别不出则全覆盖）
-			if "hand" in mname or "glove" in mname or "sleeve" in mname or "view_skin" in mname:
+			# 跳过原版手臂皮肤/手指/手套材质，让樱花粉涂装精准覆盖枪身和刀刃
+			if "hand" in mname or "glove" in mname or "sleeve" in mname or "skin" in mname or "finger" in mname or "thumb" in mname or "arm" in mname:
 				mi.set_surface_override_material(s, null)
 				continue
 

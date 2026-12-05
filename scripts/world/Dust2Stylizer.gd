@@ -11,13 +11,16 @@ extends Node3D
 const DUST2_GLB_PATH: String = "res://assets/cs16_local/maps/de_dust2/de_dust2.glb"
 const BA_WORLD_SHADER_PATH: String = "res://assets/shaders/ba_toon_world.gdshader"
 
-## 经典 Dust2 蓝方（CT家）与红方（T家）米制参考坐标（按 gltf_export 变换 (-y, z, -x)*0.0254 换算）
+## 经典 Dust2 蓝方（CT家）与红方（T家）米制参考坐标（各 8 个点位，支持 GDD 8v8 不重叠）
 const BLUE_SPAWN_COORDS: Array[Vector3] = [
 	Vector3(-56.5, 1.5, -6.5),
 	Vector3(-58.5, 1.5, -8.5),
 	Vector3(-55.0, 1.5, -9.5),
 	Vector3(-60.0, 1.5, -6.0),
 	Vector3(-57.5, 1.5, -4.5),
+	Vector3(-54.2, 1.5, -6.0),
+	Vector3(-59.5, 1.5, -10.2),
+	Vector3(-56.2, 1.5, -11.4),
 ]
 
 const RED_SPAWN_COORDS: Array[Vector3] = [
@@ -26,6 +29,9 @@ const RED_SPAWN_COORDS: Array[Vector3] = [
 	Vector3(18.0, 6.5, 19.5),
 	Vector3(22.5, 6.5, 14.5),
 	Vector3(20.0, 6.5, 12.5),
+	Vector3(17.2, 6.5, 15.2),
+	Vector3(23.2, 6.5, 17.5),
+	Vector3(19.0, 6.5, 21.6),
 ]
 
 ## 预留给玩家放二次元贴纸/海报的墙面挂点（中门、A大、B洞、CT家、T家）
@@ -149,25 +155,32 @@ func _stylize_mesh_ba(mi: MeshInstance3D) -> void:
 		if orig_mat is BaseMaterial3D and (orig_mat as BaseMaterial3D).albedo_texture != null:
 			smat.set_shader_parameter("albedo_texture", (orig_mat as BaseMaterial3D).albedo_texture)
 
-		# 按区域材质名微调配色：木箱偏清新天蓝、门/框偏活力樱花粉、砂岩墙面偏通透奶油粉白
+		# 按区域材质名拉开明暗反差：地面压暗、墙面明亮清透、木箱天蓝、门窗樱花粉
 		if "crt" in mname or "crate" in mname:
-			smat.set_shader_parameter("tint_color", Color(0.86, 0.95, 1.0, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.45, 0.68, 0.95, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.12)
+			smat.set_shader_parameter("tint_color", Color(0.80, 0.91, 1.0, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.36, 0.56, 0.85, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.08)
+			smat.set_shader_parameter("albedo_gain", 0.76)
 		elif "door" in mname or "trim" in mname or "wndw" in mname:
-			smat.set_shader_parameter("tint_color", Color(1.0, 0.88, 0.94, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.75, 0.56, 0.82, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.58)
-		elif "road" in mname or "sand" in mname:
-			smat.set_shader_parameter("tint_color", Color(1.0, 0.96, 0.98, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.58, 0.70, 0.94, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.32)
+			smat.set_shader_parameter("tint_color", Color(0.98, 0.80, 0.88, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.62, 0.44, 0.72, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.62)
+			smat.set_shader_parameter("albedo_gain", 0.72)
+		elif "road" in mname or ("sand" in mname and not ("wall" in mname or "ccrete" in mname)):
+			# 地面刻意压暗，与明亮墙体和人物脚底投影形成通透对比
+			smat.set_shader_parameter("tint_color", Color(0.90, 0.84, 0.88, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.42, 0.52, 0.78, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.24)
+			smat.set_shader_parameter("albedo_gain", 0.58)
 		else:
-			smat.set_shader_parameter("tint_color", Color(0.98, 0.97, 1.0, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.60, 0.69, 0.92, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.28)
+			# 墙面与建筑主体保持清新奶油樱粉明亮感
+			smat.set_shader_parameter("tint_color", Color(0.96, 0.92, 0.95, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.46, 0.56, 0.82, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.34)
+			smat.set_shader_parameter("albedo_gain", 0.78)
 
-		smat.set_shader_parameter("rim_strength", 0.50)
+		smat.set_shader_parameter("shadow_energy", 0.26)
+		smat.set_shader_parameter("rim_strength", 0.22)
 		smat.set_shader_parameter("cel_steps", 3.0)
 		mi.set_surface_override_material(i, smat)
 

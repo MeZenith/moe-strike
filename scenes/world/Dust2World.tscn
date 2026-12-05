@@ -18,16 +18,16 @@ sky_material = SubResource("SkyMat_ba")
 background_mode = 2
 sky = SubResource("Sky_ba")
 ambient_light_source = 3
-ambient_light_color = Color(0.86, 0.91, 1, 1)
-ambient_light_energy = 0.72
-tonemap_mode = 2
-tonemap_exposure = 1.08
-glow_enabled = true
-glow_intensity = 0.35
-glow_bloom = 0.12
+ambient_light_color = Color(0.84, 0.90, 1, 1)
+ambient_light_energy = 0.35
+tonemap_mode = 3
+tonemap_exposure = 0.90
+glow_enabled = false
+glow_intensity = 0.0
+glow_bloom = 0.0
 fog_enabled = true
-fog_light_color = Color(0.88, 0.94, 1, 1)
-fog_density = 0.0022
+fog_light_color = Color(0.85, 0.93, 1, 1)
+fog_density = 0.0012
 
 [node name="Dust2World" type="Node3D"]
 script = ExtResource("1_stylizer")
@@ -37,15 +37,15 @@ environment = SubResource("Env_ba")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.766044, -0.454519, 0.454519, 0, 0.707107, 0.707107, -0.642788, -0.541675, 0.541675, 0, 26, 0)
-light_color = Color(1, 0.97, 0.94, 1)
-light_energy = 1.35
+light_color = Color(1, 0.96, 0.92, 1)
+light_energy = 0.95
 shadow_enabled = true
-shadow_blur = 1.6
+shadow_blur = 1.4
 
 [node name="SkyFillLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.866025, 0.25, -0.433013, 0, 0.866025, 0.5, 0.5, 0.433013, -0.75, 0, 18, 0)
-light_color = Color(0.75, 0.88, 1, 1)
-light_energy = 0.42
+light_color = Color(0.74, 0.87, 1, 1)
+light_energy = 0.15
 shadow_enabled = false
 
 [node name="MapGeometry" type="Node3D" parent="."]

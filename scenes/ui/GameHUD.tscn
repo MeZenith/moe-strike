@@ -1,6 +1,13 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/GameHUD.gd" id="1_hud"]
+[ext_resource type="Shader" path="res://assets/shaders/awp_scope.gdshader" id="2_scope_shader"]
+
+[sub_resource type="ShaderMaterial" id="Mat_awp_scope"]
+shader = ExtResource("2_scope_shader")
+shader_parameter/scope_radius = 0.44
+shader_parameter/cyan_ring_color = Color(0.22, 0.78, 0.98, 0.78)
+shader_parameter/pink_accent_color = Color(1, 0.42, 0.72, 0.96)
 
 [node name="GameHUD" type="Control"]
 layout_mode = 3
@@ -23,68 +30,15 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="LeftMask" type="ColorRect" parent="ScopeOverlay"]
+[node name="ScopeRect" type="ColorRect" parent="ScopeOverlay"]
 layout_mode = 1
-anchors_preset = 9
-anchor_bottom = 1.0
-offset_right = 240.0
-grow_vertical = 2
-mouse_filter = 2
-color = Color(0.02, 0.04, 0.08, 0.94)
-
-[node name="RightMask" type="ColorRect" parent="ScopeOverlay"]
-layout_mode = 1
-anchors_preset = 11
-anchor_left = 1.0
+anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -240.0
-grow_horizontal = 0
-grow_vertical = 2
-mouse_filter = 2
-color = Color(0.02, 0.04, 0.08, 0.94)
-
-[node name="HLine" type="ColorRect" parent="ScopeOverlay"]
-layout_mode = 1
-anchors_preset = 14
-anchor_top = 0.5
-anchor_right = 1.0
-anchor_bottom = 0.5
-offset_top = -1.0
-offset_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-color = Color(0.22, 0.82, 1, 0.85)
-
-[node name="VLine" type="ColorRect" parent="ScopeOverlay"]
-layout_mode = 1
-anchors_preset = 13
-anchor_left = 0.5
-anchor_right = 0.5
-anchor_bottom = 1.0
-offset_left = -1.0
-offset_right = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-color = Color(0.22, 0.82, 1, 0.85)
-
-[node name="CenterDot" type="ColorRect" parent="ScopeOverlay"]
-layout_mode = 1
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -2.0
-offset_top = -2.0
-offset_right = 2.0
-offset_bottom = 2.0
-grow_horizontal = 2
-grow_vertical = 2
-mouse_filter = 2
-color = Color(1, 0.35, 0.68, 1)
+material = SubResource("Mat_awp_scope")
 
 [node name="ScopeZoomLabel" type="Label" parent="ScopeOverlay"]
 unique_name_in_owner = true
@@ -94,15 +48,15 @@ anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
-offset_left = 26.0
-offset_top = 18.0
-offset_right = 200.0
-offset_bottom = 42.0
+offset_left = 118.0
+offset_top = 92.0
+offset_right = 178.0
+offset_bottom = 118.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_colors/font_color = Color(0.45, 0.88, 1, 1)
-theme_override_font_sizes/font_size = 13
-text = "AWP 光学瞄具 · 1.0x"
+theme_override_colors/font_color = Color(0.45, 0.88, 1, 0.95)
+theme_override_font_sizes/font_size = 15
+text = "1x"
 
 [node name="DamageFlash" type="ColorRect" parent="."]
 unique_name_in_owner = true
@@ -117,10 +71,10 @@ color = Color(1, 0.2, 0.45, 0)
 
 [node name="TopLeftRadar" type="Control" parent="."]
 layout_mode = 1
-offset_left = 18.0
-offset_top = 18.0
-offset_right = 178.0
-offset_bottom = 178.0
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 144.0
+offset_bottom = 144.0
 mouse_filter = 2
 
 [node name="RadarCanvas" type="Control" parent="TopLeftRadar"]
@@ -133,27 +87,12 @@ grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
 
-[node name="RadarLabel" type="Label" parent="TopLeftRadar"]
-layout_mode = 1
-anchors_preset = 12
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_top = 2.0
-offset_bottom = 22.0
-grow_horizontal = 2
-grow_vertical = 0
-theme_override_colors/font_color = Color(0.92, 0.97, 1, 0.9)
-theme_override_font_sizes/font_size = 12
-text = "DUST2 · 战术雷达"
-horizontal_alignment = 1
-
 [node name="TopCenter" type="CenterContainer" parent="."]
 layout_mode = 1
 anchors_preset = 10
 anchor_right = 1.0
-offset_top = 14.0
-offset_bottom = 74.0
+offset_top = 10.0
+offset_bottom = 58.0
 grow_horizontal = 2
 mouse_filter = 2
 
@@ -163,20 +102,14 @@ mouse_filter = 2
 
 [node name="HBox" type="HBoxContainer" parent="TopCenter/ScorePanel"]
 layout_mode = 2
-theme_override_constants/separation = 22
+theme_override_constants/separation = 18
 alignment = 1
-
-[node name="BlueTag" type="Label" parent="TopCenter/ScorePanel/HBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.22, 0.78, 0.98, 1)
-theme_override_font_sizes/font_size = 14
-text = "蔚蓝小队"
 
 [node name="ScoreBlue" type="Label" parent="TopCenter/ScorePanel/HBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.45, 0.88, 1, 1)
-theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(0.28, 0.84, 1, 1)
+theme_override_font_sizes/font_size = 28
 text = "00"
 
 [node name="MatchTimer" type="Label" parent="TopCenter/ScorePanel/HBox"]
@@ -189,15 +122,9 @@ text = "10:00"
 [node name="ScoreRed" type="Label" parent="TopCenter/ScorePanel/HBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.52, 0.78, 1)
-theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1, 0.48, 0.76, 1)
+theme_override_font_sizes/font_size = 28
 text = "00"
-
-[node name="RedTag" type="Label" parent="TopCenter/ScorePanel/HBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.45, 0.71, 1)
-theme_override_font_sizes/font_size = 14
-text = "樱花小队"
 
 [node name="KillFeedBox" type="VBoxContainer" parent="."]
 unique_name_in_owner = true
@@ -205,23 +132,23 @@ layout_mode = 1
 anchors_preset = 1
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -360.0
-offset_top = 18.0
-offset_right = -18.0
-offset_bottom = 260.0
+offset_left = -350.0
+offset_top = 14.0
+offset_right = -16.0
+offset_bottom = 240.0
 grow_horizontal = 0
 mouse_filter = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 5
 
 [node name="BottomLeft" type="MarginContainer" parent="."]
 layout_mode = 1
 anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
-offset_left = 18.0
-offset_top = -132.0
-offset_right = 310.0
-offset_bottom = -18.0
+offset_left = 20.0
+offset_top = -94.0
+offset_right = 256.0
+offset_bottom = -16.0
 grow_vertical = 0
 mouse_filter = 2
 
@@ -231,35 +158,29 @@ mouse_filter = 2
 
 [node name="VBox" type="VBoxContainer" parent="BottomLeft/VitalPanel"]
 layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="TeamBadge" type="Label" parent="BottomLeft/VitalPanel/VBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 13
-text = "● 蔚蓝小队 (BLUE)"
+theme_override_constants/separation = 4
 
 [node name="HpRow" type="HBoxContainer" parent="BottomLeft/VitalPanel/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
 [node name="HpTag" type="Label" parent="BottomLeft/VitalPanel/VBox/HpRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.45, 0.88, 1, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.35, 0.86, 1, 1)
+theme_override_font_sizes/font_size = 13
 text = "HP"
 
 [node name="HpValue" type="Label" parent="BottomLeft/VitalPanel/VBox/HpRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(48, 0)
+custom_minimum_size = Vector2(52, 0)
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 24
+theme_override_font_sizes/font_size = 28
 text = "100"
 
 [node name="HpBar" type="ProgressBar" parent="BottomLeft/VitalPanel/VBox/HpRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(140, 12)
+custom_minimum_size = Vector2(120, 6)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -268,25 +189,25 @@ show_percentage = false
 
 [node name="ArmorRow" type="HBoxContainer" parent="BottomLeft/VitalPanel/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
 [node name="ArmorTag" type="Label" parent="BottomLeft/VitalPanel/VBox/ArmorRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.56, 0.8, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(1, 0.52, 0.78, 1)
+theme_override_font_sizes/font_size = 13
 text = "AC"
 
 [node name="ArmorValue" type="Label" parent="BottomLeft/VitalPanel/VBox/ArmorRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(48, 0)
+custom_minimum_size = Vector2(52, 0)
 layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.92, 0.96, 1)
-theme_override_font_sizes/font_size = 20
+theme_override_colors/font_color = Color(1, 0.94, 0.98, 1)
+theme_override_font_sizes/font_size = 22
 text = "100"
 
 [node name="ArmorBar" type="ProgressBar" parent="BottomLeft/VitalPanel/VBox/ArmorRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(140, 10)
+custom_minimum_size = Vector2(120, 6)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 4
@@ -300,10 +221,10 @@ anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -360.0
-offset_top = -148.0
-offset_right = -18.0
-offset_bottom = -18.0
+offset_left = -250.0
+offset_top = -114.0
+offset_right = -20.0
+offset_bottom = -16.0
 grow_horizontal = 0
 grow_vertical = 0
 mouse_filter = 2
@@ -314,23 +235,27 @@ mouse_filter = 2
 
 [node name="VBox" type="VBoxContainer" parent="BottomRight/AmmoPanel"]
 layout_mode = 2
-theme_override_constants/separation = 5
+theme_override_constants/separation = 2
 
-[node name="WeaponName" type="Label" parent="BottomRight/AmmoPanel/VBox"]
-unique_name_in_owner = true
+[node name="AmmoRow" type="HBoxContainer" parent="BottomRight/AmmoPanel/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.45, 0.88, 1, 1)
-theme_override_font_sizes/font_size = 15
-text = "AK-47"
-horizontal_alignment = 2
+theme_override_constants/separation = 6
+alignment = 2
 
-[node name="AmmoValue" type="Label" parent="BottomRight/AmmoPanel/VBox"]
+[node name="AmmoMag" type="Label" parent="BottomRight/AmmoPanel/VBox/AmmoRow"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 30
-text = "30 / 090"
-horizontal_alignment = 2
+theme_override_font_sizes/font_size = 44
+text = "30"
+
+[node name="AmmoReserve" type="Label" parent="BottomRight/AmmoPanel/VBox/AmmoRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 8
+theme_override_colors/font_color = Color(0.84, 0.92, 1, 0.92)
+theme_override_font_sizes/font_size = 20
+text = "/ 090"
 
 [node name="SlotBox" type="HBoxContainer" parent="BottomRight/AmmoPanel/VBox"]
 unique_name_in_owner = true
@@ -340,40 +265,31 @@ alignment = 2
 
 [node name="S1" type="Label" parent="BottomRight/AmmoPanel/VBox/SlotBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = "[1]AK"
+theme_override_font_sizes/font_size = 13
+text = "1"
 
 [node name="S2" type="Label" parent="BottomRight/AmmoPanel/VBox/SlotBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = "[2]M4"
+theme_override_font_sizes/font_size = 13
+text = "2"
 
 [node name="S3" type="Label" parent="BottomRight/AmmoPanel/VBox/SlotBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = "[3]AWP"
+theme_override_font_sizes/font_size = 13
+text = "3"
 
 [node name="S4" type="Label" parent="BottomRight/AmmoPanel/VBox/SlotBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = "[4]匕首"
+theme_override_font_sizes/font_size = 13
+text = "4"
 
-[node name="MetaRow" type="HBoxContainer" parent="BottomRight/AmmoPanel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 14
-alignment = 2
-
-[node name="SkinStatus" type="Label" parent="BottomRight/AmmoPanel/VBox/MetaRow"]
+[node name="MiniStatus" type="Label" parent="BottomRight/AmmoPanel/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = "[T] 樱花涂装: ON"
-
-[node name="KickStatus" type="Label" parent="BottomRight/AmmoPanel/VBox/MetaRow"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 12
-text = "[F] 奥特飞踢: 就绪!"
+theme_override_colors/font_color = Color(0.92, 0.96, 1, 0.78)
+theme_override_font_sizes/font_size = 11
+text = "AK-47 · T:粉皮 · F:飞踢"
+horizontal_alignment = 2
 
 [node name="CrosshairRoot" type="Control" parent="."]
 unique_name_in_owner = true
@@ -390,35 +306,35 @@ mouse_filter = 2
 [node name="ChTop" type="ColorRect" parent="CrosshairRoot"]
 unique_name_in_owner = true
 offset_left = -1.0
-offset_top = -18.0
+offset_top = -16.0
 offset_right = 1.0
-offset_bottom = -8.0
+offset_bottom = -6.0
 mouse_filter = 2
 color = Color(0.22, 0.96, 0.72, 0.95)
 
 [node name="ChBottom" type="ColorRect" parent="CrosshairRoot"]
 unique_name_in_owner = true
 offset_left = -1.0
-offset_top = 8.0
+offset_top = 6.0
 offset_right = 1.0
-offset_bottom = 18.0
+offset_bottom = 16.0
 mouse_filter = 2
 color = Color(0.22, 0.96, 0.72, 0.95)
 
 [node name="ChLeft" type="ColorRect" parent="CrosshairRoot"]
 unique_name_in_owner = true
-offset_left = -18.0
+offset_left = -16.0
 offset_top = -1.0
-offset_right = -8.0
+offset_right = -6.0
 offset_bottom = 1.0
 mouse_filter = 2
 color = Color(0.22, 0.96, 0.72, 0.95)
 
 [node name="ChRight" type="ColorRect" parent="CrosshairRoot"]
 unique_name_in_owner = true
-offset_left = 8.0
+offset_left = 6.0
 offset_top = -1.0
-offset_right = 18.0
+offset_right = 16.0
 offset_bottom = 1.0
 mouse_filter = 2
 color = Color(0.22, 0.96, 0.72, 0.95)

@@ -243,11 +243,11 @@ func _process_local_player(delta: float) -> void:
 		view_model.update_sway(horiz_speed, is_on_floor(), delta)
 	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, want_fire)
 
-	# 定时同步状态给服务端与其他玩家
+	# 定时同步状态（客户端统一只发给服务端 1 转发，彻底消除 3 人以上重复发包抖动）
 	_sync_accum += delta
 	if _sync_accum >= SYNC_INTERVAL and multiplayer.multiplayer_peer != null:
 		_sync_accum = 0.0
-		rpc_sync_state.rpc(global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+		_send_local_state_sync()
 
 	_hud_accum += delta
 	if _hud_accum >= 0.05:
@@ -294,7 +294,7 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	if view_model.has_method("equip_weapon"):
 		view_model.equip_weapon(weapon_id, is_silenced)
 	if sync_net and multiplayer.multiplayer_peer != null:
-		rpc_sync_state.rpc(global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+		_send_local_state_sync()
 	_emit_hud_state()
 
 
@@ -545,12 +545,24 @@ func _emit_hud_state() -> void:
 
 
 # ==============================================================================
-# 玩家位置与动作状态网络同步 RPC
+# 玩家位置与动作状态网络同步 RPC（星型拓扑：客户端 -> 服务端 -> 其他客户端）
 # ==============================================================================
+
+## 本机发送状态同步：客户端只发给服务端(ID=1)；房主服务端直接定向广播给其他客户端
+func _send_local_state_sync() -> void:
+	if multiplayer.multiplayer_peer == null:
+		return
+	if multiplayer.is_server():
+		for other_id in NetworkManager.players.keys():
+			if int(other_id) != peer_id:
+				rpc_sync_state.rpc_id(int(other_id), global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+	else:
+		rpc_sync_state.rpc_id(1, global_position, yaw, pitch, velocity, _is_crouching, is_on_floor(), current_weapon_id)
+
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func rpc_sync_state(pos: Vector3, sync_yaw: float, sync_pitch: float, vel: Vector3, crouching: bool, on_floor: bool, weapon_id: String) -> void:
-	# 仅接受该玩家自身权威端发来的同步包
+	# 仅接受该玩家自身或服务端转发来的同步包
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	if sender_id != peer_id and sender_id != 1:
 		return
@@ -562,7 +574,7 @@ func rpc_sync_state(pos: Vector3, sync_yaw: float, sync_pitch: float, vel: Vecto
 	_net_on_floor = on_floor
 	current_weapon_id = weapon_id
 
-	# 服务端收到非房主客户端的状态后，转发给其他所有客户端
+	# 服务端收到客户端发来的单播同步后，统一转发给其余客户端（每端只收一次，无重复发包）
 	if multiplayer.is_server() and sender_id == peer_id:
 		for other_id in NetworkManager.players.keys():
 			if int(other_id) != peer_id and int(other_id) != 1:

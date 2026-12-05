@@ -7,12 +7,12 @@ render_mode cull_back, depth_draw_opaque;
 // 再把整体重新映射成“樱花粉 + 奶白”双色渐变，并叠上很淡的天蓝战术纹路。
 // ============================================================================
 
-// 活力樱花粉：大面积主色。
-uniform vec4 base_color : source_color = vec4(1.0, 0.52, 0.75, 1.0);
+// 活力樱花粉：大面积主色（ACES 下饱满不发白）。
+uniform vec4 base_color : source_color = vec4(0.95, 0.38, 0.66, 1.0);
 // 奶白高光条纹：亮部、斜纹和花瓣提亮都用它。
-uniform vec4 accent_color : source_color = vec4(1.0, 0.96, 0.99, 1.0);
+uniform vec4 accent_color : source_color = vec4(0.96, 0.90, 0.94, 1.0);
 // 蔚蓝档案天蓝点缀：细条纹、边缘光和少量战术标记。
-uniform vec4 cyan_accent : source_color = vec4(0.22, 0.78, 0.98, 1.0);
+uniform vec4 cyan_accent : source_color = vec4(0.18, 0.72, 0.96, 1.0);
 // 原枪贴图。关闭 use_texture 时完全不采样，方便给无贴图模型快速上纯色皮肤。
 uniform sampler2D albedo_texture : source_color, hint_default_white;
 uniform bool use_texture = true;
@@ -58,12 +58,11 @@ void fragment() {
 	// ---------- 2. 樱花粉 → 奶白 的双色渐变 ----------
 	// 暗部/凹陷保留更多樱花粉，亮部/凸起逐渐混向奶白，模拟“粉色底漆 + 奶白高光条”。
 	float gradient = smoothstep(0.22, 0.88, metal_detail);
-	vec3 skin = mix(base_color.rgb, accent_color.rgb, gradient * 0.55);
+	vec3 skin = mix(base_color.rgb, accent_color.rgb, gradient * 0.38);
 
-	// 用原图的明暗再压一层金属体积感：亮处更亮，暗处更沉，但不会脏黑。
-	skin *= 0.82 + 0.24 * metal_detail;
-	// 最亮的一小撮金属边缘额外提一点奶白，让枪械轮廓更“脆”。
-	skin = mix(skin, accent_color.rgb, smoothstep(0.86, 1.0, metal_detail) * 0.22);
+	// 用原图的明暗再压一层金属体积感，保证细节刻字清晰不发白。
+	skin *= 0.66 + 0.30 * metal_detail;
+	skin = mix(skin, accent_color.rgb, smoothstep(0.86, 1.0, metal_detail) * 0.16);
 
 	// ---------- 3. 世界空间斜条纹（奶白 + 天蓝） ----------
 	// 斜向坐标 = x + 0.62y + z，等于在三个轴上切出 45° 左右的斜带。
