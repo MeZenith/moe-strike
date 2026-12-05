@@ -23,7 +23,9 @@ res://
 ├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
 ├── assets/
 │   ├── weapons/custom/                 # 自制高精度二次元痛枪（如 ak47.glb = 中野三玖 AK）
-│   ├── ui/kill_icons/miku_ak/          # 10 张 Flood Fill 透明三玖连杀/爆头徽章 (kill_1..5, hs_1..5)
+│   ├── ui/
+│   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
+│   │   └── kill_icons/miku_ak/         # 10 张 Flood Fill 透明三玖连杀/爆头徽章 (kill_1..5, hs_1..5)
 │   ├── audio/kill_sfx/ice/             # 10 条递进式冰晶击杀/爆头音效 (ice_kill_1..5, ice_hs_1..5)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
 │   │   ├── maps/de_dust2/de_dust2.glb
@@ -38,12 +40,13 @@ res://
 │   ├── fonts/SourceHanSansSC-Regular.otf
 │   ├── shaders/
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新/粉红三渲二地图着色器（ACES 防过曝版）
+│   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
 │   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
 │   └── decals/                         # 预留墙面二次元贴纸/海报挂点素材
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面）
-│   ├── main/LobbyUI.tscn               # 蔚蓝档案风 3D 实景主界面（纯文字/英文副标无 Emoji 悬浮导航 + 建房/加入/皮肤仓库/设置）
-│   ├── main/MainMenu3D.tscn            # 3D 实景展示台（VRM 美少女 Mixamo 持枪待机 + RightHand 实体端枪 + 仓库居中构图 + 360° 拖拽）
+│   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面（图形Logo + 顶部斜切午夜蓝导航 + 左下玩家名片 + 右下DEPLOY斜切主按钮）
+│   ├── main/MainMenu3D.tscn            # 蔚蓝档案校园天台 3D 展示台（天台护栏/建筑/樱花花瓣粒子 + ±2° 鼠标视差 + VRM 端枪 + 光环）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（灵敏度/开镜倍率/FOV/准星/画面/音量，持久到 user://settings.cfg）
 │   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝 8v8 出生点 + Players容器
 │   ├── world/RangeWorld.tscn           # 蔚蓝档案风靶场训练场（10/20/35m固定靶 + 移动靶 + 压枪测试墙 + B键控台）

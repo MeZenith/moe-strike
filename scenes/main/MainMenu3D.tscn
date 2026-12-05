@@ -1,15 +1,15 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/main/MainMenu3D.gd" id="1_menu3d"]
 [ext_resource type="Script" path="res://scripts/player/VrmAvatarController.gd" id="2_vrm"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_menu"]
-sky_top_color = Color(0.20, 0.62, 0.98, 1)
-sky_horizon_color = Color(0.86, 0.95, 1, 1)
-ground_bottom_color = Color(0.88, 0.92, 0.98, 1)
-ground_horizon_color = Color(0.92, 0.96, 1, 1)
-sun_angle_max = 26.0
-sun_curve = 0.09
+sky_top_color = Color(0.16, 0.56, 0.96, 1)
+sky_horizon_color = Color(0.82, 0.94, 1, 1)
+ground_bottom_color = Color(0.84, 0.90, 0.97, 1)
+ground_horizon_color = Color(0.88, 0.95, 1, 1)
+sun_angle_max = 28.0
+sun_curve = 0.08
 
 [sub_resource type="Sky" id="SkyRes_menu"]
 sky_material = SubResource("Sky_menu")
@@ -18,41 +18,11 @@ sky_material = SubResource("Sky_menu")
 background_mode = 2
 sky = SubResource("SkyRes_menu")
 ambient_light_source = 3
-ambient_light_color = Color(0.84, 0.90, 1, 1)
-ambient_light_energy = 0.26
+ambient_light_color = Color(0.84, 0.91, 1, 1)
+ambient_light_energy = 0.22
 tonemap_mode = 3
-tonemap_exposure = 0.85
+tonemap_exposure = 0.80
 glow_enabled = false
-
-[sub_resource type="CylinderMesh" id="Mesh_stage_top"]
-top_radius = 1.45
-bottom_radius = 1.55
-height = 0.14
-radial_segments = 48
-
-[sub_resource type="StandardMaterial3D" id="Mat_stage_white"]
-albedo_color = Color(0.86, 0.91, 0.97, 1)
-roughness = 0.58
-
-[sub_resource type="TorusMesh" id="Mesh_ring"]
-inner_radius = 1.48
-outer_radius = 1.56
-rings = 48
-
-[sub_resource type="PlaneMesh" id="Mesh_floor"]
-size = Vector2(40, 40)
-
-[sub_resource type="StandardMaterial3D" id="Mat_floor_ba"]
-albedo_color = Color(0.68, 0.80, 0.92, 1)
-roughness = 0.72
-
-[sub_resource type="BoxMesh" id="Mesh_pillar"]
-size = Vector3(0.18, 2.8, 0.04)
-
-[sub_resource type="StandardMaterial3D" id="Mat_glass"]
-transparency = 1
-albedo_color = Color(0.58, 0.86, 1, 0.24)
-roughness = 0.18
 
 [node name="MainMenu3D" type="Node3D"]
 script = ExtResource("1_menu3d")
@@ -62,50 +32,26 @@ environment = SubResource("Env_menu")
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866025, -0.321394, 0.383022, 0, 0.766044, 0.642788, -0.5, -0.55667, 0.663414, 0, 6, 4)
-light_color = Color(1, 0.96, 0.92, 1)
-light_energy = 0.68
+light_color = Color(1, 0.96, 0.93, 1)
+light_energy = 0.56
 shadow_enabled = true
 shadow_blur = 1.6
 
 [node name="RimLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.866025, 0.25, -0.433013, 0, 0.866025, 0.5, 0.5, 0.433013, -0.75, 0, 4, -4)
-light_color = Color(0.75, 0.88, 1, 1)
-light_energy = 0.18
+light_color = Color(0.72, 0.88, 1, 1)
+light_energy = 0.20
 
 [node name="StageCamera" type="Camera3D" parent="."]
-transform = Transform3D(0.985, -0.02, 0.17, 0, 0.993, 0.115, -0.17, -0.113, 0.978, -0.22, 1.24, 2.75)
+transform = Transform3D(1, 0, 0, 0, 0.996, 0.087, 0, -0.087, 0.996, 0.0, 1.24, 2.52)
 current = true
-fov = 44.0
+fov = 42.0
 
-[node name="Floor" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.14, 0)
-mesh = SubResource("Mesh_floor")
-surface_material_override/0 = SubResource("Mat_floor_ba")
-
-[node name="Platform" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, 0, 0)
-
-[node name="BaseDisc" type="MeshInstance3D" parent="Platform"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.07, 0)
-mesh = SubResource("Mesh_stage_top")
-surface_material_override/0 = SubResource("Mat_stage_white")
-
-[node name="AccentRing" type="MeshInstance3D" parent="Platform"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, 0)
-mesh = SubResource("Mesh_ring")
-
-[node name="GlassDeco1" type="MeshInstance3D" parent="Platform"]
-transform = Transform3D(0.92, -0.15, 0.36, 0.14, 0.99, 0.05, -0.36, 0, 0.93, -1.1, 1.3, -1.15)
-mesh = SubResource("Mesh_pillar")
-surface_material_override/0 = SubResource("Mat_glass")
-
-[node name="GlassDeco2" type="MeshInstance3D" parent="Platform"]
-transform = Transform3D(0.88, 0.12, -0.45, -0.12, 0.99, 0.03, 0.45, 0.03, 0.89, 1.35, 1.25, -1.05)
-mesh = SubResource("Mesh_pillar")
-surface_material_override/0 = SubResource("Mat_glass")
+[node name="RooftopScene" type="Node3D" parent="."]
 
 [node name="CharacterPivot" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.12, 0, 0)
 
 [node name="PreviewVrmAvatar" type="Node3D" parent="CharacterPivot"]
 script = ExtResource("2_vrm")
+
+[node name="SakuraPetals" type="Node3D" parent="."]

@@ -1,6 +1,13 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/ui/LobbyUI.gd" id="1_lobby"]
+[ext_resource type="Texture2D" path="res://assets/ui/logo_moe_strike.png" id="2_logo"]
+[ext_resource type="Shader" path="res://assets/shaders/ba_deploy_btn.gdshader" id="3_deploy_shader"]
+
+[sub_resource type="ShaderMaterial" id="Mat_deploy_btn"]
+shader = ExtResource("3_deploy_shader")
+shader_parameter/hover_amount = 0.0
+shader_parameter/slant = 0.11
 
 [node name="LobbyUI" type="Control"]
 layout_mode = 3
@@ -11,80 +18,288 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_lobby")
 
-[node name="TopLeftBrand" type="VBoxContainer" parent="."]
+[node name="TopLeftLogo" type="TextureRect" parent="."]
 layout_mode = 1
-offset_left = 36.0
-offset_top = 28.0
-offset_right = 460.0
-offset_bottom = 112.0
-mouse_filter = 2
-theme_override_constants/separation = 4
-
-[node name="Title" type="Label" parent="TopLeftBrand"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 36
-text = "萌弹反击 // MOE-STRIKE"
-
-[node name="SubTitle" type="Label" parent="TopLeftBrand"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.86, 0.96, 1, 1)
-theme_override_font_sizes/font_size = 14
-text = "CS1.6 硬核手感 × 蔚蓝档案风二次元战术射击"
-
-[node name="LeftNav" type="VBoxContainer" parent="."]
-layout_mode = 1
-anchors_preset = 4
-anchor_top = 0.5
-anchor_bottom = 0.5
-offset_left = 36.0
-offset_top = -180.0
+offset_left = 26.0
+offset_top = 14.0
 offset_right = 296.0
-offset_bottom = 200.0
-grow_vertical = 2
+offset_bottom = 122.0
+mouse_filter = 2
+texture = ExtResource("2_logo")
+expand_mode = 1
+stretch_mode = 5
+
+[node name="TopCenterNav" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -246.0
+offset_top = 16.0
+offset_right = 246.0
+offset_bottom = 64.0
+grow_horizontal = 2
+
+[node name="NavRow" type="HBoxContainer" parent="TopCenterNav"]
+layout_mode = 2
+theme_override_constants/separation = 0
+alignment = 1
+
+[node name="TabLobby" type="VBoxContainer" parent="TopCenterNav/NavRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="BtnNavLobby" type="Button" parent="TopCenterNav/NavRow/TabLobby"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 16
+text = "大厅"
+
+[node name="NavIndLobby" type="ColorRect" parent="TopCenterNav/NavRow/TabLobby"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 3)
+layout_mode = 2
+color = Color(0.24, 0.84, 1, 1)
+
+[node name="Sep1" type="ColorRect" parent="TopCenterNav/NavRow"]
+custom_minimum_size = Vector2(1, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.55, 0.72, 0.90, 0.35)
+
+[node name="TabArmory" type="VBoxContainer" parent="TopCenterNav/NavRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="BtnNavArmory" type="Button" parent="TopCenterNav/NavRow/TabArmory"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 16
+text = "武器仓库"
+
+[node name="NavIndArmory" type="ColorRect" parent="TopCenterNav/NavRow/TabArmory"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 3)
+layout_mode = 2
+color = Color(0.24, 0.84, 1, 1)
+
+[node name="Sep2" type="ColorRect" parent="TopCenterNav/NavRow"]
+custom_minimum_size = Vector2(1, 18)
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+color = Color(0.55, 0.72, 0.90, 0.35)
+
+[node name="TabRange" type="VBoxContainer" parent="TopCenterNav/NavRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 0
+
+[node name="BtnNavRange" type="Button" parent="TopCenterNav/NavRow/TabRange"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_font_sizes/font_size = 16
+text = "靶场训练场"
+
+[node name="NavIndRange" type="ColorRect" parent="TopCenterNav/NavRow/TabRange"]
+visible = false
+custom_minimum_size = Vector2(0, 3)
+layout_mode = 2
+color = Color(0.24, 0.84, 1, 1)
+
+[node name="TopRightActions" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -222.0
+offset_top = 16.0
+offset_right = -24.0
+offset_bottom = 62.0
+grow_horizontal = 0
+theme_override_constants/separation = 10
+
+[node name="BtnNavSettings" type="Button" parent="TopRightActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(92, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "设置"
+
+[node name="BtnNavQuit" type="Button" parent="TopRightActions"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(86, 44)
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "退出"
+
+[node name="ProfileCard" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 26.0
+offset_top = -104.0
+offset_right = 326.0
+offset_bottom = -20.0
+grow_vertical = 0
+
+[node name="Row" type="HBoxContainer" parent="ProfileCard"]
+layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="BtnNavPlay" type="Button" parent="LeftNav"]
+[node name="AvatarFrame" type="PanelContainer" parent="ProfileCard/Row"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(58, 58)
 layout_mode = 2
-theme_override_font_sizes/font_size = 17
-text = "开始对战   / PLAY"
+size_flags_vertical = 4
 
-[node name="BtnNavJoin" type="Button" parent="LeftNav"]
+[node name="AvatarIcon" type="TextureRect" parent="ProfileCard/Row/AvatarFrame"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "加入服务器   / JOIN"
+expand_mode = 1
+stretch_mode = 5
 
-[node name="BtnNavArmory" type="Button" parent="LeftNav"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 46)
+[node name="InfoCol" type="VBoxContainer" parent="ProfileCard/Row"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "武器与皮肤仓库   / ARMORY"
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 3
 
-[node name="BtnNavRange" type="Button" parent="LeftNav"]
+[node name="ProfileNameLbl" type="Label" parent="ProfileCard/Row/InfoCol"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "靶场训练场   / RANGE"
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 16
+text = "阿罗娜小队"
 
-[node name="BtnNavSettings" type="Button" parent="LeftNav"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+[node name="SubRow" type="HBoxContainer" parent="ProfileCard/Row/InfoCol"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 15
-text = "游戏设置   / SETTINGS"
+theme_override_constants/separation = 8
 
-[node name="BtnNavQuit" type="Button" parent="LeftNav"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 42)
+[node name="LvlLbl" type="Label" parent="ProfileCard/Row/InfoCol/SubRow"]
 layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.86, 1, 0.92)
+theme_override_font_sizes/font_size = 12
+text = "LV.45 · 战术特工"
+
+[node name="BtnProfileTeam" type="Button" parent="ProfileCard/Row/InfoCol/SubRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(88, 22)
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "蔚蓝小队"
+
+[node name="BottomRightCTA" type="HBoxContainer" parent="."]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -430.0
+offset_top = -98.0
+offset_right = -24.0
+offset_bottom = -20.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_constants/separation = 14
+alignment = 2
+
+[node name="BtnNavJoin" type="Button" parent="BottomRightCTA"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(142, 50)
+layout_mode = 2
+size_flags_vertical = 8
 theme_override_font_sizes/font_size = 15
-text = "退出游戏   / QUIT"
+text = "加入服务器"
+
+[node name="DeployBtnWrap" type="Control" parent="BottomRightCTA"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(246, 76)
+layout_mode = 2
+size_flags_vertical = 8
+
+[node name="DeployBg" type="ColorRect" parent="BottomRightCTA/DeployBtnWrap"]
+unique_name_in_owner = true
+material = SubResource("Mat_deploy_btn")
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="BtnNavPlay" type="Button" parent="BottomRightCTA/DeployBtnWrap"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+flat = true
+
+[node name="LabelCol" type="VBoxContainer" parent="BottomRightCTA/DeployBtnWrap"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+alignment = 1
+
+[node name="MainTxt" type="Label" parent="BottomRightCTA/DeployBtnWrap/LabelCol"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 24
+text = "开始对战"
+horizontal_alignment = 1
+
+[node name="SubTxt" type="Label" parent="BottomRightCTA/DeployBtnWrap/LabelCol"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.84, 0.96, 1, 0.92)
+theme_override_font_sizes/font_size = 11
+text = "DEPLOY"
+horizontal_alignment = 1
+
+[node name="ToastPill" type="PanelContainer" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -220.0
+offset_top = 74.0
+offset_right = 220.0
+offset_bottom = 108.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="ToastLabel" type="Label" parent="ToastPill"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
+horizontal_alignment = 1
+vertical_alignment = 1
 
 [node name="DrawerHost" type="PanelContainer" parent="."]
 unique_name_in_owner = true
@@ -95,10 +310,10 @@ anchor_left = 1.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_left = -410.0
-offset_top = -235.0
-offset_right = -32.0
-offset_bottom = 235.0
+offset_left = -416.0
+offset_top = -240.0
+offset_right = -24.0
+offset_bottom = 205.0
 grow_horizontal = 0
 grow_vertical = 2
 
@@ -168,7 +383,10 @@ size_flags_horizontal = 3
 [node name="HostBotChk" type="CheckButton" parent="DrawerHost/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.12, 0.18, 0.28, 1)
+theme_override_colors/font_color = Color(0.08, 0.14, 0.24, 1)
+theme_override_colors/font_pressed_color = Color(0.08, 0.14, 0.24, 1)
+theme_override_colors/font_hover_color = Color(0.04, 0.45, 0.78, 1)
+theme_override_colors/font_hover_pressed_color = Color(0.04, 0.45, 0.78, 1)
 button_pressed = true
 text = "开启 BOT 自动补位（单人也能爽打 5v5/8v8）"
 
@@ -190,7 +408,7 @@ text = "樱花小队 (红)"
 
 [node name="BtnStartHost" type="Button" parent="DrawerHost/VBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "创建房间并出击"
@@ -209,10 +427,10 @@ anchor_left = 1.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_left = -390.0
-offset_top = -175.0
-offset_right = -32.0
-offset_bottom = 175.0
+offset_left = -396.0
+offset_top = -185.0
+offset_right = -24.0
+offset_bottom = 165.0
 grow_horizontal = 0
 grow_vertical = 2
 
@@ -282,7 +500,7 @@ text = "樱花小队 (红)"
 
 [node name="BtnDoJoin" type="Button" parent="DrawerJoin/VBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 44)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "立即连入战局"
@@ -296,10 +514,10 @@ anchor_left = 1.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_left = -430.0
-offset_top = -255.0
-offset_right = -32.0
-offset_bottom = 255.0
+offset_left = -436.0
+offset_top = -245.0
+offset_right = -24.0
+offset_bottom = 210.0
 grow_horizontal = 0
 grow_vertical = 2
 
@@ -311,13 +529,13 @@ theme_override_constants/separation = 10
 layout_mode = 2
 theme_override_colors/font_color = Color(0.08, 0.14, 0.24, 1)
 theme_override_font_sizes/font_size = 20
-text = "武器与皮肤仓库 // ARMORY"
+text = "武器仓库 // ARMORY"
 
 [node name="Sub" type="Label" parent="DrawerArmory/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.30, 0.37, 0.48, 1)
 theme_override_font_sizes/font_size = 12
-text = "鼠标左键拖拽空白处 360° 旋转观赏持枪美少女"
+text = "拖拽左侧画面可 360° 旋转观赏持枪美少女"
 
 [node name="Scroll" type="ScrollContainer" parent="DrawerArmory/VBox"]
 layout_mode = 2
@@ -328,32 +546,3 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 8
-
-[node name="BottomBar" type="HBoxContainer" parent="."]
-layout_mode = 1
-anchors_preset = 12
-anchor_top = 1.0
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 36.0
-offset_top = -38.0
-offset_right = -36.0
-offset_bottom = -12.0
-grow_horizontal = 2
-grow_vertical = 0
-mouse_filter = 2
-
-[node name="ToastLabel" type="Label" parent="BottomBar"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 13
-text = "就绪：选择左侧「开始对战」或「武器与皮肤仓库」体验 3D 展示台"
-
-[node name="DragHint" type="Label" parent="BottomBar"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.90, 0.96, 1, 0.92)
-theme_override_font_sizes/font_size = 12
-text = "鼠标左键拖拽空白处 360° 旋转角色 · F 武器检视 · E 奥特飞踢"
-horizontal_alignment = 2

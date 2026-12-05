@@ -1,18 +1,39 @@
 extends Control
-## 蔚蓝档案风 3D 实景主界面 UI 控制器（LobbyUI）
+## 概念图大厂质感 3D 实景主界面 UI 控制器（LobbyUI）
 ##
-## 作用：完全透明透出背后 MainMenu3D 实景展示台（绝不用居中大白框遮挡美少女！）。
-## - 左侧：悬浮斜切蔚蓝档案风导航栏（开始对战 / 加入服务器 / 靶场训练场 / 武器与皮肤仓库 / 游戏设置 / 退出游戏）
-## - 右侧：按需滑出半透明毛玻璃操作抽屉（建房、直连、皮肤仓库）；空白区支持鼠标拖拽 360° 旋转角色与三玖痛枪！
+## 布局结构（严格复刻非对称大厂概念图）：
+## - 左上：透明底「萌弹反击 MOE-STRIKE」图形化 Logo
+## - 顶部居中：深午夜蓝 (#1B2438) 斜切平行四边形导航栏（大厅 | 武器仓库 | 靶场训练场）+ 亮天蓝选中发光下划线
+## - 右上：深午夜蓝斜切小按钮（设置 / 退出）
+## - 左下：深午夜蓝紧凑玩家名片（头像徽章 + 特工昵称 + 阵营实时一键切换）
+## - 右下：斜切渐变高亮主战大按钮「开始对战 / DEPLOY」（配樱粉斜角装饰）+ 磨砂白斜切「加入服务器」按钮
+## - 右侧抽屉：按需滑出毛玻璃建房 / 直连 / 武器仓库面板；画面空白处支持左键拖拽 360° 旋转角色！
 
 const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
+const MIDNIGHT_BLUE := Color(0.106, 0.141, 0.220, 0.90)   # #1B2438 概念图深午夜蓝
+const SKY_CYAN := Color(0.22, 0.80, 1.0, 1.0)
+const SAKURA_PINK := Color(1.0, 0.44, 0.76, 1.0)
 
-@onready var btn_nav_play: Button = %BtnNavPlay
-@onready var btn_nav_join: Button = %BtnNavJoin
-@onready var btn_nav_range: Button = %BtnNavRange
+@onready var top_center_nav: PanelContainer = %TopCenterNav
+@onready var btn_nav_lobby: Button = %BtnNavLobby
 @onready var btn_nav_armory: Button = %BtnNavArmory
+@onready var btn_nav_range: Button = %BtnNavRange
+@onready var nav_ind_lobby: ColorRect = %NavIndLobby
+@onready var nav_ind_armory: ColorRect = %NavIndArmory
+
 @onready var btn_nav_settings: Button = %BtnNavSettings
 @onready var btn_nav_quit: Button = %BtnNavQuit
+
+@onready var profile_card: PanelContainer = %ProfileCard
+@onready var avatar_frame: PanelContainer = %AvatarFrame
+@onready var avatar_icon: TextureRect = %AvatarIcon
+@onready var profile_name_lbl: Label = %ProfileNameLbl
+@onready var btn_profile_team: Button = %BtnProfileTeam
+
+@onready var btn_nav_join: Button = %BtnNavJoin
+@onready var deploy_btn_wrap: Control = %DeployBtnWrap
+@onready var deploy_bg: ColorRect = %DeployBg
+@onready var btn_nav_play: Button = %BtnNavPlay
 
 @onready var drawer_host: PanelContainer = %DrawerHost
 @onready var drawer_join: PanelContainer = %DrawerJoin
@@ -38,24 +59,26 @@ const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
 @onready var btn_join_red: Button = %BtnJoinRed
 @onready var btn_do_join: Button = %BtnDoJoin
 
+@onready var toast_pill: PanelContainer = %ToastPill
 @onready var toast_label: Label = %ToastLabel
 
 var _menu_stage: Node = null
 var _settings_popup: Control = null
 var _selected_team: int = NetworkManager.TEAM_BLUE
 var _is_dragging_3d: bool = false
+var _toast_tween: Tween = null
 
 
 func _ready() -> void:
 	_init_options()
 	_load_saved_profile()
-	_apply_ba_styles()
+	_apply_concept_art_styles()
 	_connect_signals()
 	_select_team(_selected_team)
 	_close_all_drawers()
 
 
-## 由 Main.gd 绑定背后的 3D 展示舞台，实现阵营换人、拖拽旋转与武器特写联动
+## 由 Main.gd 绑定背后的 3D 校园天台展示舞台，实现阵营换人、拖拽旋转与抽屉运镜联动
 func bind_menu_stage(stage: Node) -> void:
 	_menu_stage = stage
 	if _menu_stage != null and _menu_stage.has_method("set_preview_team"):
@@ -91,18 +114,33 @@ func _load_saved_profile() -> void:
 		join_ip_edit.text = "127.0.0.1"
 		join_port_edit.text = str(NetworkManager.DEFAULT_PORT)
 		host_port_edit.text = str(NetworkManager.DEFAULT_PORT)
+	_refresh_profile_card()
 
 
 func _connect_signals() -> void:
-	btn_nav_play.pressed.connect(func() -> void: _toggle_drawer(drawer_host, "character"))
-	btn_nav_join.pressed.connect(func() -> void: _toggle_drawer(drawer_join, "character"))
-	btn_nav_range.pressed.connect(_on_enter_training_range)
+	# 顶部居中横排导航：大厅 | 武器仓库 | 靶场训练场
+	btn_nav_lobby.pressed.connect(_close_all_drawers)
 	btn_nav_armory.pressed.connect(func() -> void:
 		_rebuild_armory_cards()
 		_toggle_drawer(drawer_armory, "weapon")
 	)
+	btn_nav_range.pressed.connect(_on_enter_training_range)
+
+	# 右上操作 & 右下主战 / 加入服务器按钮
 	btn_nav_settings.pressed.connect(_open_settings)
 	btn_nav_quit.pressed.connect(func() -> void: get_tree().quit())
+	btn_nav_play.pressed.connect(func() -> void: _toggle_drawer(drawer_host, "weapon"))
+	btn_nav_join.pressed.connect(func() -> void: _toggle_drawer(drawer_join, "weapon"))
+
+	# 左下名片一键切阵营 & 昵称联动
+	btn_profile_team.pressed.connect(func() -> void:
+		var next_t: int = NetworkManager.TEAM_RED if _selected_team == NetworkManager.TEAM_BLUE else NetworkManager.TEAM_BLUE
+		_select_team(next_t)
+	)
+	host_name_edit.text_changed.connect(func(t: String) -> void:
+		join_name_edit.text = t
+		profile_name_lbl.text = t if not t.strip_edges().is_empty() else "萌弹特工"
+	)
 
 	btn_host_blue.pressed.connect(func() -> void: _select_team(NetworkManager.TEAM_BLUE))
 	btn_host_red.pressed.connect(func() -> void: _select_team(NetworkManager.TEAM_RED))
@@ -113,10 +151,18 @@ func _connect_signals() -> void:
 	btn_start_dedi.pressed.connect(_on_start_dedicated)
 	btn_do_join.pressed.connect(_on_do_join)
 
+	if SettingsManager != null and not SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.connect(_on_settings_changed)
 	NetworkManager.status_message.connect(_show_toast)
 
+	# 按钮悬停微动效（悬停轻微上移 + 高亮，复刻大厂灵动手感）
+	_attach_hover_lift(btn_nav_settings, -2.0)
+	_attach_hover_lift(btn_nav_quit, -2.0)
+	_attach_hover_lift(btn_nav_join, -3.0)
+	_attach_deploy_hover_fx()
 
-## 允许玩家在 3D 背景空白处按住鼠标左键拖动，360° 自由旋转美少女与三玖痛枪！
+
+## 允许玩家在 3D 背景空白处按住鼠标左键拖动，360° 自由旋转天台上的持枪美少女
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -132,8 +178,12 @@ func _toggle_drawer(target: PanelContainer, cam_mode: String) -> void:
 	_close_all_drawers()
 	if not already_open:
 		target.visible = true
+		target.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_property(target, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_SINE)
 		if _menu_stage != null and _menu_stage.has_method("set_camera_mode"):
 			_menu_stage.set_camera_mode(cam_mode)
+		_refresh_top_nav_active(target == drawer_armory)
 
 
 func _close_all_drawers() -> void:
@@ -142,6 +192,15 @@ func _close_all_drawers() -> void:
 	drawer_armory.visible = false
 	if _menu_stage != null and _menu_stage.has_method("set_camera_mode"):
 		_menu_stage.set_camera_mode("character")
+	_refresh_top_nav_active(false)
+
+
+## 更新顶部居中导航栏亮天蓝选中发光下划线与高亮字色
+func _refresh_top_nav_active(armory_active: bool) -> void:
+	nav_ind_lobby.visible = not armory_active
+	nav_ind_armory.visible = armory_active
+	btn_nav_lobby.add_theme_color_override("font_color", Color.WHITE if not armory_active else Color(0.76, 0.84, 0.94, 0.88))
+	btn_nav_armory.add_theme_color_override("font_color", Color.WHITE if armory_active else Color(0.76, 0.84, 0.94, 0.88))
 
 
 func _select_team(team: int) -> void:
@@ -154,9 +213,35 @@ func _select_team(team: int) -> void:
 		r.text = "樱花小队 [已选]" if not is_blue else "樱花小队 (红)"
 		r.modulate = Color(1, 1, 1, 1) if not is_blue else Color(0.84, 0.76, 0.80, 0.75)
 
-	# 实时联动 3D 展示台切换红/蓝 VRM 美少女与底座氛围环
+	_refresh_profile_card()
 	if _menu_stage != null and _menu_stage.has_method("set_preview_team"):
 		_menu_stage.set_preview_team(_selected_team)
+
+
+func _refresh_profile_card() -> void:
+	var pname := host_name_edit.text.strip_edges()
+	profile_name_lbl.text = pname if not pname.is_empty() else "阿罗娜小队"
+	var is_blue := (_selected_team == NetworkManager.TEAM_BLUE)
+	btn_profile_team.text = "蔚蓝小队 ⇄" if is_blue else "樱花小队 ⇄"
+	_style_action_btn(btn_profile_team, Color(0.08, 0.56, 0.88, 0.95) if is_blue else Color(0.90, 0.30, 0.62, 0.95), SKY_CYAN if is_blue else SAKURA_PINK)
+
+	# 左侧名片头像框随阵营切换亮天蓝/樱粉发光描边，并用三玖爆头透明徽章做精致战备头像
+	var af_sb := StyleBoxFlat.new()
+	af_sb.bg_color = Color(0.14, 0.22, 0.36, 1.0)
+	af_sb.border_color = SKY_CYAN if is_blue else SAKURA_PINK
+	af_sb.set_border_width_all(2)
+	af_sb.set_corner_radius_all(6)
+	af_sb.set_content_margin_all(4)
+	avatar_frame.add_theme_stylebox_override("panel", af_sb)
+	if avatar_icon.texture == null and SkinDB != null:
+		avatar_icon.texture = SkinDB.get_kill_icon_texture("ak47", 1, true)
+
+
+func _on_settings_changed() -> void:
+	if SettingsManager != null:
+		host_name_edit.text = SettingsManager.player_name
+		join_name_edit.text = SettingsManager.player_name
+		_refresh_profile_card()
 
 
 func _parse_port(edit: LineEdit) -> int:
@@ -189,7 +274,7 @@ func _on_start_dedicated() -> void:
 	NetworkManager.start_dedicated_server(port)
 
 
-## 一键单人秒进蔚蓝档案风靶场训练场（免开服、免端口，自带三排固定靶/移动靶/压枪墙/B键控台）
+## 一键单人秒进蔚蓝档案风靶场训练场
 func _on_enter_training_range() -> void:
 	var pname: String = host_name_edit.text.strip_edges()
 	if SettingsManager != null:
@@ -226,7 +311,7 @@ func _open_settings() -> void:
 		_settings_popup.visible = true
 
 
-## 动态构建「武器与皮肤仓库」列表（读取 SkinDB，支持一键装备并实时切换 3D 展示枪模）
+## 动态构建「武器仓库」列表（读取 SkinDB，支持一键装备并实时替换天台美少女手里的枪）
 func _rebuild_armory_cards() -> void:
 	for c in armory_list_box.get_children():
 		c.queue_free()
@@ -240,9 +325,9 @@ func _rebuild_armory_cards() -> void:
 
 		var card := PanelContainer.new()
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.96, 0.99, 1.0, 0.94) if is_eq else Color(0.95, 0.97, 1.0, 0.78)
+		sb.bg_color = Color(0.96, 0.99, 1.0, 0.95) if is_eq else Color(0.94, 0.97, 1.0, 0.80)
 		sb.border_width_left = 5
-		sb.border_color = Color(1.0, 0.45, 0.78, 1.0) if is_eq else Color(0.22, 0.76, 0.98, 0.8)
+		sb.border_color = SAKURA_PINK if is_eq else SKY_CYAN
 		sb.set_corner_radius_all(8)
 		sb.set_content_margin_all(10)
 		card.add_theme_stylebox_override("panel", sb)
@@ -251,12 +336,11 @@ func _rebuild_armory_cards() -> void:
 		row.add_theme_constant_override("separation", 10)
 		card.add_child(row)
 
-		# 若皮肤带专属击杀图标，左侧展示一枚精美 48×48 预览徽章！
 		var icon_tex: Texture2D = SkinDB.get_kill_icon_texture(wid, 5, true) if not (skin.get("kill_icons", {}) as Dictionary).is_empty() else null
 		if icon_tex != null:
 			var tr := TextureRect.new()
 			tr.texture = icon_tex
-			tr.custom_minimum_size = Vector2(52, 52)
+			tr.custom_minimum_size = Vector2(50, 50)
 			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			row.add_child(tr)
@@ -275,19 +359,19 @@ func _rebuild_armory_cards() -> void:
 		desc.text = String(skin.get("description", ""))
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		desc.add_theme_font_size_override("font_size", 11)
-		desc.add_theme_color_override("font_color", Color(0.32, 0.39, 0.49, 1.0))
+		desc.add_theme_color_override("font_color", Color(0.30, 0.37, 0.48, 1.0))
 		info_v.add_child(desc)
 
 		var eq_btn := Button.new()
-		eq_btn.custom_minimum_size = Vector2(78, 34)
+		eq_btn.custom_minimum_size = Vector2(76, 34)
 		eq_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		eq_btn.text = "已装备" if is_eq else "装备"
-		_style_action_btn(eq_btn, Color(1.0, 0.45, 0.78) if is_eq else Color(0.05, 0.62, 0.90), Color(0.22, 0.76, 0.98))
+		_style_action_btn(eq_btn, SAKURA_PINK if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
 		eq_btn.pressed.connect(func() -> void:
 			SkinDB.equip_skin(wid, sid)
 			if _menu_stage != null and _menu_stage.has_method("refresh_weapon_preview"):
 				_menu_stage.refresh_weapon_preview(wid)
-			_show_toast("展示并装备：%s" % String(skin.get("display_name", sid)))
+			_show_toast("已装备并预览：%s" % String(skin.get("display_name", sid)))
 			_rebuild_armory_cards()
 		)
 		row.add_child(eq_btn)
@@ -295,78 +379,194 @@ func _rebuild_armory_cards() -> void:
 		armory_list_box.add_child(card)
 
 
+## 自动淡入淡出的轻量通知胶囊（平时完全隐藏，保持主界面大厂干净视野）
 func _show_toast(msg: String) -> void:
-	if is_instance_valid(toast_label):
-		toast_label.text = msg
+	if not is_instance_valid(toast_pill) or not is_instance_valid(toast_label):
+		return
+	toast_label.text = msg
+	toast_pill.visible = true
+	toast_pill.modulate.a = 1.0
+	if _toast_tween != null and _toast_tween.is_valid():
+		_toast_tween.kill()
+	_toast_tween = create_tween()
+	_toast_tween.tween_interval(2.6)
+	_toast_tween.tween_property(toast_pill, "modulate:a", 0.0, 0.35)
+	_toast_tween.tween_callback(func() -> void: toast_pill.visible = false)
 
 
-## 蔚蓝档案风悬浮导航栏 + 毛玻璃右侧抽屉视觉样式
-func _apply_ba_styles() -> void:
-	# 1. 左侧悬浮斜切导航按钮（纯白半透 + 天蓝/樱粉左侧强调条）
-	var nav_buttons := [
-		[btn_nav_play, Color(0.04, 0.60, 0.90, 0.95), true],
-		[btn_nav_join, Color(0.97, 0.99, 1.0, 0.88), false],
-		[btn_nav_range, Color(0.97, 0.99, 1.0, 0.84), false],
-		[btn_nav_armory, Color(0.98, 0.95, 0.98, 0.90), false],
-		[btn_nav_settings, Color(0.97, 0.99, 1.0, 0.84), false],
-		[btn_nav_quit, Color(0.95, 0.96, 0.98, 0.78), false],
-	]
-	for item in nav_buttons:
-		var btn: Button = item[0]
-		var bg: Color = item[1]
-		var is_primary: bool = item[2]
+# ==============================================================================
+# 概念图同款视觉样式（深午夜蓝斜切平行四边形 + 磨砂白次级按钮 + 悬停位移动效）
+# ==============================================================================
+
+func _apply_concept_art_styles() -> void:
+	# 1. 顶部居中：深午夜蓝 (#1B2438) 斜切平行四边形导航条
+	var nav_sb := StyleBoxFlat.new()
+	nav_sb.bg_color = MIDNIGHT_BLUE
+	nav_sb.skew = Vector2(0.24, 0.0)
+	nav_sb.border_width_bottom = 2
+	nav_sb.border_color = Color(0.24, 0.78, 1.0, 0.42)
+	nav_sb.set_corner_radius_all(3)
+	nav_sb.shadow_color = Color(0.03, 0.07, 0.16, 0.32)
+	nav_sb.shadow_size = 12
+	nav_sb.content_margin_left = 18
+	nav_sb.content_margin_right = 18
+	top_center_nav.add_theme_stylebox_override("panel", nav_sb)
+
+	var empty_sb := StyleBoxEmpty.new()
+	var tab_hover := StyleBoxFlat.new()
+	tab_hover.bg_color = Color(0.24, 0.80, 1.0, 0.14)
+	for tb in [btn_nav_lobby, btn_nav_armory, btn_nav_range]:
+		tb.add_theme_stylebox_override("normal", empty_sb)
+		tb.add_theme_stylebox_override("hover", tab_hover)
+		tb.add_theme_stylebox_override("pressed", tab_hover)
+		tb.add_theme_stylebox_override("focus", empty_sb)
+		tb.add_theme_color_override("font_color", Color(0.80, 0.88, 0.96, 0.90))
+		tb.add_theme_color_override("font_hover_color", Color.WHITE)
+
+	# 2. 右上：深午夜蓝斜切小按钮（设置 / 退出）
+	for rb in [btn_nav_settings, btn_nav_quit]:
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = bg
-		sb.border_width_left = 6
-		sb.border_color = Color(1.0, 0.45, 0.78, 1.0) if (btn == btn_nav_armory or is_primary) else Color(0.22, 0.76, 0.98, 1.0)
-		sb.set_corner_radius_all(6)
-		sb.corner_radius_top_right = 14
-		sb.set_content_margin_all(12)
-		sb.shadow_color = Color(0.05, 0.14, 0.28, 0.18)
-		sb.shadow_size = 10
+		sb.bg_color = MIDNIGHT_BLUE
+		sb.skew = Vector2(0.22, 0.0)
+		sb.border_width_bottom = 2
+		sb.border_color = Color(0.26, 0.80, 1.0, 0.55) if rb == btn_nav_settings else Color(1.0, 0.44, 0.72, 0.55)
+		sb.set_corner_radius_all(3)
+		sb.shadow_color = Color(0.03, 0.07, 0.16, 0.28)
+		sb.shadow_size = 8
 		var sbh := sb.duplicate()
-		sbh.bg_color = Color(0.22, 0.76, 0.98, 0.96) if not (btn == btn_nav_armory) else Color(0.96, 0.45, 0.74, 0.96)
-		btn.add_theme_stylebox_override("normal", sb)
-		btn.add_theme_stylebox_override("hover", sbh)
-		btn.add_theme_stylebox_override("pressed", sbh)
-		btn.add_theme_color_override("font_color", Color.WHITE if is_primary else Color(0.08, 0.14, 0.24, 1.0))
-		btn.add_theme_color_override("font_hover_color", Color.WHITE)
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		sbh.bg_color = Color(0.16, 0.24, 0.38, 0.96)
+		sbh.border_color = SKY_CYAN if rb == btn_nav_settings else SAKURA_PINK
+		rb.add_theme_stylebox_override("normal", sb)
+		rb.add_theme_stylebox_override("hover", sbh)
+		rb.add_theme_stylebox_override("pressed", sbh)
+		rb.add_theme_stylebox_override("focus", empty_sb)
+		rb.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0, 1.0))
+		rb.add_theme_color_override("font_hover_color", Color.WHITE)
 
-	# 2. 右侧毛玻璃半透明抽屉卡片
+	# 3. 左下：深午夜蓝紧凑玩家名片
+	var card_sb := StyleBoxFlat.new()
+	card_sb.bg_color = MIDNIGHT_BLUE
+	card_sb.skew = Vector2(0.12, 0.0)
+	card_sb.border_width_left = 4
+	card_sb.border_width_bottom = 2
+	card_sb.border_color = SKY_CYAN
+	card_sb.set_corner_radius_all(4)
+	card_sb.shadow_color = Color(0.03, 0.07, 0.16, 0.32)
+	card_sb.shadow_size = 12
+	card_sb.content_margin_left = 14
+	card_sb.content_margin_right = 16
+	card_sb.content_margin_top = 10
+	card_sb.content_margin_bottom = 10
+	profile_card.add_theme_stylebox_override("panel", card_sb)
+
+	# 4. 右下次级按钮：清爽磨砂白斜切「加入服务器」
+	var join_sb := StyleBoxFlat.new()
+	join_sb.bg_color = Color(0.96, 0.98, 1.0, 0.88)
+	join_sb.skew = Vector2(0.20, 0.0)
+	join_sb.set_border_width_all(1)
+	join_sb.border_width_bottom = 3
+	join_sb.border_color = Color(0.22, 0.76, 0.98, 0.85)
+	join_sb.set_corner_radius_all(4)
+	join_sb.shadow_color = Color(0.05, 0.12, 0.24, 0.22)
+	join_sb.shadow_size = 10
+	var join_sbh := join_sb.duplicate()
+	join_sbh.bg_color = Color(1.0, 1.0, 1.0, 0.98)
+	join_sbh.border_color = SAKURA_PINK
+	btn_nav_join.add_theme_stylebox_override("normal", join_sb)
+	btn_nav_join.add_theme_stylebox_override("hover", join_sbh)
+	btn_nav_join.add_theme_stylebox_override("pressed", join_sbh)
+	btn_nav_join.add_theme_stylebox_override("focus", empty_sb)
+	btn_nav_join.add_theme_color_override("font_color", Color(0.09, 0.14, 0.24, 1.0))
+	btn_nav_join.add_theme_color_override("font_hover_color", Color(0.04, 0.44, 0.78, 1.0))
+
+	# 5. Toast 轻量暗蓝提示胶囊
+	var toast_sb := StyleBoxFlat.new()
+	toast_sb.bg_color = Color(0.08, 0.12, 0.20, 0.84)
+	toast_sb.skew = Vector2(0.18, 0.0)
+	toast_sb.border_width_left = 3
+	toast_sb.border_color = SKY_CYAN
+	toast_sb.set_corner_radius_all(4)
+	toast_sb.set_content_margin_all(6)
+	toast_pill.add_theme_stylebox_override("panel", toast_sb)
+
+	# 6. 右侧毛玻璃抽屉卡片
 	for drawer in [drawer_host, drawer_join, drawer_armory]:
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.96, 0.98, 1.0, 0.84)
-		sb.border_color = Color(0.22, 0.76, 0.98, 0.90)
+		sb.bg_color = Color(0.96, 0.98, 1.0, 0.88)
+		sb.border_color = Color(0.22, 0.76, 0.98, 0.92)
 		sb.set_border_width_all(1)
 		sb.border_width_top = 5
-		sb.set_corner_radius_all(12)
-		sb.shadow_color = Color(0.05, 0.14, 0.28, 0.22)
+		sb.set_corner_radius_all(10)
+		sb.shadow_color = Color(0.04, 0.10, 0.22, 0.26)
 		sb.shadow_size = 16
 		sb.set_content_margin_all(18)
 		drawer.add_theme_stylebox_override("panel", sb)
 
-	_style_action_btn(btn_host_blue, Color(0.05, 0.62, 0.90), Color(0.22, 0.76, 0.98))
-	_style_action_btn(btn_join_blue, Color(0.05, 0.62, 0.90), Color(0.22, 0.76, 0.98))
-	_style_action_btn(btn_host_red, Color(0.92, 0.30, 0.62), Color(1.0, 0.48, 0.76))
-	_style_action_btn(btn_join_red, Color(0.92, 0.30, 0.62), Color(1.0, 0.48, 0.76))
+	_style_action_btn(btn_host_blue, Color(0.05, 0.62, 0.90), SKY_CYAN)
+	_style_action_btn(btn_join_blue, Color(0.05, 0.62, 0.90), SKY_CYAN)
+	_style_action_btn(btn_host_red, Color(0.92, 0.30, 0.62), SAKURA_PINK)
+	_style_action_btn(btn_join_red, Color(0.92, 0.30, 0.62), SAKURA_PINK)
 	_style_action_btn(btn_start_host, Color(0.02, 0.50, 0.80), Color(0.08, 0.66, 0.94))
 	_style_action_btn(btn_do_join, Color(0.88, 0.22, 0.54), Color(0.98, 0.42, 0.70))
 	_style_action_btn(btn_start_dedi, Color(0.24, 0.30, 0.40), Color(0.34, 0.40, 0.50))
 
-	# 给左上主标题加清晰深蓝描边，在明亮天幕上同样锐利
-	for n in [$TopLeftBrand/Title, $TopLeftBrand/SubTitle, $BottomBar/DragHint, toast_label]:
-		var l := n as Label
-		if l != null:
-			l.add_theme_constant_override("outline_size", 3)
-			l.add_theme_color_override("font_outline_color", Color(0.05, 0.10, 0.20, 0.78))
+	# 7. 美化抽屉里的输入框与下拉框（冰白底 + 深海军蓝锐利文字 + 亮天蓝底边线）
+	var input_sb := StyleBoxFlat.new()
+	input_sb.bg_color = Color(0.94, 0.97, 1.0, 0.98)
+	input_sb.set_border_width_all(1)
+	input_sb.border_width_bottom = 2
+	input_sb.border_color = Color(0.24, 0.76, 0.98, 0.85)
+	input_sb.set_corner_radius_all(5)
+	input_sb.set_content_margin_all(6)
+	var dark_ink := Color(0.08, 0.14, 0.24, 1.0)
+	for le in [host_name_edit, host_port_edit, join_name_edit, join_ip_edit, join_port_edit]:
+		le.add_theme_stylebox_override("normal", input_sb)
+		le.add_theme_stylebox_override("focus", input_sb)
+		le.add_theme_color_override("font_color", dark_ink)
+		le.add_theme_color_override("caret_color", Color(0.06, 0.56, 0.88, 1.0))
+	for opt in [host_size_opt, host_bot_diff_opt]:
+		opt.add_theme_stylebox_override("normal", input_sb)
+		opt.add_theme_stylebox_override("hover", input_sb)
+		opt.add_theme_stylebox_override("pressed", input_sb)
+		opt.add_theme_color_override("font_color", dark_ink)
+		opt.add_theme_color_override("font_hover_color", Color(0.04, 0.44, 0.78, 1.0))
+		opt.add_theme_color_override("font_pressed_color", dark_ink)
+
+
+func _attach_hover_lift(ctrl: Control, dy: float) -> void:
+	ctrl.mouse_entered.connect(func() -> void:
+		var tw := create_tween()
+		tw.tween_property(ctrl, "position:y", ctrl.position.y + dy, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	)
+	ctrl.mouse_exited.connect(func() -> void:
+		var tw := create_tween()
+		tw.tween_property(ctrl, "position:y", ctrl.position.y - dy, 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	)
+
+
+func _attach_deploy_hover_fx() -> void:
+	var smat := deploy_bg.material as ShaderMaterial
+	btn_nav_play.mouse_entered.connect(func() -> void:
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(deploy_btn_wrap, "scale", Vector2(1.03, 1.03), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		if smat != null:
+			tw.tween_method(func(v: float) -> void: smat.set_shader_parameter("hover_amount", v), 0.0, 1.0, 0.14)
+	)
+	btn_nav_play.mouse_exited.connect(func() -> void:
+		var tw := create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(deploy_btn_wrap, "scale", Vector2.ONE, 0.14).set_trans(Tween.TRANS_SINE)
+		if smat != null:
+			tw.tween_method(func(v: float) -> void: smat.set_shader_parameter("hover_amount", v), 1.0, 0.0, 0.14)
+	)
 
 
 func _style_action_btn(btn: Button, normal_c: Color, hover_c: Color) -> void:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = normal_c
-	sb.set_corner_radius_all(7)
-	sb.set_content_margin_all(9)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(8)
 	var sbh := sb.duplicate()
 	sbh.bg_color = hover_c
 	btn.add_theme_stylebox_override("normal", sb)
