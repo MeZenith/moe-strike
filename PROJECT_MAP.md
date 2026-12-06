@@ -24,7 +24,8 @@ res://
 ├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
 ├── assets/
 │   ├── weapons/
-│   │   └── original/                   # 原创分件基础枪模 (ak47.glb / m4a1.glb / awp.glb，含 Magazine 与 Suppressor 子节点，约 2 万面)
+│   │   ├── original/                   # 原创分件基础枪模 (ak47.glb / m4a1.glb / awp.glb，含 Magazine 与 Suppressor 子节点，约 2 万面)
+│   │   └── fp_arms/                    # 从原创 AccuRIG 角色裁出的第一人称双肩/双臂/5指双手 GLB (fp_lingxue.glb / fp_taonai.glb / fp_qinglan.glb)
 │   ├── mods_local/                     # [.gitignore] 本地二创 Mod 武器包（如 miku_ak/ak47.glb，SkinDB 自动探测挂载）
 │   ├── ui/
 │   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
@@ -41,8 +42,9 @@ res://
 │   │       ├── weapons/{ak47,m4a1,awp,knife,_shared}/*.wav
 │   │       └── player/{footstep,hit,pain,move}/*.wav
 │   ├── characters/
-│   │   ├── red_girl.vrm                # 红方美少女 (VRM 1.0, 1.662m, 54骨)
-│   │   └── blue_girl.vrm               # 蓝方美少女 (VRM 1.0, 1.662m, 54骨)
+│   │   ├── original/                   # 原创 1.80m AccuRIG 带 5 指骨骼角色 GLB (lingxue.glb / taonai.glb / qinglan.glb，骨名 CC_Base_*)
+│   │   ├── red_girl.vrm                # 回退备用红方美少女 (VRM 1.0, 1.662m, 54骨)
+│   │   └── blue_girl.vrm               # 回退备用蓝方美少女 (VRM 1.0, 1.662m, 54骨)
 │   ├── animations/mixamo/              # 18个 Mixamo 步枪动作 (.fbx，英文映射名)
 │   ├── fonts/SourceHanSansSC-Regular.otf
 │   ├── shaders/
@@ -52,7 +54,8 @@ res://
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/
 │   ├── slice_kill_icons.py             # 连杀/爆头徽章切图脚本
-│   └── blender_prep_characters.py      # Blender 无头批处理角色脚本（安全裤 + Z=0 脚底归零 + 1.80m + 内嵌贴图 FBX）
+│   ├── blender_prep_characters.py      # Blender 干净导出角色脚本（Z=0 脚底归零 + 1.80m + 内嵌贴图 FBX）
+│   └── blender_merge_rigged_characters.py # Blender 贴图合体 + 1.80m 归一化 + 导出全身 GLB 与第一人称双臂 GLB
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
@@ -75,8 +78,8 @@ res://
     │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/星型同步 + BOT驱动
     │   ├── BotAI.gd                    # 服务端权威 BOT AI（Dust2 17路点 BFS 巡逻、Layer 1 通视索敌、急停点射、三档难度）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
-    │   ├── ViewModelController.gd      # 第一人称枪模（优先 SkinDB 原创/Mod 模型 + 校准尺寸 + Magazine 弹匣抽插 + M4 Suppressor 拆装动画 + F 检视）
-    │   └── VrmAvatarController.gd      # 第三人称角色、Mixamo 18 动作重定向、RightHand 端枪挂点、受击高亮闪烁、局内红蓝战术袖标
+    │   ├── ViewModelController.gd      # 第一人称枪模与美少女双臂（优先 SkinDB 原创/Mod 模型 + 角色双臂 + Magazine 弹匣与左手联动 + M4 Suppressor 拆装）
+    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、Mixamo 18 动作重定向、5指握枪姿态、CC_Base_R_Hand 端枪挂点、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台）

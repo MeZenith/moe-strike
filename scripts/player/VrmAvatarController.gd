@@ -36,30 +36,30 @@ const ANIM_CONFIGS: Dictionary = {
 	"ultra_flying_kick": false,
 }
 
-## Mixamo 规范骨名 -> Godot Humanoid / VRM/VRoid 常见骨名候选表（按优先级匹配）
+## Mixamo 规范骨名 -> Godot Humanoid / VRM/VRoid / AccuRIG (CC_Base_*) 常见骨名候选表（按优先级匹配）
 const BONE_ALIASES: Dictionary = {
-	"hips": ["Hips", "J_Bip_C_Hips", "hips"],
-	"spine": ["Spine", "J_Bip_C_Spine", "spine"],
-	"spine1": ["Chest", "Spine1", "J_Bip_C_Chest", "chest"],
-	"spine2": ["UpperChest", "Spine2", "J_Bip_C_UpperChest", "upper_chest"],
-	"neck": ["Neck", "J_Bip_C_Neck", "neck"],
-	"head": ["Head", "J_Bip_C_Head", "head"],
-	"leftshoulder": ["LeftShoulder", "J_Bip_L_Shoulder"],
-	"leftarm": ["LeftUpperArm", "J_Bip_L_UpperArm", "LeftArm"],
-	"leftforearm": ["LeftLowerArm", "J_Bip_L_LowerArm", "LeftForeArm"],
-	"lefthand": ["LeftHand", "J_Bip_L_Hand"],
-	"rightshoulder": ["RightShoulder", "J_Bip_R_Shoulder"],
-	"rightarm": ["RightUpperArm", "J_Bip_R_UpperArm", "RightArm"],
-	"rightforearm": ["RightLowerArm", "J_Bip_R_LowerArm", "RightForeArm"],
-	"righthand": ["RightHand", "J_Bip_R_Hand"],
-	"leftupleg": ["LeftUpperLeg", "J_Bip_L_UpperLeg", "LeftUpLeg"],
-	"leftleg": ["LeftLowerLeg", "J_Bip_L_LowerLeg", "LeftLeg"],
-	"leftfoot": ["LeftFoot", "J_Bip_L_Foot"],
-	"lefttoebase": ["LeftToes", "J_Bip_L_ToeBase"],
-	"rightupleg": ["RightUpperLeg", "J_Bip_R_UpperLeg", "RightUpLeg"],
-	"rightleg": ["RightLowerLeg", "J_Bip_R_LowerLeg", "RightLeg"],
-	"rightfoot": ["RightFoot", "J_Bip_R_Foot"],
-	"righttoebase": ["RightToes", "J_Bip_R_ToeBase"],
+	"hips": ["Hips", "J_Bip_C_Hips", "hips", "CC_Base_Hip"],
+	"spine": ["Spine", "J_Bip_C_Spine", "spine", "CC_Base_Waist"],
+	"spine1": ["Chest", "Spine1", "J_Bip_C_Chest", "chest", "CC_Base_Spine01"],
+	"spine2": ["UpperChest", "Spine2", "J_Bip_C_UpperChest", "upper_chest", "CC_Base_Spine02"],
+	"neck": ["Neck", "J_Bip_C_Neck", "neck", "CC_Base_NeckTwist01"],
+	"head": ["Head", "J_Bip_C_Head", "head", "CC_Base_Head"],
+	"leftshoulder": ["LeftShoulder", "J_Bip_L_Shoulder", "CC_Base_L_Clavicle"],
+	"leftarm": ["LeftUpperArm", "J_Bip_L_UpperArm", "LeftArm", "CC_Base_L_Upperarm"],
+	"leftforearm": ["LeftLowerArm", "J_Bip_L_LowerArm", "LeftForeArm", "CC_Base_L_Forearm"],
+	"lefthand": ["LeftHand", "J_Bip_L_Hand", "CC_Base_L_Hand"],
+	"rightshoulder": ["RightShoulder", "J_Bip_R_Shoulder", "CC_Base_R_Clavicle"],
+	"rightarm": ["RightUpperArm", "J_Bip_R_UpperArm", "RightArm", "CC_Base_R_Upperarm"],
+	"rightforearm": ["RightLowerArm", "J_Bip_R_LowerArm", "RightForeArm", "CC_Base_R_Forearm"],
+	"righthand": ["RightHand", "J_Bip_R_Hand", "CC_Base_R_Hand"],
+	"leftupleg": ["LeftUpperLeg", "J_Bip_L_UpperLeg", "LeftUpLeg", "CC_Base_L_Thigh"],
+	"leftleg": ["LeftLowerLeg", "J_Bip_L_LowerLeg", "LeftLeg", "CC_Base_L_Calf"],
+	"leftfoot": ["LeftFoot", "J_Bip_L_Foot", "CC_Base_L_Foot"],
+	"lefttoebase": ["LeftToes", "J_Bip_L_ToeBase", "CC_Base_L_ToeBase"],
+	"rightupleg": ["RightUpperLeg", "J_Bip_R_UpperLeg", "RightUpLeg", "CC_Base_R_Thigh"],
+	"rightleg": ["RightLowerLeg", "J_Bip_R_LowerLeg", "RightLeg", "CC_Base_R_Calf"],
+	"rightfoot": ["RightFoot", "J_Bip_R_Foot", "CC_Base_R_Foot"],
+	"righttoebase": ["RightToes", "J_Bip_R_ToeBase", "CC_Base_R_ToeBase"],
 }
 
 var _avatar_pivot: Node3D = null
@@ -70,6 +70,7 @@ var _weapon_bone_attach: BoneAttachment3D = null
 var _weapon_mount: Node3D = null
 var _held_weapon_node: Node3D = null
 var _held_weapon_id: String = ""
+var _is_cc_base: bool = false   # 当前角色是否使用 AccuRIG CC_Base_* 101 骨（含 5 指骨骼）
 var _showcase_weapon_pos_offset: Vector3 = Vector3.ZERO   # 大厅看板专属挂点偏移（避免挡住下巴和嘴角）
 var _showcase_weapon_rot_offset: Vector3 = Vector3.ZERO   # 大厅看板专属倾角偏移（度）
 var _is_local: bool = false
@@ -123,6 +124,71 @@ const THIRD_PERSON_WEAPON_OFFSETS: Dictionary = {
 		"rot_deg": Vector3(0.0, 0.0, -90.0),
 		"scale": 0.85,
 	},
+}
+
+## AccuRIG CC_Base_R_Hand 专属第三人称枪械挂点（经 V3 A→T 重定向后实测对齐：枪口 -X 笔直贯通右手→左手、枪顶 +Y 朝正上方）
+## grip_offset 加在子武器节点上，把手枪握把校准到右掌心、护木校准到左掌心
+const CC_BASE_WEAPON_OFFSETS: Dictionary = {
+	"ak47_custom": {
+		"pos": Vector3(0.001, 0.060, 0.011),
+		"rot_deg": Vector3(18.5, -104.8, -103.5),
+		"grip_offset": Vector3(-0.08, -0.185, -0.022),
+		"scale": 0.75,
+	},
+	"m4a1_custom": {
+		"pos": Vector3(0.001, 0.060, 0.011),
+		"rot_deg": Vector3(18.5, -104.8, -103.5),
+		"grip_offset": Vector3(-0.08, -0.185, -0.022),
+		"scale": 0.77,
+	},
+	"awp_custom": {
+		"pos": Vector3(0.001, 0.060, 0.011),
+		"rot_deg": Vector3(18.5, -104.8, -103.5),
+		"grip_offset": Vector3(-0.09, -0.165, -0.022),
+		"scale": 0.875,
+	},
+	"knife_legacy": {
+		"pos": Vector3(0.001, 0.060, 0.011),
+		"rot_deg": Vector3(18.5, -104.8, -103.5),
+		"scale": 0.85,
+	},
+}
+
+## 程序化 5 指握枪姿态（针对 CC_Base_* 5 指骨骼）：
+## 指骨局部 +Y 沿指尖方向，绕局部 +Z 旋转正角=右手向掌心弯、负角=左手向掌心弯
+const CC_FINGER_GRIP_DEG: Dictionary = {
+	# 右手：四指紧握枪把，食指微搭扳机，大拇指紧扣对握
+	"CC_Base_R_Thumb1": Vector3(-24.0, 0.0, 42.0),
+	"CC_Base_R_Thumb2": Vector3(0.0, 0.0, 42.0),
+	"CC_Base_R_Thumb3": Vector3(0.0, 0.0, 28.0),
+	"CC_Base_R_Index1": Vector3(0.0, 0.0, 28.0),
+	"CC_Base_R_Index2": Vector3(0.0, 0.0, 46.0),
+	"CC_Base_R_Index3": Vector3(0.0, 0.0, 30.0),
+	"CC_Base_R_Mid1": Vector3(0.0, 0.0, 68.0),
+	"CC_Base_R_Mid2": Vector3(0.0, 0.0, 86.0),
+	"CC_Base_R_Mid3": Vector3(0.0, 0.0, 56.0),
+	"CC_Base_R_Ring1": Vector3(0.0, 0.0, 70.0),
+	"CC_Base_R_Ring2": Vector3(0.0, 0.0, 88.0),
+	"CC_Base_R_Ring3": Vector3(0.0, 0.0, 58.0),
+	"CC_Base_R_Pinky1": Vector3(0.0, 0.0, 72.0),
+	"CC_Base_R_Pinky2": Vector3(0.0, 0.0, 88.0),
+	"CC_Base_R_Pinky3": Vector3(0.0, 0.0, 58.0),
+	# 左手：深弯 C 形自然托握护木下沿，拇指贴上侧
+	"CC_Base_L_Thumb1": Vector3(22.0, 0.0, -40.0),
+	"CC_Base_L_Thumb2": Vector3(0.0, 0.0, -40.0),
+	"CC_Base_L_Thumb3": Vector3(0.0, 0.0, -24.0),
+	"CC_Base_L_Index1": Vector3(0.0, 0.0, -46.0),
+	"CC_Base_L_Index2": Vector3(0.0, 0.0, -64.0),
+	"CC_Base_L_Index3": Vector3(0.0, 0.0, -40.0),
+	"CC_Base_L_Mid1": Vector3(0.0, 0.0, -48.0),
+	"CC_Base_L_Mid2": Vector3(0.0, 0.0, -66.0),
+	"CC_Base_L_Mid3": Vector3(0.0, 0.0, -42.0),
+	"CC_Base_L_Ring1": Vector3(0.0, 0.0, -48.0),
+	"CC_Base_L_Ring2": Vector3(0.0, 0.0, -66.0),
+	"CC_Base_L_Ring3": Vector3(0.0, 0.0, -42.0),
+	"CC_Base_L_Pinky1": Vector3(0.0, 0.0, -44.0),
+	"CC_Base_L_Pinky2": Vector3(0.0, 0.0, -60.0),
+	"CC_Base_L_Pinky3": Vector3(0.0, 0.0, -38.0),
 }
 
 ## VRM 1.0 / VRoid 常见面部 BlendShape 表情关键词映射（用于爆头 happy / 受击 surprised 联动）
@@ -215,6 +281,7 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 	var skels := _avatar_root.find_children("*", "Skeleton3D", true, false)
 	if not skels.is_empty():
 		_skeleton = skels[0] as Skeleton3D
+		_is_cc_base = _skeleton.find_bone("CC_Base_R_Hand") >= 0
 		if enable_mixamo:
 			_setup_mixamo_animations(_skeleton)
 		else:
@@ -272,8 +339,10 @@ func _setup_tactical_armbands(skel: Skeleton3D, team: int) -> void:
 
 		var main_band := MeshInstance3D.new()
 		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.064
-		cyl.bottom_radius = 0.062
+		# 1.80m CC_Base 美少女上臂更修长，袖标半径略微收紧更贴合袖口
+		var band_r: float = 0.056 if _is_cc_base else 0.064
+		cyl.top_radius = band_r
+		cyl.bottom_radius = band_r - 0.002
 		cyl.height = 0.064
 		cyl.radial_segments = 20
 		main_band.mesh = cyl
@@ -291,8 +360,8 @@ func _setup_tactical_armbands(skel: Skeleton3D, team: int) -> void:
 		# 中央白色战术识别细环
 		var stripe := MeshInstance3D.new()
 		var scyl := CylinderMesh.new()
-		scyl.top_radius = 0.066
-		scyl.bottom_radius = 0.066
+		scyl.top_radius = band_r + 0.002
+		scyl.bottom_radius = band_r + 0.002
 		scyl.height = 0.014
 		scyl.radial_segments = 20
 		stripe.mesh = scyl
@@ -305,7 +374,7 @@ func _setup_tactical_armbands(skel: Skeleton3D, team: int) -> void:
 		band_holder.add_child(stripe)
 
 
-## 在 VRM 骨架的 RightHand 骨骼上挂载 BoneAttachment3D，供主界面看板与战局第三人称角色稳稳端枪
+## 在骨架右手骨骼上挂载 BoneAttachment3D，供主界面看板与战局第三人称角色稳稳端枪
 func _setup_hand_weapon_mount(skel: Skeleton3D) -> void:
 	if skel == null:
 		return
@@ -317,6 +386,8 @@ func _setup_hand_weapon_mount(skel: Skeleton3D) -> void:
 	if hand_bone.is_empty():
 		return
 
+	_is_cc_base = (hand_bone == "CC_Base_R_Hand")
+
 	_weapon_bone_attach = BoneAttachment3D.new()
 	_weapon_bone_attach.name = "RightHandWeaponAttach"
 	_weapon_bone_attach.bone_name = hand_bone
@@ -324,8 +395,9 @@ func _setup_hand_weapon_mount(skel: Skeleton3D) -> void:
 
 	_weapon_mount = Node3D.new()
 	_weapon_mount.name = "WeaponMount"
-	_weapon_mount.position = _showcase_weapon_pos_offset
-	_weapon_mount.rotation_degrees = _showcase_weapon_rot_offset
+	# CC_Base_R_Hand 局部坐标系已由 CC_BASE_WEAPON_OFFSETS 精准对齐，不直接套用 VRM 局部平移偏移
+	_weapon_mount.position = Vector3.ZERO if _is_cc_base else _showcase_weapon_pos_offset
+	_weapon_mount.rotation_degrees = Vector3.ZERO if _is_cc_base else _showcase_weapon_rot_offset
 	_weapon_bone_attach.add_child(_weapon_mount)
 
 
@@ -334,8 +406,8 @@ func set_showcase_weapon_offset(pos_offset: Vector3, rot_deg_offset: Vector3) ->
 	_showcase_weapon_pos_offset = pos_offset
 	_showcase_weapon_rot_offset = rot_deg_offset
 	if _weapon_mount != null and is_instance_valid(_weapon_mount):
-		_weapon_mount.position = _showcase_weapon_pos_offset
-		_weapon_mount.rotation_degrees = _showcase_weapon_rot_offset
+		_weapon_mount.position = Vector3.ZERO if _is_cc_base else _showcase_weapon_pos_offset
+		_weapon_mount.rotation_degrees = Vector3.ZERO if _is_cc_base else _showcase_weapon_rot_offset
 
 
 ## 为第三人称角色 / 主界面美少女切换手里端着的武器（支持三玖自制痛枪与原版武器实时替换）
@@ -394,6 +466,10 @@ func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -
 
 	var cfg_key: String = (weapon_id + "_custom") if is_custom else (weapon_id + "_legacy")
 	var cfg: Dictionary = THIRD_PERSON_WEAPON_OFFSETS.get(cfg_key, THIRD_PERSON_WEAPON_OFFSETS["ak47_legacy"])
+	if _is_cc_base and CC_BASE_WEAPON_OFFSETS.has(cfg_key):
+		cfg = CC_BASE_WEAPON_OFFSETS[cfg_key]
+	if is_custom and cfg.has("grip_offset"):
+		inst.position = cfg["grip_offset"]
 	wrapper.position = cfg["pos"]
 	wrapper.rotation_degrees = cfg["rot_deg"]
 	wrapper.scale = Vector3.ONE * float(cfg["scale"])
@@ -420,21 +496,21 @@ func _compute_merged_aabb(root_node: Node) -> AABB:
 	return result
 
 
-## 3D 主界面专属：将 VRM 默认 T-Pose 双臂沿身体两侧自然轻垂（自动换算全局轴，绝不拧骨或前伸！）
+## 3D 主界面专属：无动画时将默认 T-Pose/A-Pose 双臂沿身体两侧自然轻垂（兼容 VRM 与 CC_Base）
 func _apply_natural_showcase_pose(skel: Skeleton3D) -> void:
 	if skel == null:
 		return
-	# 把模型空间的“前后轴 (0,0,1)”投影到每根肩/臂骨的局部空间，精准向下垂落 68°
+	var arm_scale: float = 0.35 if _is_cc_base else 1.0
 	var targets := [
-		["LeftUpperArm", -68.0],
-		["RightUpperArm", 68.0],
-		["LeftLowerArm", -8.0],
-		["RightLowerArm", 8.0],
+		["leftarm", -68.0 * arm_scale],
+		["rightarm", 68.0 * arm_scale],
+		["leftforearm", -8.0],
+		["rightforearm", 8.0],
 	]
 	for item in targets:
-		var bname: String = item[0]
+		var alias_key: String = item[0]
 		var deg: float = float(item[1])
-		var idx: int = skel.find_bone(bname)
+		var idx: int = _find_alias_bone(skel, alias_key)
 		if idx < 0:
 			continue
 		var global_rest_basis: Basis = skel.get_bone_global_rest(idx).basis
@@ -563,9 +639,41 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 		_play_if_exists("rifle_aim_idle")
 
 
-## 将 Mixamo 动画轨道经由「模型空间增量共轭」精准重映射到 VRM 1.0 Skeleton3D
-## 原理：先把 Mixamo 局部关键帧转为相对源 Rest 的世界增量，再投影到 VRM 骨骼的局部轴上，
-## 解决 Mixamo 与 VRM 脚踝/膝盖/脊柱初始骨轴不一致导致的拧腿、悬空问题！
+## 计算 CC_Base_* 骨架从 A-Pose 手臂斜垂到 Mixamo T-Pose 水平平举的模型空间对齐旋转
+## 原理：取左/右上臂到腕骨的真实方向矢量，分别对齐到 (±1, 0, 0)，让手臂和扭转骨一起平整进入 T-Pose；
+## 对原本就是 T-Pose 的 VRM 模型，全部返回 Identity，完全不影响既有效果。
+func _build_a2t_map(skel: Skeleton3D) -> Dictionary:
+	var a2t: Dictionary = {}
+	if skel.find_bone("CC_Base_L_Upperarm") < 0 or skel.find_bone("CC_Base_R_Upperarm") < 0:
+		return a2t
+
+	var l_up: int = skel.find_bone("CC_Base_L_Upperarm")
+	var l_hand: int = skel.find_bone("CC_Base_L_Hand")
+	if l_up >= 0 and l_hand >= 0:
+		var l_dir: Vector3 = (skel.get_bone_global_rest(l_hand).origin - skel.get_bone_global_rest(l_up).origin).normalized()
+		if l_dir.length_squared() > 0.1:
+			var l_q := Quaternion(l_dir, Vector3(1.0, 0.0, 0.0))
+			for bn in ["CC_Base_L_Upperarm", "CC_Base_L_UpperarmTwist01", "CC_Base_L_UpperarmTwist02", "CC_Base_L_Forearm", "CC_Base_L_ForearmTwist01", "CC_Base_L_ForearmTwist02", "CC_Base_L_ElbowShareBone", "CC_Base_L_Hand"]:
+				var bi: int = skel.find_bone(bn)
+				if bi >= 0:
+					a2t[bi] = l_q
+
+	var r_up: int = skel.find_bone("CC_Base_R_Upperarm")
+	var r_hand: int = skel.find_bone("CC_Base_R_Hand")
+	if r_up >= 0 and r_hand >= 0:
+		var r_dir: Vector3 = (skel.get_bone_global_rest(r_hand).origin - skel.get_bone_global_rest(r_up).origin).normalized()
+		if r_dir.length_squared() > 0.1:
+			var r_q := Quaternion(r_dir, Vector3(-1.0, 0.0, 0.0))
+			for bn in ["CC_Base_R_Upperarm", "CC_Base_R_UpperarmTwist01", "CC_Base_R_UpperarmTwist02", "CC_Base_R_Forearm", "CC_Base_R_ForearmTwist01", "CC_Base_R_ForearmTwist02", "CC_Base_R_ElbowShareBone", "CC_Base_R_Hand"]:
+				var bi: int = skel.find_bone(bn)
+				if bi >= 0:
+					a2t[bi] = r_q
+	return a2t
+
+
+## 将 Mixamo 动画轨道经由「A→T 对齐 + 父子全局姿态链路共轭」精准重映射到 VRM 54 骨 & CC_Base 101 骨
+## 原理：先把源动画局部旋转转成模型空间增量 d_m，叠加 A-Pose→T-Pose 补偿后按骨架父子链传播，
+## 完美解决 CC_Base A-Pose 斜臂与多段 Twist 扭转骨导致的拧手、错位与浮空！
 func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath, looping: bool, anim_name: String) -> Animation:
 	var src: Animation = pack["anim"]
 	var src_rest: Dictionary = pack["rest"]
@@ -576,18 +684,32 @@ func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath
 	dst.length = src.length
 	dst.loop_mode = Animation.LOOP_LINEAR if looping else Animation.LOOP_NONE
 
-	# 预先建立目标 VRM 骨架的小写骨名索引与 Hips 基准高度
+	# 预先建立目标骨架的骨名索引、Rest 缓存与 Hips 基准高度（同时兼容 VRM Hips 与 CC_Base_Hip）
+	var bone_count: int = skel.get_bone_count()
 	var bone_lookup: Dictionary = {}
-	var dst_hips_idx: int = -1
-	for i in range(skel.get_bone_count()):
+	var dst_r_rest: Array[Quaternion] = []
+	var dst_g_rest: Array[Quaternion] = []
+	dst_r_rest.resize(bone_count)
+	dst_g_rest.resize(bone_count)
+	for i in range(bone_count):
 		var bname: String = skel.get_bone_name(i)
 		bone_lookup[bname.to_lower()] = bname
-		if bname.to_lower() == "hips":
-			dst_hips_idx = i
-	var dst_hips_rest_pos: Vector3 = skel.get_bone_rest(dst_hips_idx).origin if dst_hips_idx >= 0 else Vector3(0.0, 0.908, 0.0)
-	var hips_scale: float = dst_hips_rest_pos.y / maxf(0.2, src_hips_y)
+		dst_r_rest[i] = skel.get_bone_rest(i).basis.get_rotation_quaternion()
+		dst_g_rest[i] = skel.get_bone_global_rest(i).basis.get_rotation_quaternion()
 
-	var skel_prefix := String(skel_path)
+	var dst_hips_idx: int = _find_alias_bone(skel, "hips")
+	var dst_hips_rest_pos: Vector3 = skel.get_bone_rest(dst_hips_idx).origin if dst_hips_idx >= 0 else Vector3(0.0, 0.908, 0.0)
+	var dst_hips_global_y: float = skel.get_bone_global_rest(dst_hips_idx).origin.y if dst_hips_idx >= 0 else 0.908
+	var hips_scale: float = dst_hips_global_y / maxf(0.2, src_hips_y)
+
+	var is_cc_skel: bool = skel.find_bone("CC_Base_R_Hand") >= 0
+	var a2t_map: Dictionary = _build_a2t_map(skel) if is_cc_skel else {}
+	var use_grip_fingers: bool = is_cc_skel and not anim_name.begins_with("death") and anim_name != "ultra_flying_kick"
+
+	# 1. 先收集所有匹配到目标骨架的源动画旋转轨道，并记录 Hips 位置轨索引
+	var mapped_rot_tracks: Dictionary = {}   # dst_idx -> { "src_t": int, "interp": int, "r_src": Quat, "g_src": Quat }
+	var hips_pos_track: int = -1
+
 	for t in range(src.get_track_count()):
 		var t_type := src.track_get_type(t)
 		if t_type != Animation.TYPE_ROTATION_3D and t_type != Animation.TYPE_POSITION_3D:
@@ -600,8 +722,13 @@ func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath
 		var raw_bone: String = raw_path.substr(colon_idx + 1)
 		var norm_key := _normalize_mixamo_bone_name(raw_bone)
 
-		# 非 Hips 根骨跳过位置轨，防止 Mixamo 与 VRM 骨长不同拉扯身体
-		if t_type == Animation.TYPE_POSITION_3D and norm_key != "hips":
+		if t_type == Animation.TYPE_POSITION_3D:
+			if norm_key == "hips":
+				hips_pos_track = t
+			continue
+
+		# 持枪状态下的 CC_Base 角色由下方 5 指握枪程序化姿态接管，跳过 Mixamo 原生张手手指轨
+		if use_grip_fingers and _is_finger_norm_key(norm_key):
 			continue
 
 		var target_bone := _match_vrm_bone(norm_key, bone_lookup)
@@ -611,43 +738,108 @@ func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath
 		if dst_idx < 0:
 			continue
 
-		var nt: int = dst.add_track(t_type)
+		mapped_rot_tracks[dst_idx] = {
+			"src_t": t,
+			"interp": src.track_get_interpolation_type(t),
+			"r_src": src_rest.get(raw_bone, Quaternion.IDENTITY),
+			"g_src": src_grest.get(raw_bone, Quaternion.IDENTITY),
+			"has_ref": src_rest.has(raw_bone) and src_grest.has(raw_bone),
+		}
+
+	var skel_prefix := String(skel_path)
+
+	# 2. 按每条轨道使用「虚拟 T-Pose 父骨相对共轭公式」写入局部旋转：
+	#    p_dst = G_virtual_par.inverse() * d_m * G_virtual_self
+	#    完美保留 Hips/Spine/Spine02 扭转，同时平滑抹平 A-Pose 到 T-Pose 的 45° 手臂斜角！
+	for dst_idx_var in mapped_rot_tracks.keys():
+		var dst_idx: int = int(dst_idx_var)
+		var info: Dictionary = mapped_rot_tracks[dst_idx]
+		var src_t: int = int(info["src_t"])
+		var target_bone: String = skel.get_bone_name(dst_idx)
+		var par_idx: int = skel.get_bone_parent(dst_idx)
+
+		var g_v_self: Quaternion = (a2t_map.get(dst_idx, Quaternion.IDENTITY) * dst_g_rest[dst_idx]).normalized()
+		var g_v_par: Quaternion = Quaternion.IDENTITY
+		if par_idx >= 0:
+			g_v_par = (a2t_map.get(par_idx, Quaternion.IDENTITY) * dst_g_rest[par_idx]).normalized()
+		var g_v_par_inv: Quaternion = g_v_par.inverse()
+		var r_s: Quaternion = info["r_src"]
+		var g_s: Quaternion = info["g_src"]
+		var r_s_inv: Quaternion = r_s.inverse()
+		var g_s_inv: Quaternion = g_s.inverse()
+		var has_ref: bool = bool(info["has_ref"])
+
+		var nt: int = dst.add_track(Animation.TYPE_ROTATION_3D)
 		dst.track_set_path(nt, NodePath("%s:%s" % [skel_prefix, target_bone]))
-		dst.track_set_interpolation_type(nt, src.track_get_interpolation_type(t))
+		dst.track_set_interpolation_type(nt, int(info["interp"]))
 
-		if t_type == Animation.TYPE_ROTATION_3D:
-			var has_src_ref: bool = src_rest.has(raw_bone) and src_grest.has(raw_bone)
-			var r_src: Quaternion = src_rest.get(raw_bone, Quaternion.IDENTITY)
-			var g_src: Quaternion = src_grest.get(raw_bone, Quaternion.IDENTITY)
-			var r_dst: Quaternion = skel.get_bone_rest(dst_idx).basis.get_rotation_quaternion()
-			var g_dst: Quaternion = skel.get_bone_global_rest(dst_idx).basis.get_rotation_quaternion()
-			var g_src_inv: Quaternion = g_src.inverse()
-			var r_src_inv: Quaternion = r_src.inverse()
-			var g_dst_inv: Quaternion = g_dst.inverse()
+		for k in range(src.track_get_key_count(src_t)):
+			var kt: float = src.track_get_key_time(src_t, k)
+			var p_src: Quaternion = src.track_get_key_value(src_t, k)
+			var local_q: Quaternion = p_src
+			if has_ref:
+				var d_m: Quaternion = g_s * (r_s_inv * p_src) * g_s_inv
+				local_q = (g_v_par_inv * d_m * g_v_self).normalized()
+			dst.track_insert_key(nt, kt, local_q)
 
-			for k in range(src.track_get_key_count(t)):
-				var kt := src.track_get_key_time(t, k)
-				var p_src: Quaternion = src.track_get_key_value(t, k)
-				var p_dst: Quaternion = p_src
-				if has_src_ref:
-					# 核心共轭公式：局部增量 -> 模型空间旋转 -> 目标骨骼局部旋转
-					var d_model: Quaternion = g_src * (r_src_inv * p_src) * g_src_inv
-					p_dst = (r_dst * (g_dst_inv * d_model * g_dst)).normalized()
-				dst.track_insert_key(nt, kt, p_dst)
-		else:
-			# Hips 位置轨：按 VRM 与 Mixamo 身高比缩放垂直起伏，且原地动作归零水平位移防漂移
-			var lock_xz: bool = not anim_name.begins_with("death") and anim_name != "ultra_flying_kick"
-			for k in range(src.track_get_key_count(t)):
-				var kt := src.track_get_key_time(t, k)
-				var raw_pos: Vector3 = src.track_get_key_value(t, k)
-				var scaled_pos := Vector3(
-					dst_hips_rest_pos.x if lock_xz else raw_pos.x * hips_scale,
-					raw_pos.y * hips_scale,
-					dst_hips_rest_pos.z if lock_xz else raw_pos.z * hips_scale
-				)
-				dst.track_insert_key(nt, kt, scaled_pos)
+	# 3. 注入 Hips 位置轨（按真实身高比缩放垂直起伏，原地动作锁死 XZ 防止脚滑漂移）
+	if hips_pos_track >= 0 and dst_hips_idx >= 0:
+		var hips_bone_name: String = skel.get_bone_name(dst_hips_idx)
+		var nt_p: int = dst.add_track(Animation.TYPE_POSITION_3D)
+		dst.track_set_path(nt_p, NodePath("%s:%s" % [skel_prefix, hips_bone_name]))
+		dst.track_set_interpolation_type(nt_p, src.track_get_interpolation_type(hips_pos_track))
+		var lock_xz: bool = not anim_name.begins_with("death") and anim_name != "ultra_flying_kick"
+		for k in range(src.track_get_key_count(hips_pos_track)):
+			var kt: float = src.track_get_key_time(hips_pos_track, k)
+			var raw_pos: Vector3 = src.track_get_key_value(hips_pos_track, k)
+			var scaled_pos := Vector3(
+				dst_hips_rest_pos.x if lock_xz else raw_pos.x * hips_scale,
+				raw_pos.y * hips_scale,
+				dst_hips_rest_pos.z if lock_xz else raw_pos.z * hips_scale
+			)
+			dst.track_insert_key(nt_p, kt, scaled_pos)
+
+	# 4. 叠加程序化 5 指握枪姿态（右手紧握枪把 + 食指微搭扳机，左手自然弯曲托护木）
+	if use_grip_fingers:
+		_add_cc_finger_grip_tracks(dst, skel, skel_prefix)
 
 	return dst
+
+
+## 为 CC_Base_* 5 指骨骼写入稳定的握枪旋转轨道（首尾关键帧定住整段持枪动画）
+func _add_cc_finger_grip_tracks(dst: Animation, skel: Skeleton3D, skel_prefix: String) -> void:
+	var end_t: float = maxf(0.05, dst.length)
+	for bname_var in CC_FINGER_GRIP_DEG.keys():
+		var bname: String = String(bname_var)
+		var b_idx: int = skel.find_bone(bname)
+		if b_idx < 0:
+			continue
+		var deg: Vector3 = CC_FINGER_GRIP_DEG[bname]
+		var rest_q: Quaternion = skel.get_bone_rest(b_idx).basis.get_rotation_quaternion()
+		var offset_q: Quaternion = Quaternion.from_euler(Vector3(deg_to_rad(deg.x), deg_to_rad(deg.y), deg_to_rad(deg.z)))
+		var grip_q: Quaternion = (rest_q * offset_q).normalized()
+
+		var nt: int = dst.add_track(Animation.TYPE_ROTATION_3D)
+		dst.track_set_path(nt, NodePath("%s:%s" % [skel_prefix, bname]))
+		dst.track_set_interpolation_type(nt, Animation.INTERPOLATION_LINEAR)
+		dst.track_insert_key(nt, 0.0, grip_q)
+		dst.track_insert_key(nt, end_t, grip_q)
+
+
+## 判断标准化后的 Mixamo 骨名是否属于手部五指（避免被原本张手的关键帧覆盖）
+func _is_finger_norm_key(norm_key: String) -> bool:
+	return "thumb" in norm_key or "index" in norm_key or "middle" in norm_key or "ring" in norm_key or "pinky" in norm_key
+
+
+## 根据 BONE_ALIASES 在当前骨架查找第一根匹配的骨骼索引
+func _find_alias_bone(skel: Skeleton3D, alias_key: String) -> int:
+	if skel == null or not BONE_ALIASES.has(alias_key):
+		return -1
+	for cand in BONE_ALIASES[alias_key]:
+		var idx: int = skel.find_bone(String(cand))
+		if idx >= 0:
+			return idx
+	return -1
 
 
 func _normalize_mixamo_bone_name(raw_name: String) -> String:

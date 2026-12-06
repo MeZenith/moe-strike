@@ -21,7 +21,8 @@ extends Node
 ##
 ## 对外主要信号：skin_changed(weapon_id, skin_id) / character_changed(character_id)
 ## 对外主要方法：equip_skin(), get_equipped_skin(), get_tracer_color(), get_kill_icon_texture()
-##               equip_character(), get_equipped_character(), pick_random_bot_loadout()
+##               equip_character(), get_equipped_character(), get_character_fp_arms_path()
+##               pick_random_bot_loadout()
 
 signal skin_changed(weapon_id: String, skin_id: String)
 ## 玩家切换自选角色时广播（大厅名片立绘、3D 展示台预览与 BOT 随机配装都监听它）
@@ -76,10 +77,12 @@ const V4_HS_SOUNDS: Array[String] = [
 ## - title:         角色定位标语（仓库卡片副标题）
 ## - description:   角色背景介绍（仓库卡片正文）
 ## - team_pref:     阵营偏好："blue" 蔚蓝 / "red" 樱花 / "any" 两队通用
-##                  （BOT 随机配装时会优先给偏好阵营的角色）
+##                  （仅作界面参考；BOT 随机配装时三位角色全员等概率出场，红蓝阵营由局内战术袖标区分）
 ## - portrait_path: 立绘 / 海报缩略图路径（缺失时界面自动降级为程序化占位头像）
-## - model_path:    角色专属 3D 模型路径（VRM 1.0）
+## - model_path:    角色专属 3D 模型路径（原创 1.80m AccuRIG 带 5 指骨骼角色 GLB，骨名 CC_Base_*）
 ##                  文件尚未产出时自动回退阵营 VRM（蓝方 blue_girl.vrm / 红方 red_girl.vrm）
+## - fp_arms_path:  该角色裁出的第一人称双臂 GLB（第一人称视角里露出的双手与前臂）
+##                  文件缺失时第一人称手臂会自动回退到通用/占位模型
 ## - accent_color:  角色主题色（名片描边、卡片点缀与 3D 展示台地标环）
 ## ------------------------------------------------------------------
 const CHARACTERS: Array[Dictionary] = [
@@ -90,7 +93,8 @@ const CHARACTERS: Array[Dictionary] = [
 		"description": "校园天台的常驻狙击手，冰蓝长发与雪纹制服。冷静到极致的枪法，最爱在护栏边擦拭枪身。",
 		"team_pref": "blue",
 		"portrait_path": "res://assets/decals/lingxue_mascot_3x4.png",
-		"model_path": "res://assets/characters/lingxue.vrm",
+		"model_path": "res://assets/characters/original/lingxue.glb",
+		"fp_arms_path": "res://assets/weapons/fp_arms/fp_lingxue.glb",
 		"accent_color": Color(0.55, 0.86, 1.0, 1.0),
 	},
 	{
@@ -100,7 +104,8 @@ const CHARACTERS: Array[Dictionary] = [
 		"description": "樱花小队的活力担当，把自动贩卖机当成补给站。枪法跳脱但从不掉链子，笑声能盖住整条街的风声。",
 		"team_pref": "red",
 		"portrait_path": "res://assets/decals/taonai_mascot_3x4.png",
-		"model_path": "res://assets/characters/taonai.vrm",
+		"model_path": "res://assets/characters/original/taonai.glb",
+		"fp_arms_path": "res://assets/weapons/fp_arms/fp_taonai.glb",
 		"accent_color": Color(1.0, 0.56, 0.76, 1.0),
 	},
 	{
@@ -110,7 +115,8 @@ const CHARACTERS: Array[Dictionary] = [
 		"description": "刚转学过来的神秘少女，两边阵营都能合拍。近战刀法凌厉，是队伍里最擅长绕后的人。",
 		"team_pref": "any",
 		"portrait_path": "res://assets/decals/qinglan_mascot_3x4.png",
-		"model_path": "res://assets/characters/qinglan.vrm",
+		"model_path": "res://assets/characters/original/qinglan.glb",
+		"fp_arms_path": "res://assets/weapons/fp_arms/fp_qinglan.glb",
 		"accent_color": Color(0.72, 0.94, 0.84, 1.0),
 	},
 ]
@@ -140,6 +146,9 @@ var _portrait_cache: Dictionary = {}
 
 ## 当前选中的自选角色编号（真人玩家进战场时随花名册同步给服务端）
 var _equipped_character_id: String = DEFAULT_CHARACTER_ID
+
+## BOT 角色抽取用的「洗牌轮转袋」（按阵营各存一份）：三位原创角色轮流出场，保证一局内三人都会同时登场
+var _bot_char_bags: Dictionary = {}
 
 
 func _init() -> void:
@@ -577,30 +586,30 @@ func get_character_model_path(character_id: String, team: int = 0) -> String:
 	return "res://assets/characters/blue_girl.vrm"
 
 
+## 解析角色该加载的第一人称双臂 GLB 路径（从原创角色裁出的肩/臂/5 指双手）
+## 文件存在就返回该路径，缺失或角色不存在时返回空字符串（由调用方优雅降级）
+func get_character_fp_arms_path(character_id: String) -> String:
+	var cfg: Dictionary = get_character(character_id)
+	if cfg.is_empty():
+		return ""
+	var arms_path: String = String(cfg.get("fp_arms_path", ""))
+	if arms_path.is_empty() or not _model_available(arms_path):
+		return ""
+	return arms_path
+
+
 ## 为 BOT 随机挑选一套「角色 + 武器皮肤」配装（供 NetworkManager 生成 BOT 时调用）
-## 规则：优先抽阵营偏好匹配的专属角色，再从该阵营可用的武器皮肤里随机挑一款
+## 角色规则：凌雪 / 桃奈 / 青岚 三位原创角色全员等概率轮流出场（用「洗牌轮转袋」抽取），
+##           不再按阵营偏好限制，保证每局 5v5 三位美少女都会同时出场；
+##           红蓝阵营由局内战术袖标区分，team 参数保留是为了接口兼容。
+## 武器规则：从可用皮肤里随机挑一款，权重沿用旧版手感：AK 55% / M4A1 30% / AWP 15%
 ## 返回字典：{"character_id": String, "skin_id": String, "weapon_id": String}
 func pick_random_bot_loadout(team: int) -> Dictionary:
-	var team_key: String = "red" if team == 1 else "blue"
-	var pool: Array[Dictionary] = []
-	var fallback_pool: Array[Dictionary] = []
-	for c in CHARACTERS:
-		var pref: String = String(c.get("team_pref", "any"))
-		if pref == team_key:
-			pool.append(c)
-		else:
-			fallback_pool.append(c)
-	if pool.is_empty():
-		pool = fallback_pool
-	if pool.is_empty():
-		pool = CHARACTERS
-
-	var picked_char: Dictionary = pool[randi() % pool.size()]
+	# 1. 角色：三位原创角色全员等概率抽取（洗牌轮转袋，保证一局内三人都会出场）
+	var picked_char: Dictionary = _pick_bot_character(team)
 	var character_id: String = String(picked_char.get("id", DEFAULT_CHARACTER_ID))
 
-	# 从本阵营常见武器的可用皮肤里随机挑一款（优先原创主线皮肤，本地 Mod 也算可用）
-	# 权重沿用旧版手感：AK 55% / M4A1 30% / AWP 15%
-	var weapon_pool: Array[String] = ["ak47", "m4a1", "awp"]
+	# 2. 武器：按 AK / M4A1 / AWP 的老手感权重抽一把
 	var roll: float = randf()
 	var weapon_id: String = "ak47"
 	if roll >= 0.85:
@@ -625,3 +634,25 @@ func pick_random_bot_loadout(team: int) -> Dictionary:
 		"skin_id": String(chosen.get("skin_id", weapon_id + "_default")),
 		"weapon_id": String(chosen.get("weapon_id", weapon_id)),
 	}
+
+
+## 从「洗牌轮转袋」里抽一位角色给 BOT（每个阵营各有一份袋子）：
+## 袋子抽空就重新洗满 3 位角色，保证任一阵营连续 3 个 BOT 都会覆盖凌雪/桃奈/青岚，
+## 这样 5v5 里三位美少女必定同时出场，而每个人被抽到的概率依然完全相等。
+func _pick_bot_character(team: int) -> Dictionary:
+	var key: int = 1 if team == 1 else 0
+	var bag: Array = _bot_char_bags.get(key, [])
+	if bag.is_empty():
+		var fresh_bag: Array[Dictionary] = []
+		for c in CHARACTERS:
+			fresh_bag.append(c)
+		# Fisher-Yates 洗牌：把顺序打乱后再依次发放
+		for i in range(fresh_bag.size() - 1, 0, -1):
+			var j: int = randi() % (i + 1)
+			var tmp: Dictionary = fresh_bag[i]
+			fresh_bag[i] = fresh_bag[j]
+			fresh_bag[j] = tmp
+		bag = fresh_bag
+	var picked: Dictionary = bag.pop_back()
+	_bot_char_bags[key] = bag
+	return picked

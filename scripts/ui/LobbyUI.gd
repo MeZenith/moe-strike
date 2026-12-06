@@ -337,36 +337,51 @@ func _refresh_avatar_portrait() -> void:
 	avatar_icon.texture = tex
 
 
-## 生成程序化角色剪影占位立绘（角色专属立绘尚未产出时使用，主题色随角色变化）
+## 生成抗锯齿半身剪影占位立绘（角色专属立绘尚未产出时使用，主题色随角色变化）
 func _make_placeholder_portrait(char_id: String) -> Texture2D:
 	if _placeholder_portraits.has(char_id):
 		return _placeholder_portraits[char_id]
 	var accent: Color = Color(0.55, 0.86, 1.0, 1.0)
 	if SkinDB != null:
 		accent = SkinDB.get_character_accent_color(char_id)
-	var w: int = 128
+	var w: int = 256
 	var h: int = 160
 	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
-	var deep := Color(0.10, 0.14, 0.24, 1.0)
-	var light_tint := accent.lerp(Color(1.0, 1.0, 1.0, 1.0), 0.55)
+	var deep := Color(0.11, 0.16, 0.27, 1.0)
+	var light_tint := accent.lerp(Color(1.0, 1.0, 1.0, 1.0), 0.65)
 	for y in range(h):
+		var ty: float = float(y) / float(h - 1)
 		for x in range(w):
-			# 竖向渐变底色（角色主题色 → 深午夜蓝）
-			var t: float = float(y) / float(h - 1)
-			img.set_pixel(x, y, accent.lerp(deep, 0.25 + t * 0.7))
-			# 头部圆球
-			var dx: float = float(x) - 64.0
-			var dy: float = float(y) - 52.0
-			var head_d: float = sqrt(dx * dx + dy * dy)
-			# 肩部椭圆
-			var sdx: float = float(x) - 64.0
-			var sdy: float = float(y) - 172.0
-			var body_d: float = sqrt((sdx * sdx) / (46.0 * 46.0) + (sdy * sdy) / (58.0 * 58.0))
-			if head_d < 23.0 or body_d < 1.0:
-				img.set_pixel(x, y, light_tint)
-			elif head_d < 26.0 or body_d < 1.10:
-				# 边缘柔和高光描边，让剪影不生硬
-				img.set_pixel(x, y, accent.lerp(Color(1.0, 1.0, 1.0, 1.0), 0.25))
+			# 斜向蓝档风渐变底色（避免低分辨率锯齿像素感）
+			var tx: float = float(x) / float(w - 1)
+			var base_col := accent.lerp(deep, clampf(0.32 + ty * 0.55 + (tx - 0.5) * 0.14, 0.0, 1.0))
+			var col := base_col
+			var cx: float = float(x) - 128.0
+			# 头部圆 + 柔边抗锯齿
+			var hd: float = sqrt(cx * cx + (float(y) - 56.0) * (float(y) - 56.0))
+			# 肩部与上身椭圆轮廓
+			var sx: float = cx / 46.0
+			var sy: float = (float(y) - 148.0) / 56.0
+			var bd: float = sqrt(sx * sx + sy * sy) * 46.0
+			# 双马尾/长发轮廓修饰（桃奈有双马尾弧、凌雪/青岚有披发）
+			var d_min: float = minf(hd - 24.0, bd - 46.0)
+			if char_id == "taonai":
+				var tw_l: float = sqrt((float(x) - 96.0) * (float(x) - 96.0) + (float(y) - 80.0) * (float(y) - 80.0)) - 13.0
+				var tw_r: float = sqrt((float(x) - 160.0) * (float(x) - 160.0) + (float(y) - 80.0) * (float(y) - 80.0)) - 13.0
+				d_min = minf(d_min, minf(tw_l, tw_r))
+			else:
+				var hair_b: float = sqrt((cx / 32.0) * (cx / 32.0) + ((float(y) - 86.0) / 42.0) * ((float(y) - 86.0) / 42.0)) * 32.0 - 32.0
+				d_min = minf(d_min, hair_b)
+
+			if d_min <= -1.5:
+				col = light_tint
+			elif d_min < 1.5:
+				var alpha: float = clampf((1.5 - d_min) / 3.0, 0.0, 1.0)
+				col = base_col.lerp(light_tint, alpha)
+			elif d_min < 5.0:
+				var rim: float = clampf(1.0 - (d_min - 1.5) / 3.5, 0.0, 1.0)
+				col = base_col.lerp(accent.lerp(Color.WHITE, 0.35), rim * 0.45)
+			img.set_pixel(x, y, col)
 	var tex := ImageTexture.create_from_image(img)
 	_placeholder_portraits[char_id] = tex
 	return tex
@@ -792,11 +807,14 @@ func _make_character_card(cfg: Dictionary) -> PanelContainer:
 	col.add_child(frame)
 
 	var portrait := TextureRect.new()
-	portrait.texture = SkinDB.get_character_portrait_texture(cid)
-	if portrait.texture == null:
+	var real_tex: Texture2D = SkinDB.get_character_portrait_texture(cid)
+	if real_tex != null:
+		portrait.texture = real_tex
+		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	else:
 		portrait.texture = _make_placeholder_portrait(cid)
+		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	frame.add_child(portrait)
 
 	# ---- 姓名 · 定位 ----

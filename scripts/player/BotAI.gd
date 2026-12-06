@@ -133,8 +133,40 @@ func step_bot(delta: float) -> Dictionary:
 		_state = BotState.PATROL
 		_process_patrol(delta, cmd)
 
+	# 4. 轻量友军/角色软分离排斥：避免多名 BOT 沿同一路点走成一团导致穿模重合
+	var sep_dir: Vector3 = _compute_separation_vector()
+	if sep_dir.length_squared() > 0.001:
+		var wish_v: Vector3 = cmd["wish_dir"]
+		cmd["wish_dir"] = (wish_v + sep_dir * 0.85).limit_length(1.0)
+
 	cmd["firing"] = _is_firing_anim
 	return cmd
+
+
+## 计算对附近存活角色（尤其同队 BOT）的水平软分离推力，防止扎堆穿模
+func _compute_separation_vector() -> Vector3:
+	if _player == null or GameManager == null:
+		return Vector3.ZERO
+	var push := Vector3.ZERO
+	var my_pos: Vector3 = _player.global_position
+	const MIN_SEP: float = 1.25
+	for pid in GameManager.player_nodes.keys():
+		var other := GameManager.player_nodes[pid] as Node3D
+		if other == null or other == _player or not is_instance_valid(other):
+			continue
+		if not other.get("is_alive"):
+			continue
+		var diff: Vector3 = my_pos - other.global_position
+		diff.y = 0.0
+		var dist: float = diff.length()
+		if dist > 0.01 and dist < MIN_SEP:
+			var weight: float = (MIN_SEP - dist) / MIN_SEP
+			push += (diff / dist) * weight
+		elif dist <= 0.01:
+			# 完全重合时按自身 peer_id 给出固定散开角
+			var ang: float = float(abs(_player.get("peer_id"))) * 1.17
+			push += Vector3(cos(ang), 0.0, sin(ang)) * 0.8
+	return push.limit_length(1.2)
 
 
 ## 巡逻推进状态：沿 Dust2 战术路点移动并朝前进方向平顺转头

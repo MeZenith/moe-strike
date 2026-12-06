@@ -20,8 +20,8 @@ const CAM_DRAWER_POS := Vector3(0.56, 1.24, 2.18)
 const CAM_DRAWER_LOOK := Vector3(0.54, 1.06, 0.04)
 
 # 全屏个人仓库机位（左侧 55% 为仓库网格，右侧 45% 留给 3D 人物与武器联动预览）
-const CAM_WAREHOUSE_POS := Vector3(-0.62, 1.18, 2.66)
-const CAM_WAREHOUSE_LOOK := Vector3(-0.62, 0.96, 0.0)
+const CAM_WAREHOUSE_POS := Vector3(-1.02, 1.16, 2.88)
+const CAM_WAREHOUSE_LOOK := Vector3(-1.02, 0.96, 0.0)
 
 const MAX_PARALLAX_YAW_DEG: float = 2.0     # 鼠标水平轻移最大 ±2° 丝滑镜头视差
 const MAX_PARALLAX_PITCH_DEG: float = 1.2   # 鼠标垂直轻移最大 ±1.2° 视差
@@ -108,14 +108,23 @@ func _process(delta: float) -> void:
 	camera.look_at(_cam_base_look, Vector3.UP)
 
 
-## 切换展示台上的蓝方/红方 VRM 美少女（循环 Mixamo 持枪待机 + 右手端当前武器，大厅不挂载头顶光环与袖标）
+## 切换展示台上的蓝方/红方角色（循环 Mixamo 持枪待机 + 右手端当前武器，大厅不挂载头顶光环与袖标）
+## 若大厅自选角色（_current_character_id）已有可用模型（原创 CC_Base 角色 GLB），
+## 就直接加载它，避免切换阵营或初始化时被回退的阵营 VRM 覆盖回旧模型。
 func set_preview_team(team: int) -> void:
 	_current_team = clampi(team, 0, 1)
 	if vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
 		# 大厅端枪待机：把右手枪械挂点沿局部 -X（世界下方）下移约 9.5cm 并前推 2.5cm、微压枪口，完整露脸且不蹭衣领！
 		if vrm_avatar.has_method("set_showcase_weapon_offset"):
 			vrm_avatar.set_showcase_weapon_offset(Vector3(-0.095, 0.015, 0.018), Vector3(0.0, 0.0, -13.0))
-		vrm_avatar.setup_avatar(_current_team, false, true, true)
+		# 1. 优先加载当前自选角色的专属模型（原创 CC_Base 角色 GLB），没有才走阵营默认模型
+		var char_model_path: String = ""
+		if SkinDB != null:
+			char_model_path = SkinDB.get_character_model_path(_current_character_id, _current_team)
+		if not char_model_path.is_empty() and _model_available(char_model_path):
+			vrm_avatar.setup_avatar(_current_team, false, true, true, char_model_path)
+		else:
+			vrm_avatar.setup_avatar(_current_team, false, true, true)
 		vrm_avatar.rotation.y = PI
 		if vrm_avatar.has_method("equip_third_person_weapon"):
 			vrm_avatar.equip_third_person_weapon(_current_weapon_id, true)
@@ -145,7 +154,7 @@ func rotate_preview_by_drag(delta_x: float) -> void:
 
 
 ## 大厅「个人仓库」切换自选角色后的展示台预览
-## 角色专属 VRM 存在时重新加载该模型；尚未产出专属模型时回退阵营 VRM，
+## 角色专属模型（原创 CC_Base 角色 GLB）存在时重新加载该模型；否则回退阵营 VRM，
 ## 同时把展示台地标环染成角色主题色，让「角色预览」有明确的视觉反馈
 func set_preview_character(character_id: String) -> void:
 	_current_character_id = character_id
@@ -155,12 +164,11 @@ func set_preview_character(character_id: String) -> void:
 	# 1. 地标环染色（角色预览的即时视觉反馈）
 	if _stage_ring_mat != null:
 		_stage_ring_mat.albedo_color = Color(accent.r, accent.g, accent.b, 0.32)
-	# 2. 专属角色模型存在时切换 VRM（否则保持阵营少女）
+	# 2. 专属角色模型存在时切换（否则保持阵营少女）
 	if SkinDB == null or vrm_avatar == null or not vrm_avatar.has_method("setup_avatar"):
 		return
-	var cfg: Dictionary = SkinDB.get_character(character_id)
-	var model_path: String = String(cfg.get("model_path", ""))
-	if model_path.is_empty() or not ResourceLoader.exists(model_path):
+	var model_path: String = SkinDB.get_character_model_path(character_id, _current_team)
+	if model_path.is_empty() or not _model_available(model_path):
 		return
 	vrm_avatar.setup_avatar(_current_team, false, true, true, model_path)
 	vrm_avatar.rotation.y = PI
@@ -168,6 +176,15 @@ func set_preview_character(character_id: String) -> void:
 		vrm_avatar.set_showcase_weapon_offset(Vector3(-0.095, 0.015, 0.018), Vector3(0.0, 0.0, -13.0))
 	if vrm_avatar.has_method("equip_third_person_weapon"):
 		vrm_avatar.equip_third_person_weapon(_current_weapon_id, true)
+
+
+## 判断模型文件是否真的可用（引擎已导入 或 磁盘上确实存在但尚未导入）
+func _model_available(path: String) -> bool:
+	if path.is_empty():
+		return false
+	if ResourceLoader.exists(path):
+		return true
+	return FileAccess.file_exists(path)
 
 
 func _on_skin_changed(weapon_id: String, _skin_id: String) -> void:
