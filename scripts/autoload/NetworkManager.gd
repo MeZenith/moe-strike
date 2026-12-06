@@ -11,6 +11,7 @@ const MAX_CLIENTS: int = 16
 const TEAM_BLUE: int = 0   # 蓝方 · 蔚蓝小队（保卫者/CT）
 const TEAM_RED: int = 1    # 红方 · 樱花小队（潜伏者/T）
 const BOT_ID_START: int = -101   # BOT 虚拟 ID 起点（严格为负数，与 ENet 真人 peer_id >= 1 永不冲突）
+const DEFAULT_CHARACTER_ID: String = "lingxue"   # 默认自选角色编号（与 SkinDB.DEFAULT_CHARACTER_ID 保持一致）
 
 ## 蔚蓝档案风 BOT 代号库（16 人满房 8v8 不重名）
 const BOT_NAMES: Array[String] = [
@@ -269,15 +270,19 @@ func sync_bots_to_match_config() -> void:
 			total_count -= 1
 			changed = true
 
-		# 若当前阵营人数不足，自动补足对应数量的 BOT（随机配发 AK47 / M4A1 / AWP）
+		# 若当前阵营人数不足，自动补足对应数量的 BOT（随机配发角色 + 武器皮肤）
 		while total_count < target_per_team:
 			var bot_id: int = _next_bot_id
 			_next_bot_id -= 1
 			var bot_name: String = _pick_unused_bot_name(team_id)
-			var roll: float = randf()
-			var bot_weapon: String = "ak47" if roll < 0.55 else ("m4a1" if roll < 0.85 else "awp")
+			# 由 SkinDB 随机分配该阵营的角色与武器皮肤（原创角色：凌雪 / 桃奈 / 青岚）
+			var loadout: Dictionary = {}
+			if SkinDB != null:
+				loadout = SkinDB.pick_random_bot_loadout(team_id)
 			var rec: Dictionary = _make_player_record(bot_id, bot_name, team_id, true)
-			rec["weapon_id"] = bot_weapon
+			rec["weapon_id"] = String(loadout.get("weapon_id", "ak47"))
+			rec["character_id"] = String(loadout.get("character_id", "lingxue"))
+			rec["skin_id"] = String(loadout.get("skin_id", ""))
 			players[bot_id] = rec
 			total_count += 1
 			changed = true
@@ -298,7 +303,16 @@ func _pick_unused_bot_name(team_id: int) -> String:
 	return "[BOT] 特工_%02d" % (randi() % 90 + 10)
 
 
+## 生成一条权威玩家花名册记录
+## 真人玩家：character_id / skin_id 取自 SkinDB 当前的自选角色与已装备武器皮肤
+## BOT 玩家：由调用方（sync_bots_to_match_config）用 SkinDB.pick_random_bot_loadout() 覆盖这两个字段
 func _make_player_record(peer_id: int, p_name: String, team: int, is_bot: bool = false) -> Dictionary:
+	# 真人玩家带上自己在大厅「个人仓库」里选中的角色与武器皮肤
+	var my_character_id: String = DEFAULT_CHARACTER_ID
+	var my_skin_id: String = ""
+	if SkinDB != null:
+		my_character_id = SkinDB.get_equipped_character_id()
+		my_skin_id = SkinDB.get_equipped_skin_id("ak47")
 	return {
 		"id": peer_id,
 		"name": p_name,
@@ -310,6 +324,8 @@ func _make_player_record(peer_id: int, p_name: String, team: int, is_bot: bool =
 		"hp": 100,
 		"armor": 100,
 		"weapon_id": "ak47",
+		"character_id": my_character_id,
+		"skin_id": my_skin_id,
 	}
 
 
@@ -340,8 +356,11 @@ func _on_connected_to_server() -> void:
 	print("[NetworkManager] 已连接到服务器，本机 peer_id = %d，发送注册信息..." % multiplayer.get_unique_id())
 	status_message.emit("连接成功！正在同步战局...")
 	connected_to_host.emit()
-	# 客户端连上后向服务端（ID=1）登记自己的昵称和阵营
-	server_register_player.rpc_id(1, local_player_name, local_team)
+	# 客户端连上后向服务端（ID=1）登记自己的昵称、阵营与自选角色
+	var local_char_id: String = DEFAULT_CHARACTER_ID
+	if SkinDB != null:
+		local_char_id = SkinDB.get_equipped_character_id()
+	server_register_player.rpc_id(1, local_player_name, local_team, local_char_id)
 
 
 func _on_connection_failed() -> void:
@@ -359,15 +378,21 @@ func _on_server_disconnected() -> void:
 
 
 ## [客户端 -> 服务端] 登记新玩家并让其直接加入当前战局
+## character_id：客户端在大厅「个人仓库」里自选的角色（凌雪 / 桃奈 / 青岚），服务端据此记录花名册
 @rpc("any_peer", "reliable")
-func server_register_player(player_name: String, team: int) -> void:
+func server_register_player(player_name: String, team: int, character_id: String = DEFAULT_CHARACTER_ID) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id()
 	var safe_team: int = clampi(team, TEAM_BLUE, TEAM_RED)
 	var safe_name: String = _sanitize_name(player_name)
-	players[sender_id] = _make_player_record(sender_id, safe_name, safe_team, false)
-	print("[NetworkManager] 玩家注册成功：[%d] %s（%s）" % [sender_id, safe_name, get_team_name(safe_team)])
+	var rec: Dictionary = _make_player_record(sender_id, safe_name, safe_team, false)
+	# 服务端优先采用客户端上报的自选角色（校验通过才写入，非法值退回默认角色）
+	var wanted_char: String = character_id
+	if SkinDB != null and SkinDB.has_character(wanted_char):
+		rec["character_id"] = wanted_char
+	players[sender_id] = rec
+	print("[NetworkManager] 玩家注册成功：[%d] %s（%s / 角色 %s）" % [sender_id, safe_name, get_team_name(safe_team), String(rec.get("character_id", DEFAULT_CHARACTER_ID))])
 
 	# 真人加入后自动平衡 BOT（替换同队多余 BOT），并把完整花名册广播给所有人
 	sync_bots_to_match_config()

@@ -2,23 +2,24 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://qhwijvwcfj7n"
-path="res://.godot/imported/ak47_Image_2.jpg-89888f39a3b6086e57585abfb88e91b7.ctex"
+uid="uid://2d0pxerhemq3"
+path.s3tc="res://.godot/imported/ak47_Image_0.png-fb5f1434e93af79a3cdc756418bfcad2.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 generator_parameters={
-"md5": "06227bbb89496c1a6b37d0e674b1c0c9"
+"md5": "997147a80a6ad0fb03d4d682a73a9af0"
 }
 
 [deps]
 
-source_file="res://assets/weapons/custom/ak47_Image_2.jpg"
-dest_files=["res://.godot/imported/ak47_Image_2.jpg-89888f39a3b6086e57585abfb88e91b7.ctex"]
+source_file="res://assets/weapons/original/ak47_Image_0.png"
+dest_files=["res://.godot/imported/ak47_Image_0.png-fb5f1434e93af79a3cdc756418bfcad2.s3tc.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=2
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -40,4 +41,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=1
+detect_3d/compress_to=0

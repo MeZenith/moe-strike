@@ -14,8 +14,9 @@ extends Node
 const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife"]
 
 # 资源根路径（集中写死，方便日后整体迁移）
-# 自制高精度二次元痛枪优先从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb）
-const CUSTOM_MODEL_ROOT := "res://assets/weapons/custom/"
+# 仓库内原创分件枪模从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb）
+# 说明：主线仓库保持 100% 原创资产，本地二创 Mod 统一放在 assets/mods_local/（.gitignore 隔离）
+const CUSTOM_MODEL_ROOT := "res://assets/weapons/original/"
 const MODEL_ROOT := "res://assets/cs16_local/models/weapons/"
 const AUDIO_WEAPON_ROOT := "res://assets/cs16_local/audio/weapons/"
 const AUDIO_PLAYER_ROOT := "res://assets/cs16_local/audio/player/"
@@ -328,6 +329,11 @@ func _ready() -> void:
 		for p in PLAYER_SOUNDS[id]:
 			if not ResourceLoader.exists(p):
 				missing.append("player_sound -> %s" % p)
+	# 仓库原创分件枪模（主线资产，缺失会让第一人称直接空枪，必须提示）
+	for wid in ["ak47", "m4a1", "awp"]:
+		var opath: String = CUSTOM_MODEL_ROOT + wid + ".glb"
+		if not model_file_exists(opath):
+			missing.append("original_model -> %s" % opath)
 	if missing.is_empty():
 		print("[WeaponDB] 全部武器/音效素材就绪，共 %d 把武器。" % WEAPONS.size())
 	else:
@@ -384,7 +390,7 @@ func resolve_viewmodel_path(id: String) -> String:
 		if not skin_path.is_empty():
 			return skin_path
 	var custom_path: String = CUSTOM_MODEL_ROOT + id + ".glb"
-	if ResourceLoader.exists(custom_path):
+	if model_file_exists(custom_path):
 		return custom_path
 	var w := get_weapon(id)
 	return String(w.get("v_model", ""))
@@ -394,7 +400,18 @@ func resolve_viewmodel_path(id: String) -> String:
 func has_custom_viewmodel(id: String) -> bool:
 	if SkinDB != null:
 		return SkinDB.is_equipped_custom_model(id)
-	return ResourceLoader.exists(CUSTOM_MODEL_ROOT + id + ".glb")
+	return model_file_exists(CUSTOM_MODEL_ROOT + id + ".glb")
+
+
+## 判断模型文件是否真的可用
+## 兼容两种情况：1) 引擎已导入（ResourceLoader 可取）2) 文件已放进目录但引擎尚未导入（磁盘上存在）
+## 这样刚拷贝进来的新 .glb 不用等编辑器重新导入也能立刻被加载使用
+func model_file_exists(path: String) -> bool:
+	if path.is_empty():
+		return false
+	if ResourceLoader.exists(path):
+		return true
+	return FileAccess.file_exists(path)
 
 
 # ------------------------------------------------------------------
@@ -441,6 +458,12 @@ func safe_load_scene(path: String) -> PackedScene:
 	if _scene_cache.has(path):
 		return _scene_cache[path]
 	if not ResourceLoader.exists(path):
+		# 兜底方案：文件确实躺在磁盘上但引擎还没导入（例如刚放进目录的新 .glb），
+		# 这时直接用 GLTFDocument 在运行时解析，绝不因为「没导入」而丢枪
+		var runtime_scene := _load_gltf_runtime(path)
+		if runtime_scene != null:
+			_scene_cache[path] = runtime_scene
+			return runtime_scene
 		push_warning("[WeaponDB] 场景/模型缺失，已跳过：%s" % path)
 		_scene_cache[path] = null
 		return null
@@ -451,6 +474,43 @@ func safe_load_scene(path: String) -> PackedScene:
 	push_warning("[WeaponDB] 资源加载失败（非 PackedScene）：%s" % path)
 	_scene_cache[path] = null
 	return null
+
+
+## 运行时直接解析 .glb / .gltf 并打包成 PackedScene 返回（用于引擎尚未导入的新模型文件）
+## 失败一律返回 null，调用方会走原有的「缺失降级」逻辑，绝不崩游戏
+func _load_gltf_runtime(path: String) -> PackedScene:
+	if not (path.ends_with(".glb") or path.ends_with(".gltf")):
+		return null
+	if not FileAccess.file_exists(path):
+		return null
+
+	var doc := GLTFDocument.new()
+	var state := GLTFState.new()
+	var abs_path := ProjectSettings.globalize_path(path)
+	if doc.append_from_file(abs_path, state) != OK:
+		push_warning("[WeaponDB] GLB 运行时解析失败：%s" % path)
+		return null
+
+	var root: Node = doc.generate_scene(state)
+	if root == null:
+		return null
+
+	# PackedScene.pack 要求每个子孙都挂好 owner（owner = 它的直接父节点），
+	# 这样打包后能 1:1 还原原始层级与相对变换，绝不会把枪模结构拍扁
+	_ensure_scene_owners(root)
+
+	var packed := PackedScene.new()
+	if packed.pack(root) != OK:
+		push_warning("[WeaponDB] GLB 运行时打包失败：%s" % path)
+		return null
+	return packed
+
+
+## 递归保证节点树里每个子孙都挂好 owner（打包 PackedScene 用）
+func _ensure_scene_owners(node: Node) -> void:
+	for child in node.get_children():
+		child.owner = node
+		_ensure_scene_owners(child)
 
 
 ## 安全加载任意资源（材质、贴图等通用入口）

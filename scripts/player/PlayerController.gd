@@ -6,15 +6,26 @@ extends CharacterBody3D
 ## - 4 把核心武器（AK47/M4A1/AWP/Knife）：连发后坐力与回弹、AWP 两段开镜/瞬镜、M4A1 消音器、切刀加速、樱花粉切皮
 ## - F 键彩蛋：奥特飞踢冲刺 + 请求服务端头部一击必杀判定
 ## - 多人网络状态同步（位置、俯仰/偏航角、当前武器、动作状态）与分区受击盒（Head/Chest/Limb）
+## - F3 开发者第三人称自由绕身观察视角（一键切换 / 鼠标绕身 / 滚轮调距离 / 边看边测动作）
 
 signal hud_state_changed(state: Dictionary)
 signal weapon_fired(weapon_id: String)
 
-const STAND_HEIGHT: float = 1.70
-const CROUCH_HEIGHT: float = 1.15
-const STAND_EYE_Y: float = 1.52
-const CROUCH_EYE_Y: float = 1.00
+# === 角色体型基准（1.80m 标准角色）===
+# 站立：胶囊高 1.80m，眼高 1.62m；下蹲：胶囊高 1.18m，眼高 1.06m
+const STAND_HEIGHT: float = 1.80
+const CROUCH_HEIGHT: float = 1.18
+const STAND_EYE_Y: float = 1.62
+const CROUCH_EYE_Y: float = 1.06
 const SYNC_INTERVAL: float = 0.05   # 20Hz 状态同步，顺滑且省带宽
+
+# === F3 第三人称自由绕身观察模式的常量 ===
+const TP_MIN_DISTANCE: float = 1.1    # 最近的绕身观察距离（贴脸看握枪细节）
+const TP_MAX_DISTANCE: float = 5.5    # 最远的绕身观察距离（看全身动作）
+const TP_DEFAULT_DISTANCE: float = 2.6  # 切入 F3 时的默认距离
+const TP_PIVOT_HEIGHT: float = 1.28   # 绕身旋转中心高度（胸口，能同时看到头、手与枪）
+const TP_MIN_PITCH: float = -1.22     # 约 -70°（从下往上看脚部/蹲姿）
+const TP_MAX_PITCH: float = 1.13      # 约 +65°（从上往下看头顶）
 
 @onready var body_col: CollisionShape3D = $BodyCollider
 @onready var head_pivot: Node3D = $HeadPivot
@@ -49,6 +60,12 @@ var pitch: float = 0.0
 var kick_cooldown_left: float = 0.0
 var current_spread_px: float = 8.0
 
+# === F3 第三人称自由绕身观察模式 ===
+var _is_third_person: bool = false   # 是否处于第三人称观察（开发者调试视角）
+var _tp_orbit_yaw: float = 0.0      # 绕身相机的水平环绕角（世界朝向，鼠标控制）
+var _tp_orbit_pitch: float = -0.18  # 绕身相机的俯仰角（鼠标控制）
+var _tp_distance: float = TP_DEFAULT_DISTANCE  # 绕身相机与角色的距离（滚轮控制）
+
 var _movement := GoldSrcMovement.new()
 var _is_crouching: bool = false
 var _fire_cd: float = 0.0
@@ -71,6 +88,13 @@ var _net_vel: Vector3 = Vector3.ZERO
 var _net_crouching: bool = false
 var _net_on_floor: bool = true
 
+# === 打击感四件套：击杀微震与命中确认音 ===
+var _hit_audio: AudioStreamPlayer = null   # 独立的 2D 命中/爆头确认音（HitFeedback 总线，不再和 3D 脚步音混用）
+var _cam_fov_base: float = 75.0            # 相机 FOV 基准值（击杀微收偏移单独叠加，互不干扰）
+var _kill_shake_timer: float = 0.0         # 击杀 0.04s 极微镜头顿挫剩余时间
+var _kill_shake_dur: float = 0.04          # 击杀微震总时长（固定 0.04s，绝不冻结联机时间缩放）
+var _kill_fov_offset: float = 0.0          # 击杀瞬间 FOV 微收量（-1.4° 起手，迅速回弹）
+
 
 func _ready() -> void:
 	collision_layer = 2   # Layer 2: PlayerBody
@@ -78,6 +102,20 @@ func _ready() -> void:
 
 	# 监听伤害反馈（本地玩家播放爆头叮咚/受击声）
 	GameManager.damage_feedback_received.connect(_on_damage_feedback)
+	# 监听击杀播报：本机击杀敌方时触发 0.04s 极微镜头顿挫震动
+	GameManager.kill_feed_received.connect(_on_kill_feed_received)
+
+	# 脚步等 3D 音效统一挂到 SFX 总线（枪声/换弹/脚步同一混音层）
+	if SettingsManager != null:
+		SettingsManager.assign_bus(footstep_audio, "SFX")
+
+	# 独立的 2D 命中确认音播放器（立体声直出，不受 3D 距离衰减），走 HitFeedback 总线
+	_hit_audio = AudioStreamPlayer.new()
+	_hit_audio.name = "HitAudio"
+	_hit_audio.volume_db = -2.0
+	if SettingsManager != null:
+		SettingsManager.assign_bus(_hit_audio, "HitFeedback")
+	add_child(_hit_audio)
 
 
 ## 由 GameManager 生成玩家时调用，初始化身份、受击盒、VRM 角色与本地摄像机
@@ -110,14 +148,21 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		infinite_ammo = NetworkManager.is_training_range
 		if infinite_ammo:
 			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0}
+		# 初始化相机 FOV 基准值（击杀顿挫的 FOV 微收叠加在它之上）
+		_cam_fov_base = SettingsManager.fov if SettingsManager != null else 75.0
+		camera.fov = _cam_fov_base
 		_equip_weapon("ak47", false)
 		_emit_hud_state()
 
-	# 初始化第三人称 VRM 美少女与右手端枪挂点（本地玩家仅投射阴影防穿模；BOT/远端可见端枪）
+	# 初始化第三人称 VRM 美少女与右手端枪挂点（优先读取角色装扮专属模型，不存在时自动回退红/蓝 VRM）
 	if not NetworkManager.is_headless_mode() and vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
-		vrm_avatar.setup_avatar(team, local_ctrl, true)
+		var char_id: String = String(info.get("character_id", ""))
+		var char_model: String = ""
+		if SkinDB != null and not char_id.is_empty():
+			char_model = String(SkinDB.get_character(char_id).get("model_path", ""))
+		vrm_avatar.setup_avatar(team, local_ctrl, true, false, char_model)
 		if not local_ctrl and vrm_avatar.has_method("equip_third_person_weapon"):
-			# BOT 使用轻量原版 p_model 节省 8v8 显存，玩家本人保留高精度痛枪
+			# BOT 使用轻量仓库原创枪模节省 8v8 显存，玩家本人保留高精度皮肤
 			vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
 
 	# 仅在服务端为 BOT 挂载 BotAI 战术大脑
@@ -141,14 +186,39 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_local_player() or not is_alive:
 		return
 
+	# F3 开发者热键：一键切换「第一人称 / 第三人称自由绕身观察」
+	# 直接检测物理键位 F3（局内对局与靶场训练通用），仅在鼠标被捕获（未暂停）时响应
+	if event is InputEventKey:
+		var key_ev := event as InputEventKey
+		if key_ev.pressed and not key_ev.echo and key_ev.keycode == KEY_F3 \
+				and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			_toggle_third_person_debug()
+			get_viewport().set_input_as_handled()
+			return
+
 	# 鼠标视角控制（实时读取 SettingsManager 灵敏度与开镜倍率）
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var sens: float = SettingsManager.get_mouse_rad_per_px(scope_level) if SettingsManager != null else 0.0022
 		var motion := event as InputEventMouseMotion
-		yaw -= motion.relative.x * sens
-		pitch = clampf(pitch - motion.relative.y * sens, deg_to_rad(-88.0), deg_to_rad(88.0))
-		rotation.y = yaw
-		head_pivot.rotation.x = pitch
+		if _is_third_person:
+			# 第三人称观察：鼠标只旋转「绕身相机」，绝不改变角色自身朝向，
+			# 这样开发者可以绕到正面/侧面/背面，检视握枪、换弹、下蹲、跳跃等动作表现
+			_tp_orbit_yaw -= motion.relative.x * sens
+			_tp_orbit_pitch = clampf(_tp_orbit_pitch - motion.relative.y * sens, TP_MIN_PITCH, TP_MAX_PITCH)
+		else:
+			yaw -= motion.relative.x * sens
+			pitch = clampf(pitch - motion.relative.y * sens, deg_to_rad(-88.0), deg_to_rad(88.0))
+			rotation.y = yaw
+			head_pivot.rotation.x = pitch
+
+	# 第三人称观察：滚轮实时调节绕身观察距离（拉近看细节 / 拉远看全身）
+	if _is_third_person and event is InputEventMouseButton:
+		var wheel := event as InputEventMouseButton
+		if wheel.pressed:
+			if wheel.button_index == MOUSE_BUTTON_WHEEL_UP:
+				_tp_distance = clampf(_tp_distance - 0.25, TP_MIN_DISTANCE, TP_MAX_DISTANCE)
+			elif wheel.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+				_tp_distance = clampf(_tp_distance + 0.25, TP_MIN_DISTANCE, TP_MAX_DISTANCE)
 
 	# 切枪快捷键 1/2/3/4/Q
 	if event.is_action_pressed("weapon_1"):
@@ -178,6 +248,80 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 		# E 键奥特飞踢彩蛋（爆头一击必杀）
 		_try_flying_kick()
+
+
+## ==============================================================================
+## F3 开发者第三人称自由绕身观察模式
+## 设计目标：切换后可以绕着角色前后左右转，用鼠标观察握枪、换弹、下蹲、跳跃等动作表现，
+##          同时 WASD / 跳跃 / 下蹲 / 换弹 / 切枪 / 开火 / 飞踢全部照常响应，方便边看边测。
+## ==============================================================================
+
+## F3 一键切换：进入 / 退出第三人称自由绕身观察
+func _toggle_third_person_debug() -> void:
+	_is_third_person = not _is_third_person
+	if _is_third_person:
+		_enter_third_person_debug()
+	else:
+		_exit_third_person_debug()
+	_emit_hud_state()
+
+
+## 进入第三人称观察：给一个「斜前方」的环绕角，方便直接看到人物正面握枪与各种动作细节
+func _enter_third_person_debug() -> void:
+	_tp_orbit_yaw = yaw + PI * 0.78   # 偏 140°，正好落在角色的斜前方
+	_tp_orbit_pitch = -0.18           # 略微俯视，观察手部与枪身更清楚
+	_tp_distance = TP_DEFAULT_DISTANCE
+	# 关掉第一人称枪模与开镜遮罩，避免和第三人称角色叠在一起穿模
+	scope_level = 0
+	view_model.visible = false
+	# 让第三人称角色本体恢复正常显示，并自动装配手中的武器
+	if vrm_avatar != null and vrm_avatar.has_method("set_third_person_debug_mode"):
+		vrm_avatar.set_third_person_debug_mode(true, current_weapon_id)
+
+
+## 退出第三人称观察：相机归位到头部枢轴，恢复第一人称枪模与「仅投射阴影」的防穿模状态
+func _exit_third_person_debug() -> void:
+	camera.position = Vector3.ZERO
+	camera.rotation = Vector3.ZERO
+	view_model.visible = true
+	if vrm_avatar != null and vrm_avatar.has_method("set_third_person_debug_mode"):
+		vrm_avatar.set_third_person_debug_mode(false)
+
+
+## 每帧刷新绕身相机：绕角色胸口旋转 + Layer 1 防穿墙拉近
+func _update_third_person_camera() -> void:
+	# 旋转中心：角色胸口高度（比眼高略低，能同时看到头、手和整把枪）
+	var pivot: Vector3 = global_position + Vector3(0.0, TP_PIVOT_HEIGHT, 0.0)
+	# 由轨道角算出「从相机指向旋转中心」的单位向量
+	var cp: float = cos(_tp_orbit_pitch)
+	var to_center: Vector3 = Vector3(-sin(_tp_orbit_yaw) * cp, sin(_tp_orbit_pitch), -cos(_tp_orbit_yaw) * cp).normalized()
+	var desired_pos: Vector3 = pivot - to_center * _tp_distance
+
+	# Layer 1（World）防穿墙：相机臂撞到墙就自动把相机拉到墙前
+	var space := get_world_3d().direct_space_state
+	if space != null:
+		var query := PhysicsRayQueryParameters3D.create(pivot, desired_pos, 1)
+		query.collide_with_areas = false
+		var hit: Dictionary = space.intersect_ray(query)
+		if not hit.is_empty():
+			var hit_pos: Vector3 = hit["position"]
+			var arm_len: float = (hit_pos - pivot).length()
+			desired_pos = pivot + (hit_pos - pivot).normalized() * maxf(0.15, arm_len - 0.12)
+
+	# 直接写全局变换：相机始终正对角色胸口（-Z 轴指向旋转中心）
+	var look_basis: Basis = Basis.looking_at(to_center, Vector3.UP)
+	camera.global_transform = Transform3D(look_basis, desired_pos)
+
+
+## 当前瞄准基准（Transform3D）
+## 第一人称：相机位姿；第三人称观察：角色自身眼位与朝向
+## （绕到角色正面时若用相机朝向开火，射线会打在角色自己身上，所以观察模式一律用角色朝向）
+func _get_aim_transform() -> Transform3D:
+	if not _is_third_person:
+		return camera.global_transform
+	var eye_pos: Vector3 = global_position + Vector3(0.0, head_pivot.position.y, 0.0)
+	var fwd: Vector3 = -global_transform.basis.z
+	return Transform3D(Basis.looking_at(fwd, Vector3.UP), eye_pos)
 
 
 func _physics_process(delta: float) -> void:
@@ -303,7 +447,22 @@ func _process_local_player(delta: float) -> void:
 	# 相机 FOV（常态实时跟随 SettingsManager.fov，AWM 开镜仍切 40° / 15°）
 	var base_fov: float = SettingsManager.fov if SettingsManager != null else 75.0
 	var target_fov: float = 15.0 if scope_level == 2 else (40.0 if scope_level == 1 else base_fov)
-	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 18.0))
+	_cam_fov_base = lerpf(_cam_fov_base, target_fov, minf(1.0, delta * 18.0))
+	# 击杀瞬间的 FOV 微收（-1.4°）叠加在基准值之上并迅速回弹，形成干脆的顿挫感
+	_kill_fov_offset = lerpf(_kill_fov_offset, 0.0, minf(1.0, delta * 22.0))
+	camera.fov = clampf(_cam_fov_base - _kill_fov_offset, 1.0, 179.0)
+
+	# 击杀 0.04s 极微镜头顿挫震动：只做取景偏移，不改变相机世界坐标与射线原点，联机判定绝对公平
+	if _kill_shake_timer > 0.0:
+		_kill_shake_timer = maxf(0.0, _kill_shake_timer - delta)
+		var k: float = _kill_shake_timer / maxf(0.001, _kill_shake_dur)   # 1 → 0 线性衰减
+		var amp: float = 0.006 * k
+		camera.h_offset = randf_range(-amp, amp)
+		camera.v_offset = randf_range(-amp, amp)
+	elif camera.h_offset != 0.0 or camera.v_offset != 0.0:
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
+
 	head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
 
 	# 动态准星扩散像素估算（直观反映真实 CS1.6 精度：静止紧缩、蹲姿更紧、跑动与第 4 发后张开）
@@ -317,9 +476,14 @@ func _process_local_player(delta: float) -> void:
 
 	# 驱动第一人称枪模摆动与第三人称 VRM 动画
 	if view_model.has_method("update_sway"):
-		view_model.visible = (scope_level == 0)
+		# 第三人称观察模式下第一人称枪模整体隐藏（改看角色手里的实体枪）
+		view_model.visible = (scope_level == 0) and not _is_third_person
 		view_model.update_sway(horiz_speed, is_on_floor(), delta)
 	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, want_fire)
+
+	# 第三人称观察：每帧刷新绕身相机（环绕角度 / 距离 / 防穿墙拉近）
+	if _is_third_person:
+		_update_third_person_camera()
 
 	# 定时同步状态（客户端统一只发给服务端 1 转发，彻底消除 3 人以上重复发包抖动）
 	_sync_accum += delta
@@ -373,6 +537,9 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 
 	if view_model.has_method("equip_weapon"):
 		view_model.equip_weapon(weapon_id, is_silenced)
+	# 第三人称观察模式下同步换枪：让绕身观察时角色手里的枪也跟着换
+	if _is_third_person and vrm_avatar != null and vrm_avatar.has_method("equip_third_person_weapon"):
+		vrm_avatar.equip_third_person_weapon(weapon_id, true)
 	if sync_net and multiplayer.multiplayer_peer != null:
 		_send_local_state_sync()
 	_emit_hud_state()
@@ -396,8 +563,10 @@ func _execute_primary_fire() -> void:
 
 	# 【关键修复】先用当前的 _spray_count 计算本次弹道方向，开火后再 +1，彻底杜绝首发误吃连发惩罚！
 	var shot_index: int = _spray_count
-	var shoot_dir: Vector3 = _calc_spread_direction(w, shot_index)
-	var origin: Vector3 = camera.global_position
+	# 开火基准：第一人称用相机位姿；第三人称观察用角色自身眼位与朝向
+	var aim: Transform3D = _get_aim_transform()
+	var shoot_dir: Vector3 = _calc_spread_direction(w, shot_index, aim.basis)
+	var origin: Vector3 = aim.origin
 
 	# 开火后再递增连发计数，并重置恢复计时器（停火超过射速间隔 + 0.16s 后快速回零）
 	_spray_count = mini(_spray_count + 1, 29)
@@ -459,15 +628,18 @@ func _handle_alt_fire() -> void:
 		_fire_cd = 0.90
 		if view_model.has_method("play_fire"):
 			view_model.play_fire(true)
-		GameManager.server_request_fire.rpc_id(1, camera.global_position, -camera.global_transform.basis.z, "knife", true, false)
+		var knife_aim: Transform3D = _get_aim_transform()
+		GameManager.server_request_fire.rpc_id(1, knife_aim.origin, -knife_aim.basis.z, "knife", true, false)
 
 
 ## 计算真实 CS 1.6 弹道与散布方向：
 ## 1. 静止/急停首发 0 连发惩罚（AK 0.16° / M4 0.12°，35m 指哪打哪稳中头）
 ## 2. 蹲姿静止散布额外 × 0.65，蹲姿连发压枪曲线幅度 × 0.78
 ## 3. 前 3 发极低散布适合短点爆头；第 4 发起按武器经典上扬+左右压枪曲线落点，拒绝全屏随机乱飞
-func _calc_spread_direction(w: Dictionary, shot_index: int = 0) -> Vector3:
-	var forward: Vector3 = -camera.global_transform.basis.z
+## aim_basis：开火基准朝向（第一人称=相机，第三人称观察=角色自身朝向），保证观察模式也不会打到自己
+func _calc_spread_direction(w: Dictionary, shot_index: int = 0, aim_basis: Basis = Basis.IDENTITY) -> Vector3:
+	var basis_aim: Basis = aim_basis if aim_basis != Basis.IDENTITY else camera.global_transform.basis
+	var forward: Vector3 = -basis_aim.z
 	if String(w.get("category", "")) == "melee":
 		return forward.normalized()
 
@@ -517,7 +689,7 @@ func _calc_spread_direction(w: Dictionary, shot_index: int = 0) -> Vector3:
 	var total_x_rad := deg_to_rad(pattern_x_deg) + cos(angle) * radius
 	var total_y_rad := deg_to_rad(pattern_y_deg) + sin(angle) * radius
 
-	var basis_cam := camera.global_transform.basis
+	var basis_cam := basis_aim
 	var offset: Vector3 = basis_cam.x * tan(total_x_rad) + basis_cam.y * tan(total_y_rad)
 	return (forward + offset).normalized()
 
@@ -595,14 +767,15 @@ func _try_flying_kick() -> void:
 	scope_level = 0
 	is_reloading = false
 
-	# 赋予向前上方飞扑初速度
-	var fwd: Vector3 = -camera.global_transform.basis.z
+	# 赋予向前上方飞扑初速度（第三人称观察时用角色自身朝向飞扑）
+	var aim_xf: Transform3D = _get_aim_transform()
+	var fwd: Vector3 = -aim_xf.basis.z
 	var dash_dir := Vector3(fwd.x, 0.0, fwd.z).normalized()
 	velocity = dash_dir * float(cfg["dash_speed"]) + Vector3(0.0, 4.2, 0.0)
 
 	# 广播给所有人播放超燃奥特飞踢动作，并向服务端请求权威头部秒杀判定
 	rpc_play_remote_action.rpc("flying_kick")
-	GameManager.server_request_flying_kick.rpc_id(1, camera.global_position, fwd)
+	GameManager.server_request_flying_kick.rpc_id(1, aim_xf.origin, fwd)
 	_play_player_sound("jump")
 	_emit_hud_state()
 
@@ -616,16 +789,49 @@ func _update_vrm_anim(vel: Vector3, on_floor: bool, crouching: bool, firing: boo
 
 
 func _play_player_sound(key: String) -> void:
-	if NetworkManager.is_headless_mode() or footstep_audio == null:
+	if NetworkManager.is_headless_mode():
 		return
 	var arr: Array = WeaponDB.PLAYER_SOUNDS.get(key, [])
 	var s := WeaponDB.safe_load_audio_variant(arr)
-	if s != null:
-		var is_hit_snd := (key == "headshot" or key == "body_hit")
+	if s == null:
+		return
+
+	# 命中 / 爆头确认音：走独立的 2D 播放器（HitFeedback 总线），彻底与 3D 脚步音分离
+	var is_hit_snd := (key == "headshot" or key == "body_hit")
+	if is_hit_snd and _hit_audio != null:
+		var base_db: float = -1.0 if key == "headshot" else -3.0
 		if SettingsManager != null:
-			footstep_audio.volume_db = SettingsManager.get_hit_db(-1.0) if is_hit_snd else SettingsManager.get_sfx_db(-4.0)
-		footstep_audio.stream = s
-		footstep_audio.play()
+			base_db = SettingsManager.get_hit_db(base_db)
+		_hit_audio.stream = s
+		_hit_audio.volume_db = base_db
+		_hit_audio.play()
+		return
+
+	# 其余 3D 音效（脚步 / 跳跃 / 痛苦 / 死亡）走脚部播放器（SFX 总线）
+	if footstep_audio == null:
+		return
+	footstep_audio.stream = s
+	footstep_audio.volume_db = SettingsManager.get_sfx_db(-4.0) if SettingsManager != null else -4.0
+	footstep_audio.play()
+
+
+## 击杀播报回调：本机玩家击杀敌方目标时触发 0.04s 极微镜头顿挫震动
+func _on_kill_feed_received(entry: Dictionary) -> void:
+	var my_id: int = multiplayer.get_unique_id()
+	if int(entry.get("killer_id", -1)) != my_id:
+		return
+	if int(entry.get("victim_id", -1)) == my_id:
+		return   # 自杀不触发顿挫
+	if not is_local_player():
+		return
+	_trigger_kill_shake()
+
+
+## 触发击杀顿挫：0.04s 极微取景震动 + FOV 瞬时收 1.4° 后迅速回弹
+## 注意：只做视觉微震，绝不使用 Engine.time_scale，绝不冻结联机时间缩放
+func _trigger_kill_shake() -> void:
+	_kill_shake_timer = _kill_shake_dur
+	_kill_fov_offset = 1.4
 
 
 func _on_damage_feedback(data: Dictionary) -> void:
@@ -640,6 +846,11 @@ func _on_damage_feedback(data: Dictionary) -> void:
 		elif victim_id == peer_id:
 			vrm_avatar.trigger_expression("surprised", 1.2)
 
+	# 敌方受击身体短暂高亮闪烁：被打中的人白闪一下，爆头时叠加樱粉高亮（远端玩家也能看到）
+	# 本机第一人称玩家没有可见身体，跳过以免多余开销
+	if victim_id == peer_id and not is_local_player() and vrm_avatar != null and vrm_avatar.has_method("trigger_hit_flash"):
+		vrm_avatar.trigger_hit_flash(is_hs)
+
 	if not is_local_player():
 		return
 	var my_id: int = multiplayer.get_unique_id()
@@ -652,6 +863,9 @@ func _on_damage_feedback(data: Dictionary) -> void:
 
 ## 供 ImpactFx 获取本地玩家第一人称右下枪口的世界坐标
 func get_muzzle_world_position() -> Vector3:
+	# 第三人称观察模式：第一人称枪模被隐藏，枪口闪光改用角色自身眼位（手中枪的实际枪口位置近似）
+	if _is_third_person:
+		return _get_aim_transform().origin
 	if view_model != null and view_model.has_method("get_muzzle_world_position"):
 		return view_model.get_muzzle_world_position()
 	return camera.global_position if camera != null else global_position
@@ -699,7 +913,7 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	hitbox_limb.monitorable = true
 
 	if is_local_player():
-		view_model.visible = true
+		view_model.visible = not _is_third_person
 		_equip_weapon(current_weapon_id, false)
 		_emit_hud_state()
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
@@ -732,6 +946,7 @@ func _emit_hud_state() -> void:
 		"kick_max_cd": float(WeaponDB.FLYING_KICK["cooldown"]),
 		"spread": current_spread_px,
 		"respawn_left": _respawn_left,
+		"third_person": _is_third_person,
 	})
 
 

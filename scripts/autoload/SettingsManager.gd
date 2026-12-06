@@ -11,6 +11,11 @@ signal settings_changed
 const SETTINGS_PATH: String = "user://settings.cfg"
 const BASE_MOUSE_RAD: float = 0.0022   # 灵敏度 = 1.0 时每像素对应的弧度
 
+# === 混音总线基线（对应 default_bus_layout.tres，音量设置在此基础上再整体缩放）===
+const BUS_SFX_BASE_DB: float = -5.0    # 枪声/换弹/脚步总线基线：压低 5 dB，连续开火不吵
+const BUS_HIT_BASE_DB: float = 4.0     # 命中确认与 V4 破冰击杀音总线基线：抬高 4 dB，脆响炸耳
+const BUS_UI_BASE_DB: float = 0.0      # 界面提示音总线基线：与主音量一致
+
 const CROSSHAIR_COLORS: Array[Dictionary] = [
 	{"name": "经典亮绿", "color": Color(0.18, 1.0, 0.38, 0.98)},
 	{"name": "战术明黄", "color": Color(1.0, 0.90, 0.20, 0.98)},
@@ -179,15 +184,21 @@ func reset_defaults() -> void:
 	save_settings()
 
 
-## 立即把窗口模式、分辨率、VSync、帧率上限与主总线音量应用到引擎
+## 立即把窗口模式、分辨率、VSync、帧率上限与各音频总线音量应用到引擎
 func apply_video_and_audio() -> void:
-	# 1. 主音频总线音量
+	# 1. 主音频总线音量（玩家设置的总音量只作用在 Master 上）
 	var master_idx: int = AudioServer.get_bus_index("Master")
 	if master_idx >= 0:
 		AudioServer.set_bus_mute(master_idx, master_volume <= 0.005)
 		AudioServer.set_bus_volume_db(master_idx, linear_to_db(maxf(master_volume, 0.001)))
 
-	# 2. 无头服务端模式跳过窗口/显示操作
+	# 2. 分层混音总线：音量设置统一写进总线，避免每个播放器重复叠加衰减
+	#    SFX 基线 -5 dB（枪声/换弹/脚步）、HitFeedback 基线 +4 dB（命中与破冰击杀音）、UI 基线 0 dB
+	_apply_bus_volume("SFX", sfx_volume, BUS_SFX_BASE_DB)
+	_apply_bus_volume("HitFeedback", hit_volume, BUS_HIT_BASE_DB)
+	_apply_bus_volume("UI", ui_volume, BUS_UI_BASE_DB)
+
+	# 3. 无头服务端模式跳过窗口/显示操作
 	if DisplayServer.get_name() == "headless":
 		return
 
@@ -206,6 +217,24 @@ func apply_video_and_audio() -> void:
 		_:
 			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+## 把某条混音总线的音量写入引擎（总线缺失时安全跳过，绝不报错）
+## linear_vol: 玩家在设置里拖动的 0.0~1.0 线性音量；base_db: 该总线的固定基线 dB
+func _apply_bus_volume(bus_name: String, linear_vol: float, base_db: float) -> void:
+	var idx: int = AudioServer.get_bus_index(bus_name)
+	if idx < 0:
+		return   # 总线尚未加载（例如极早期启动或无头模式），安全跳过
+	AudioServer.set_bus_mute(idx, linear_vol <= 0.005)
+	AudioServer.set_bus_volume_db(idx, base_db + linear_to_db(maxf(linear_vol, 0.001)))
+
+
+## 安全地把音频播放器挂到指定混音总线（总线不存在时优雅降级到 Master，绝不崩溃）
+func assign_bus(player: Node, bus_name: String) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	if AudioServer.get_bus_index(bus_name) >= 0:
+		player.set("bus", bus_name)
 
 
 ## 显式应用分辨率（由设置面板切换分辨率下拉时调用）
@@ -239,15 +268,15 @@ func apply_crosshair_preset(idx: int) -> void:
 	save_settings()
 
 
-## 按设置比例折算枪械/战斗音效 dB 值
+## 枪械/战斗音效播放器的基础 dB 值
+## 注意：玩家的「音效音量」已由 SFX 总线统一承载，这里只返回播放器自身的基础微调，
+##       避免总线与播放器两层重复叠加衰减导致声音听不见。
 func get_sfx_db(base_db: float = -4.0) -> float:
-	if sfx_volume <= 0.005:
-		return -80.0
-	return base_db + linear_to_db(sfx_volume)
+	return base_db
 
 
-## 按设置比例折算爆头/受击反馈提示音 dB 值
+## 爆头/受击反馈提示音播放器的基础 dB 值
+## 注意：玩家的「命中音量」已由 HitFeedback 总线统一承载，此处不再重复叠加。
 func get_hit_db(base_db: float = -2.0) -> float:
-	if hit_volume <= 0.005:
-		return -80.0
-	return base_db + linear_to_db(hit_volume)
+	return base_db
+

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://b7hnsmycstggm"
-path="res://.godot/imported/ak47.glb-f131c18fc8e82c155bc27ee4165aac73.scn"
+uid="uid://d4n0jmb8mni33"
+path="res://.godot/imported/awp.glb-c48b7c3d4130f267163cd8e7331f3465.scn"
 
 [deps]
 
-source_file="res://assets/weapons/custom/ak47.glb"
-dest_files=["res://.godot/imported/ak47.glb-f131c18fc8e82c155bc27ee4165aac73.scn"]
+source_file="res://assets/weapons/original/awp.glb"
+dest_files=["res://.godot/imported/awp.glb-c48b7c3d4130f267163cd8e7331f3465.scn"]
 
 [params]
 

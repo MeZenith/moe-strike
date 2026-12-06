@@ -5,9 +5,10 @@
 
 ## 1. 引擎与规范
 - **引擎**：`D:\Godot\Godot_v4.7.2-stable_win64_console.exe`（Godot 4.7，GDScript，Forward+）
-- **单位与坐标**：米制（1.0 = 1m，Y 向上，前向 `-Z`）；角色胶囊体站立高 `1.70m`（眼高 `1.52m`），下蹲高 `1.15m`（眼高 `1.00m`），半径 `0.36m`。
+- **单位与坐标**：米制（1.0 = 1m，Y 向上，前向 `-Z`）；角色标准身高 `1.80m`，胶囊体站立高 `1.80m`（眼高 `1.62m`），下蹲高 `1.18m`（眼高 `1.06m`），半径 `0.36m`。
 - **注释语言**：关键算法、网络同步、物理公式与配置项一律使用**通俗中文注释**。
-- **版权隔离**：`assets/cs16_local/` 已写入 `.gitignore`，严禁提交原版 CS1.6 提取素材；代码内引用其资源时需优雅降级（文件缺失时不崩）。
+- **版权与 Steam 合规隔离**：`assets/cs16_local/` 与 `assets/mods_local/` 已写入 `.gitignore`，严禁提交原版 CS1.6 提取素材及本地二创 Mod；主线仓库保持 100% 原创/CC0 资产。代码内引用本地资源时需优雅降级（文件缺失时不崩）。
+- **音频混音总线（`default_bus_layout.tres`）**：`Master` 下拆出 `SFX`（枪声/换弹/脚步，压低 ~5 dB）、`HitFeedback`（命中提示与 V4 破冰击杀/爆头音效，抬高 +4 dB）与 `UI` 独立总线。
 - **无头模式**：`--server` 或 `DisplayServer.get_name() == "headless"` 自动跳过 HUD/大厅/VRM/Shader 视觉渲染，仅跑 ENet 服务端 + 物理地图碰撞 + Hitbox 判定。
 
 ## 2. 物理碰撞层（Collision Layers）
@@ -22,7 +23,9 @@
 res://
 ├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
 ├── assets/
-│   ├── weapons/custom/                 # 自制高精度二次元痛枪（如 ak47.glb = 中野三玖 AK）
+│   ├── weapons/
+│   │   └── original/                   # 原创分件基础枪模 (ak47.glb / m4a1.glb / awp.glb，含 Magazine 与 Suppressor 子节点，约 2 万面)
+│   ├── mods_local/                     # [.gitignore] 本地二创 Mod 武器包（如 miku_ak/ak47.glb，SkinDB 自动探测挂载）
 │   ├── ui/
 │   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
 │   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
@@ -42,14 +45,18 @@ res://
 │   ├── animations/mixamo/              # 18个 Mixamo 步枪动作 (.fbx，英文映射名)
 │   ├── fonts/SourceHanSansSC-Regular.otf
 │   ├── shaders/
-│   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新/粉红三渲二地图着色器（ACES 防过曝版）
+│   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新三渲二地图着色器（去粉红遮罩 / 自然明暗 0.08~0.90）
 │   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
 │   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
+├── tools/
+│   ├── slice_kill_icons.py             # 连杀/爆头徽章切图脚本
+│   └── blender_prep_characters.py      # Blender 无头批处理角色脚本（安全裤 + Z=0 脚底归零 + 1.80m + 内嵌贴图 FBX）
+├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
-│   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面）
-│   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面（图形Logo + 顶部斜切午夜蓝导航 + 左下玩家名片 + 右下DEPLOY斜切主按钮）
-│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（冷暖光影/低饱和蓝灰地砖/铁丝网护栏/水塔/教学楼群/柔边樱花/VRM 端枪，无光环）
+│   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
+│   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + CF 端游风「个人仓库」（武器皮肤 / 角色装扮双标签页）
+│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（长椅/公告牌海报/自动贩卖机/铁丝网护栏/水塔/教学楼群/柔边樱花/VRM 端枪）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
 │   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 定稿海报挂点 + 红蓝 8v8 出生点 + Players容器
 │   ├── world/RangeWorld.tscn           # 蔚蓝档案风高对比战术靶场（深蓝灰防滑地坪+深午夜蓝背墙+十环靶+4枪实景武器桌+压枪墙+B键控台）
@@ -58,19 +65,19 @@ res://
 └── scripts/
     ├── autoload/
     │   ├── WeaponDB.gd                 # 武器配置表（真实 CS1.6 首发精度 AK 0.16°/M4 0.12° + 经典压枪曲线）+ 奥特飞踢配置 + 资源路径
-    │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/原创 512×512 连杀爆头徽章 + V4 全 CC0 破冰击杀音效）
-    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/默认显示 FPS）
+    │   ├── SkinDB.gd                   # 通用皮肤与角色系统（每款皮肤独立配置模型/弹道色/击杀图标/击杀音效 + 自动探测 mods_local + 角色列表）
+    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/默认显示 FPS + AudioBus 混音）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算、计分板、击杀播报、3秒重生调度
     ├── player/
     │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳算法
-    │   ├── PlayerController.gd         # 真人输入/CS1.6先算散布再递增连发+蹲姿精度(0.65x)&后坐力(0.78x)加成/切枪/E键交互优先武器桌/星型同步 + BOT驱动
+    │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/星型同步 + BOT驱动
     │   ├── BotAI.gd                    # 服务端权威 BOT AI（Dust2 17路点 BFS 巡逻、Layer 1 通视索敌、急停点射、三档难度）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
-    │   ├── ViewModelController.gd      # 第一人称枪模（优先自制痛枪+Tween程序化动画/Magazine弹匣抽插/F检视，回退CS原版）
-    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Rest-Pose 共轭 Mixamo 18 动作重定向、RightHand 端枪挂点、局内红蓝战术袖标（全局无光环）
+    │   ├── ViewModelController.gd      # 第一人称枪模（优先 SkinDB 原创/Mod 模型 + 校准尺寸 + Magazine 弹匣抽插 + M4 Suppressor 拆装动画 + F 检视）
+    │   └── VrmAvatarController.gd      # 第三人称角色、Mixamo 18 动作重定向、RightHand 端枪挂点、受击高亮闪烁、局内红蓝战术袖标
     ├── world/
-    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷 BA 粉红/清新材质、实景海报墙面挂载、8v8出生点、BOT路点图
+    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台）
     │   ├── RangeTarget.gd              # 标准高对比十环人形靶（头红粉爆头圆/胸十环靶心/3D部位伤害浮字/倒靶复位与原创徽章+V4破冰音效联动）
     │   ├── RangeTargetHitbox.gd        # 靶场人形靶 Layer 3 受击盒代理（供 GameManager 权威射线统一命中）
@@ -113,7 +120,7 @@ res://
 - 信号：`kill_feed_received(entry: Dictionary)`, `damage_feedback_received(data: Dictionary)`, `match_state_updated`
 
 ## 5. 按键映射（已在 `project.godot` 配置，对齐 `GDD.md`）
-`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视（展示痛枪立绘） · `E` 奥特飞踢（爆头一击必杀 / 后续兼顾下包拆包交互） · `B` 靶场快捷控台 · `Tab` 计分板 · `Esc` 暂停/设置菜单
+`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视 · `E` 奥特飞踢（近武器桌按 E 换枪） · `B` 靶场快捷控台 · `F3` 开发者第三人称视角 · `Tab` 计分板 · `Esc` 暂停/设置菜单
 
 ## 6. 动画文件英文映射表（`res://assets/animations/mixamo/`）
 | 英文文件名 | 源中文文件名 | 用途 |

@@ -22,6 +22,9 @@ const CAM_DRAWER_LOOK := Vector3(0.54, 1.06, 0.04)
 const MAX_PARALLAX_YAW_DEG: float = 2.0     # 鼠标水平轻移最大 ±2° 丝滑镜头视差
 const MAX_PARALLAX_PITCH_DEG: float = 1.2   # 鼠标垂直轻移最大 ±1.2° 视差
 
+## 官方 16:9 主视觉海报（校园公告牌贴图；资源缺失时自动降级为空白板面）
+const POSTER_PATH: String = "res://assets/decals/moe_strike_poster_16x9.png"
+
 @onready var camera: Camera3D = $StageCamera
 @onready var rooftop_root: Node3D = $RooftopScene
 @onready var char_pivot: Node3D = $CharacterPivot
@@ -30,12 +33,15 @@ const MAX_PARALLAX_PITCH_DEG: float = 1.2   # 鼠标垂直轻移最大 ±1.2° �
 
 var _current_team: int = 0
 var _current_weapon_id: String = "ak47"
+var _current_character_id: String = "lingxue"   # 大厅自选角色（个人仓库「角色装扮」）
 var _camera_mode: String = "character"   # "character"（大厅居中） | "weapon"（仓库/抽屉中左特写）
 var _target_char_yaw: float = 0.66       # 37° 黄金三七侧身端枪角：既完整露出少女脸庞，又正面展示三玖痛枪枪身立绘！
 var _cam_base_pos: Vector3 = CAM_HOME_POS
 var _cam_base_look: Vector3 = CAM_HOME_LOOK
 var _parallax_offset: Vector2 = Vector2.ZERO
 var _petals: Array[Dictionary] = []
+## 展示台地标环材质（随自选角色主题色变化，用作「角色预览」的视觉反馈）
+var _stage_ring_mat: StandardMaterial3D = null
 
 
 func _ready() -> void:
@@ -52,6 +58,9 @@ func _ready() -> void:
 	var init_team: int = SettingsManager.preferred_team if SettingsManager != null else 0
 	set_preview_team(init_team)
 	refresh_weapon_preview("ak47")
+	# 启动时同步一次大厅自选角色（个人仓库的装备状态）
+	if SkinDB != null:
+		set_preview_character(SkinDB.get_equipped_character_id())
 
 
 func _process(delta: float) -> void:
@@ -120,6 +129,32 @@ func rotate_preview_by_drag(delta_x: float) -> void:
 	_target_char_yaw += delta_x * 0.011
 
 
+## 大厅「个人仓库」切换自选角色后的展示台预览
+## 角色专属 VRM 存在时重新加载该模型；尚未产出专属模型时回退阵营 VRM，
+## 同时把展示台地标环染成角色主题色，让「角色预览」有明确的视觉反馈
+func set_preview_character(character_id: String) -> void:
+	_current_character_id = character_id
+	var accent: Color = Color(0.55, 0.86, 1.0, 1.0)
+	if SkinDB != null:
+		accent = SkinDB.get_character_accent_color(character_id)
+	# 1. 地标环染色（角色预览的即时视觉反馈）
+	if _stage_ring_mat != null:
+		_stage_ring_mat.albedo_color = Color(accent.r, accent.g, accent.b, 0.32)
+	# 2. 专属角色模型存在时切换 VRM（否则保持阵营少女）
+	if SkinDB == null or vrm_avatar == null or not vrm_avatar.has_method("setup_avatar"):
+		return
+	var cfg: Dictionary = SkinDB.get_character(character_id)
+	var model_path: String = String(cfg.get("model_path", ""))
+	if model_path.is_empty() or not ResourceLoader.exists(model_path):
+		return
+	vrm_avatar.setup_avatar(_current_team, false, true, true, model_path)
+	vrm_avatar.rotation.y = PI
+	if vrm_avatar.has_method("set_showcase_weapon_offset"):
+		vrm_avatar.set_showcase_weapon_offset(Vector3(-0.095, 0.015, 0.018), Vector3(0.0, 0.0, -13.0))
+	if vrm_avatar.has_method("equip_third_person_weapon"):
+		vrm_avatar.equip_third_person_weapon(_current_weapon_id, true)
+
+
 func _on_skin_changed(weapon_id: String, _skin_id: String) -> void:
 	refresh_weapon_preview(weapon_id)
 
@@ -156,6 +191,7 @@ func _build_campus_rooftop() -> void:
 	pad_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	pad_mat.albedo_color = Color(0.24, 0.68, 0.94, 0.30)
 	pad.material_override = pad_mat
+	_stage_ring_mat = pad_mat   # 供「角色预览」按角色主题色染色
 	rooftop_root.add_child(pad)
 
 	var concrete_tex := _make_concrete_wall_texture()
@@ -280,6 +316,157 @@ func _build_campus_rooftop() -> void:
 		_add_box("SchoolCrown_%d" % k, b_pos + Vector3(0.0, b_sz.y * 0.5 + 0.25, 0.0), Vector3(b_sz.x + 0.25, 0.5, b_sz.z + 0.25), trim_slate)
 		_add_box("SchoolPenthouse_%d" % k, b_pos + Vector3(-b_sz.x * 0.22, b_sz.y * 0.5 + 1.15, 0.0), Vector3(b_sz.x * 0.36, 1.4, b_sz.z * 0.45), coping_mat)
 
+	# 5. 高辨识度校园道具（丰富色彩层次，全部避开中心人物与主构图）
+	_build_campus_bench()
+	_build_campus_notice_board()
+	_build_vending_machine()
+
+
+## ==============================================================================
+## 校园道具：长椅 / 公告牌 / 自动贩卖机
+## 全部布置在展示台外围（左侧护栏旁、左后方、右侧楼梯间旁），不遮挡中心人物
+## ==============================================================================
+
+## 左侧护栏旁的「校园长椅」：木纹座板 + 深蓝钢架
+func _build_campus_bench() -> void:
+	var bench := Node3D.new()
+	bench.name = "CampusBench"
+	bench.position = Vector3(-1.95, 0.0, -1.05)
+	bench.rotation_degrees = Vector3(0.0, 24.0, 0.0)
+	rooftop_root.add_child(bench)
+
+	var wood_tex := _make_wood_texture()
+	var wood_main := _make_tex_mat(wood_tex, Color(0.76, 0.55, 0.38, 1.0), 0.72, Vector3(2.0, 1.0, 1.0))
+	var wood_light := _make_tex_mat(wood_tex, Color(0.86, 0.66, 0.45, 1.0), 0.66, Vector3(2.0, 1.0, 1.0))
+	var steel := _make_metal_mat(Color(0.19, 0.27, 0.41, 1.0), 0.40, 0.55)
+
+	# 座板（3 条横向木条，中间一条略亮形成层次）
+	for i in range(3):
+		_add_box_to(bench, "SeatSlat_%d" % i, Vector3(0.0, 0.46, -0.16 + float(i) * 0.16),
+				Vector3(1.62, 0.055, 0.13), wood_light if i == 1 else wood_main)
+	# 靠背木条（2 条）
+	for i in range(2):
+		_add_box_to(bench, "BackSlat_%d" % i, Vector3(0.0, 0.70 + float(i) * 0.18, -0.24),
+				Vector3(1.62, 0.12, 0.05), wood_main)
+	# 深蓝钢架：前后腿 + 靠背立柱 + 座框
+	for sx in [-0.70, 0.70]:
+		_add_box_to(bench, "LegFront_%s" % str(sx), Vector3(sx, 0.22, 0.16), Vector3(0.06, 0.44, 0.06), steel)
+		_add_box_to(bench, "LegBack_%s" % str(sx), Vector3(sx, 0.22, -0.20), Vector3(0.06, 0.44, 0.06), steel)
+		_add_box_to(bench, "BackPost_%s" % str(sx), Vector3(sx, 0.62, -0.24), Vector3(0.05, 0.56, 0.05), steel)
+	_add_box_to(bench, "SeatFrame", Vector3(0.0, 0.40, -0.02), Vector3(1.56, 0.05, 0.42), steel)
+	_add_box_to(bench, "BackRail", Vector3(0.0, 0.88, -0.24), Vector3(1.56, 0.04, 0.04), steel)
+
+
+## 左后方的「校园公告牌」：钢架 + 暖木边框 + 官方 16:9 主视觉海报
+func _build_campus_notice_board() -> void:
+	var board := Node3D.new()
+	board.name = "CampusNoticeBoard"
+	board.position = Vector3(-2.35, 0.0, -4.22)
+	board.rotation_degrees = Vector3(0.0, 10.0, 0.0)
+	rooftop_root.add_child(board)
+
+	var steel := _make_metal_mat(Color(0.19, 0.27, 0.41, 1.0), 0.42, 0.50)
+	var frame_wood := _make_tex_mat(_make_wood_texture(), Color(0.72, 0.52, 0.36, 1.0), 0.74, Vector3(2.0, 1.0, 1.0))
+	var board_panel := _make_mat(Color(0.88, 0.91, 0.95, 1.0), 0.82)
+
+	# 立柱 + 底座
+	for sx in [-0.60, 0.60]:
+		_add_box_to(board, "Post_%s" % str(sx), Vector3(sx, 0.62, 0.0), Vector3(0.07, 1.24, 0.07), steel)
+	_add_box_to(board, "FootPlate", Vector3(0.0, 0.03, 0.0), Vector3(1.42, 0.06, 0.16), steel)
+	# 边框 + 白色公告板面
+	_add_box_to(board, "FrameTop", Vector3(0.0, 1.32, 0.0), Vector3(1.40, 0.10, 0.08), frame_wood)
+	_add_box_to(board, "FrameBottom", Vector3(0.0, 0.82, 0.0), Vector3(1.40, 0.10, 0.08), frame_wood)
+	_add_box_to(board, "FrameLeft", Vector3(-0.65, 1.07, 0.0), Vector3(0.10, 0.60, 0.08), frame_wood)
+	_add_box_to(board, "FrameRight", Vector3(0.65, 1.07, 0.0), Vector3(0.10, 0.60, 0.08), frame_wood)
+	_add_box_to(board, "Panel", Vector3(0.0, 1.07, 0.0), Vector3(1.22, 0.42, 0.03), board_panel)
+
+	# 贴官方 16:9 海报（资源缺失时优雅跳过，不崩）
+	if ResourceLoader.exists(POSTER_PATH):
+		var poster := MeshInstance3D.new()
+		poster.name = "OfficialPoster"
+		var quad := QuadMesh.new()
+		quad.size = Vector2(1.16, 0.6525)   # 严格 16:9
+		poster.mesh = quad
+		poster.position = Vector3(0.0, 1.05, 0.045)
+		var pmat := StandardMaterial3D.new()
+		pmat.albedo_texture = load(POSTER_PATH)
+		pmat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+		pmat.roughness = 0.85
+		pmat.cull_mode = BaseMaterial3D.CULL_DISABLED   # 背面也能看到
+		pmat.emission_enabled = true
+		pmat.emission = Color(0.55, 0.62, 0.78, 1.0)
+		pmat.emission_energy_multiplier = 0.12        # 轻微自发光，让海报在阴影里依然可读
+		poster.material_override = pmat
+		board.add_child(poster)
+	else:
+		push_warning("[MainMenu3D] 官方海报资源缺失，公告牌仅显示空白板面：%s" % POSTER_PATH)
+
+
+## 右侧楼梯间旁的「蔚蓝档案风自动贩卖机」：天蓝白机身 + 亮青发光饮品窗 + 樱粉点缀条
+func _build_vending_machine() -> void:
+	var vm := Node3D.new()
+	vm.name = "VendingMachine"
+	vm.position = Vector3(2.32, 0.0, -1.98)
+	vm.rotation_degrees = Vector3(0.0, -27.0, 0.0)
+	rooftop_root.add_child(vm)
+
+	var body_mat := _make_mat(Color(0.88, 0.93, 0.99, 1.0), 0.46)        # 天蓝白机身
+	var sky_trim := _make_mat(Color(0.30, 0.66, 0.92, 1.0), 0.40)        # 天蓝顶盖
+	var sakura := _make_mat(Color(1.0, 0.56, 0.78, 1.0), 0.38)           # 樱粉点缀条
+	var dark := _make_mat(Color(0.16, 0.20, 0.28, 1.0), 0.50)            # 取货口 / 缝隙
+	var steel := _make_metal_mat(Color(0.30, 0.36, 0.46, 1.0), 0.40, 0.50)
+
+	# 机身
+	_add_box_to(vm, "Body", Vector3(0.0, 0.92, 0.0), Vector3(0.94, 1.84, 0.72), body_mat)
+	_add_box_to(vm, "TopCap", Vector3(0.0, 1.88, 0.0), Vector3(0.98, 0.10, 0.76), sky_trim)
+	_add_box_to(vm, "BasePlinth", Vector3(0.0, 0.09, 0.0), Vector3(0.98, 0.18, 0.76), dark)
+	# 樱粉点缀条（腰部一圈 + 顶盖细条）
+	_add_box_to(vm, "SakuraBand", Vector3(0.0, 1.52, 0.0), Vector3(0.96, 0.09, 0.74), sakura)
+	_add_box_to(vm, "SakuraTrim", Vector3(0.0, 1.78, 0.0), Vector3(0.96, 0.04, 0.74), sakura)
+
+	# 亮青发光饮品展示窗（略微内凹的深色底 + 发光面板 + 饮料瓶排）
+	_add_box_to(vm, "WindowFrame", Vector3(0.0, 1.14, 0.365), Vector3(0.78, 0.62, 0.05), dark)
+	var glow := StandardMaterial3D.new()
+	glow.albedo_color = Color(0.42, 0.94, 1.0, 1.0)
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.emission_enabled = true
+	glow.emission = Color(0.35, 0.92, 1.0, 1.0)
+	glow.emission_energy_multiplier = 1.35
+	_add_box_to(vm, "WindowGlow", Vector3(0.0, 1.14, 0.392), Vector3(0.72, 0.56, 0.012), glow)
+	# 展示窗里的饮料瓶（小圆柱，两排）
+	var bottle_cols := [
+		Color(1.0, 0.72, 0.82, 1.0),
+		Color(0.72, 0.90, 1.0, 1.0),
+		Color(1.0, 0.86, 0.62, 1.0),
+		Color(0.80, 1.0, 0.86, 1.0),
+	]
+	for row in range(2):
+		for col in range(4):
+			var bottle := MeshInstance3D.new()
+			bottle.name = "Drink_%d_%d" % [row, col]
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.035
+			cyl.bottom_radius = 0.035
+			cyl.height = 0.20
+			bottle.mesh = cyl
+			bottle.position = Vector3(-0.255 + float(col) * 0.17, 0.98 + float(row) * 0.30, 0.40)
+			var bmat := StandardMaterial3D.new()
+			bmat.albedo_color = bottle_cols[(row * 4 + col) % bottle_cols.size()]
+			bmat.roughness = 0.28
+			bmat.emission_enabled = true
+			bmat.emission = bottle_cols[(row * 4 + col) % bottle_cols.size()]
+			bmat.emission_energy_multiplier = 0.45
+			bottle.material_override = bmat
+			vm.add_child(bottle)
+
+	# 取货口 + 投币口 + 侧面散热格栅
+	_add_box_to(vm, "PickupSlot", Vector3(0.0, 0.40, 0.372), Vector3(0.62, 0.22, 0.03), dark)
+	_add_box_to(vm, "PickupTray", Vector3(0.0, 0.26, 0.39), Vector3(0.66, 0.05, 0.09), steel)
+	_add_box_to(vm, "CoinSlot", Vector3(0.30, 1.68, 0.372), Vector3(0.16, 0.10, 0.03), dark)
+	_add_box_to(vm, "BillSlot", Vector3(0.10, 1.68, 0.372), Vector3(0.20, 0.06, 0.03), dark)
+	for i in range(4):
+		_add_box_to(vm, "SideVent_%d" % i, Vector3(-0.478, 0.62 + float(i) * 0.14, 0.0), Vector3(0.02, 0.05, 0.56), dark)
+
 
 ## 生成慢速柔和飘落的樱花花瓣粒子（带柔边缺口花瓣贴图，剔除硬边方块感）
 func _spawn_sakura_petals(count: int) -> void:
@@ -395,6 +582,19 @@ func _make_building_facade_texture() -> ImageTexture:
 				img.set_pixel(x, y, Color(0.74, 0.78, 0.85, 1.0))
 			else:
 				img.set_pixel(x, y, Color(0.88, 0.90, 0.94, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+func _make_wood_texture() -> ImageTexture:
+	# 程序化木纹：横向深浅年轮条纹 + 轻微噪点，用于校园长椅与公告牌边框
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	for y in range(sz):
+		for x in range(sz):
+			var grain: float = sin(float(y) * 0.55 + sin(float(x) * 0.08) * 2.4) * 0.5 + 0.5
+			var streak: float = sin(float(x) * 0.31 + float(y) * 0.07) * 0.5 + 0.5
+			var v: float = 0.62 + grain * 0.24 + streak * 0.12
+			img.set_pixel(x, y, Color(v, v * 0.86, v * 0.68, 1.0))
 	return ImageTexture.create_from_image(img)
 
 

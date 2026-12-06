@@ -7,7 +7,7 @@
 
 [sub_resource type="CapsuleShape3D" id="Cap_body"]
 radius = 0.36
-height = 1.7
+height = 1.8
 
 [sub_resource type="SphereShape3D" id="Sphere_head"]
 radius = 0.19
@@ -24,11 +24,11 @@ collision_mask = 1
 script = ExtResource("1_player")
 
 [node name="BodyCollider" type="CollisionShape3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 shape = SubResource("Cap_body")
 
 [node name="HeadPivot" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.52, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 
 [node name="Camera3D" type="Camera3D" parent="HeadPivot"]
 fov = 75.0
@@ -44,7 +44,7 @@ script = ExtResource("3_vrm")
 [node name="Hitboxes" type="Node3D" parent="."]
 
 [node name="HeadHitbox" type="Area3D" parent="Hitboxes"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.56, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.66, 0)
 collision_layer = 4
 collision_mask = 0
 monitoring = false
@@ -55,7 +55,7 @@ hit_zone = "head"
 shape = SubResource("Sphere_head")
 
 [node name="ChestHitbox" type="Area3D" parent="Hitboxes"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.1, 0)
 collision_layer = 4
 collision_mask = 0
 monitoring = false

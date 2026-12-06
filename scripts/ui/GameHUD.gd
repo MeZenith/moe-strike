@@ -59,7 +59,6 @@ const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
 var _settings_popup: Control = null
 
 var _local_player: Node = null
-var _hit_marker_timer: float = 0.0
 var _damage_flash_alpha: float = 0.0
 var _kill_entries: Array[Dictionary] = []
 var _is_paused: bool = false
@@ -68,11 +67,15 @@ var _badge_tween: Tween = null
 var _kill_sfx_player: AudioStreamPlayer = null
 var _crosshair_canvas: Control = null # CF 经典 A/B/C 型自绘准星画布（带 1px 深色描边）
 var _current_ch_gap: float = 6.0      # 当前动态扩散像素间距
+var _hitmarker_canvas: Control = null # 动态命中标记自绘画布（准星正中心 4 条斜向短线）
+var _hitmarker_tween: Tween = null
+var _hitmarker_is_headshot: bool = false
 
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
 	_setup_cf_crosshair_canvas()
+	_setup_hitmarker_canvas()
 	radar_canvas.draw.connect(_on_radar_draw)
 
 	# 靶场训练场模式：自动隐藏顶部联机比分牌、右上角击杀播报条和空联机雷达，彻底消除与右侧压枪墙文字重叠！
@@ -95,6 +98,9 @@ func _ready() -> void:
 	# 专属击杀/爆头冰晶音效播放器（2D 立体声直出，不受 3D 距离衰减）
 	_kill_sfx_player = AudioStreamPlayer.new()
 	_kill_sfx_player.name = "KillStreakSfxPlayer"
+	_kill_sfx_player.volume_db = 1.0   # 基础 +1.0 dB（再叠加 HitFeedback 总线 +4 dB，V4 破冰脆响炸耳！）
+	if SettingsManager != null:
+		SettingsManager.assign_bus(_kill_sfx_player, "HitFeedback")
 	add_child(_kill_sfx_player)
 
 	GameManager.local_player_spawned.connect(_bind_local_player)
@@ -120,7 +126,6 @@ func _ready() -> void:
 	death_banner.visible = false
 	scoreboard_panel.visible = false
 	pause_panel.visible = false
-	hit_marker_lbl.modulate.a = 0.0
 	_refresh_match_header()
 
 
@@ -149,10 +154,6 @@ func _process(delta: float) -> void:
 		scoreboard_panel.visible = show_tab
 		if show_tab:
 			_refresh_scoreboard()
-
-	if _hit_marker_timer > 0.0:
-		_hit_marker_timer = maxf(0.0, _hit_marker_timer - delta)
-		hit_marker_lbl.modulate.a = clampf(_hit_marker_timer / 0.18, 0.0, 1.0)
 
 	if _damage_flash_alpha > 0.0:
 		_damage_flash_alpha = maxf(0.0, _damage_flash_alpha - delta * 2.4)
@@ -202,6 +203,94 @@ func _setup_cf_crosshair_canvas() -> void:
 	crosshair_root.add_child(_crosshair_canvas)
 
 
+## 创建动态命中标记画布（准星正中心 4 条斜向短线 + 深色描边），并隐藏旧的静止文本 HitMarker
+func _setup_hitmarker_canvas() -> void:
+	# 旧版偏移在准星上方的文本 HitMarker 彻底隐藏，改用居中自绘的动态命中标记
+	if hit_marker_lbl != null:
+		hit_marker_lbl.visible = false
+
+	_hitmarker_canvas = Control.new()
+	_hitmarker_canvas.name = "HitmarkerCanvas"
+	_hitmarker_canvas.anchor_left = 0.5
+	_hitmarker_canvas.anchor_top = 0.5
+	_hitmarker_canvas.anchor_right = 0.5
+	_hitmarker_canvas.anchor_bottom = 0.5
+	_hitmarker_canvas.offset_left = -80.0
+	_hitmarker_canvas.offset_top = -80.0
+	_hitmarker_canvas.offset_right = 80.0
+	_hitmarker_canvas.offset_bottom = 80.0
+	_hitmarker_canvas.pivot_offset = Vector2(80.0, 80.0)   # 缩放回弹以正中心为轴心
+	_hitmarker_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hitmarker_canvas.modulate.a = 0.0
+	_hitmarker_canvas.draw.connect(_on_hitmarker_draw)
+	add_child(_hitmarker_canvas)
+
+
+## 绘制动态命中标记：普通命中为纯白短 X，爆头为醒目樱粉「双层大 X」
+func _on_hitmarker_draw() -> void:
+	if _hitmarker_canvas == null:
+		return
+	var c: Vector2 = _hitmarker_canvas.size * 0.5
+	# 随屏幕垂直分辨率等比放大，保证 1080p / 2K / 4K 下命中标记大小一致
+	var ui_scale: float = clampf(get_viewport_rect().size.y / 900.0, 0.90, 1.80)
+	var outline_col := Color(0.02, 0.04, 0.08, 0.92)
+
+	if _hitmarker_is_headshot:
+		# === 爆头：外层大号樱粉粗短线 + 内层亮白细短线，双层叠出炸裂感（单位：像素） ===
+		_draw_hitmarker_ticks(c, 8.0 * ui_scale, 22.0 * ui_scale, 4.0 * ui_scale,
+			Color(1.0, 0.36, 0.74, 1.0), outline_col)
+		_draw_hitmarker_ticks(c, 6.0 * ui_scale, 14.5 * ui_scale, 2.0 * ui_scale,
+			Color(1.0, 0.94, 0.98, 1.0), outline_col, false)
+	else:
+		# === 普通命中：纯白干脆短 X（单位：像素） ===
+		_draw_hitmarker_ticks(c, 6.0 * ui_scale, 15.0 * ui_scale, 2.6 * ui_scale,
+			Color(1.0, 1.0, 1.0, 1.0), outline_col)
+
+
+## 绘制 4 条斜向短线组成的命中 X（西北 / 东北 / 西南 / 东南 四向向外辐射）
+func _draw_hitmarker_ticks(c: Vector2, r_in: float, r_out: float, width: float,
+		col: Color, outline_col: Color, with_outline: bool = true) -> void:
+	var dirs: Array[Vector2] = [
+		Vector2(-1.0, -1.0).normalized(),
+		Vector2(1.0, -1.0).normalized(),
+		Vector2(-1.0, 1.0).normalized(),
+		Vector2(1.0, 1.0).normalized(),
+	]
+	for dir in dirs:
+		var p0: Vector2 = c + dir * r_in
+		var p1: Vector2 = c + dir * r_out
+		if with_outline:
+			# 1.5px 深色描边压底，明亮地图上也不发虚
+			_hitmarker_canvas.draw_line(p0, p1, outline_col, width + 1.5, true)
+		_hitmarker_canvas.draw_line(p0, p1, col, width, true)
+
+
+## 弹出动态命中标记：
+## 普通命中 = 纯白短 X，1.35 → 1.0 缩放回弹 + 0.16s 淡出
+## 爆头     = 樱粉双层大 X，1.65 → 1.05 缩放回弹 + 0.24s 淡出
+func _play_hitmarker(is_headshot: bool) -> void:
+	if _hitmarker_canvas == null:
+		return
+	_hitmarker_is_headshot = is_headshot
+	_hitmarker_canvas.queue_redraw()
+
+	if _hitmarker_tween != null and _hitmarker_tween.is_valid():
+		_hitmarker_tween.kill()
+
+	var start_scale: float = 1.65 if is_headshot else 1.35
+	var end_scale: float = 1.05 if is_headshot else 1.00
+	var total_time: float = 0.24 if is_headshot else 0.16
+
+	_hitmarker_canvas.scale = Vector2(start_scale, start_scale)
+	_hitmarker_canvas.modulate.a = 1.0
+
+	_hitmarker_tween = create_tween()
+	_hitmarker_tween.set_parallel(true)
+	# TRANS_BACK 回弹：缩到位时轻微过冲再收回，制造「啵」的一下
+	_hitmarker_tween.tween_property(_hitmarker_canvas, "scale", Vector2(end_scale, end_scale), total_time).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_hitmarker_tween.tween_property(_hitmarker_canvas, "modulate:a", 0.0, total_time).set_trans(Tween.TRANS_SINE)
+
+
 ## 实时应用 SettingsManager 中的准星样式/颜色/粗细/描边与 FPS 显示开关
 func _apply_crosshair_and_fps_settings() -> void:
 	if SettingsManager == null:
@@ -248,28 +337,34 @@ func _on_player_hud_state(state: Dictionary) -> void:
 			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.76) if is_cur else Color(1.0, 1.0, 1.0, 0.55))
 			lbl.add_theme_font_size_override("font_size", 16 if is_cur else 12)
 
+	var is_tp: bool = bool(state.get("third_person", false))
 	var w_short: String = WeaponDB.get_weapon_label(wid)
 	if wid == "m4a1":
 		w_short += "·消音" if silenced else ""
 	if reloading:
 		w_short += "·换弹"
-	if NetworkManager.is_training_range:
-		mini_status_lbl.text = "%s · B:控台 · F:检视" % w_short
+	if is_tp:
+		mini_status_lbl.text = "[F3 第三人称观察] 滚轮调远近 · 再按 F3 返回"
+	elif NetworkManager.is_training_range:
+		mini_status_lbl.text = "%s · B:控台 · F:检视 · F3:视角" % w_short
 	else:
 		var kick_tag: String = "E:飞踢" if kick_cd <= 0.05 else ("E:%.0fs" % ceilf(kick_cd))
 		mini_status_lbl.text = "%s · F:检视 · %s" % [w_short, kick_tag]
 
 	# 正圆 AWP 开镜遮罩 + 极简 1x/2x 倍率标
-	scope_overlay.visible = alive and (scope_lv > 0)
+	scope_overlay.visible = alive and (scope_lv > 0) and not is_tp
 	if scope_overlay.visible:
 		scope_zoom_lbl.text = "2x" if scope_lv == 2 else "1x"
-	crosshair_root.visible = alive and (scope_lv == 0)
+	crosshair_root.visible = alive and (scope_lv == 0) and not is_tp
 	_update_crosshair_gap(spread)
 
 	death_banner.visible = not alive
 	if not alive:
 		_kill_streak = 0   # 阵亡清零本命连杀计数
 		death_lbl.text = "已被击败 · %.1f 秒后重返战场" % respawn_left
+	# 阵亡时收起命中标记，避免死亡画面上残留跳动标记
+	if _hitmarker_canvas != null:
+		_hitmarker_canvas.visible = alive
 
 
 func _update_crosshair_gap(gap: float) -> void:
@@ -359,11 +454,8 @@ func _refresh_match_header() -> void:
 func _on_damage_feedback(data: Dictionary) -> void:
 	var my_id: int = multiplayer.get_unique_id()
 	if int(data.get("attacker_id", -1)) == my_id:
-		var hs: bool = bool(data.get("is_headshot", false))
-		_hit_marker_timer = 0.22 if hs else 0.16
-		hit_marker_lbl.text = "HEADSHOT" if hs else "X"
-		hit_marker_lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.72) if hs else Color(1.0, 1.0, 1.0))
-		hit_marker_lbl.modulate.a = 1.0
+		# 本机打中目标：准星正中心弹出动态命中标记（普通白色短 X / 爆头樱粉双层大 X）
+		_play_hitmarker(bool(data.get("is_headshot", false)))
 	elif int(data.get("victim_id", -1)) == my_id:
 		_damage_flash_alpha = 0.34
 
@@ -430,7 +522,7 @@ func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback
 		var sfx: AudioStream = SkinDB.get_kill_sound_stream(weapon_id, streak, is_headshot)
 		if sfx != null:
 			_kill_sfx_player.stream = sfx
-			_kill_sfx_player.volume_db = SettingsManager.get_hit_db(0.0) if SettingsManager != null else 0.0
+			_kill_sfx_player.volume_db = SettingsManager.get_hit_db(1.0) if SettingsManager != null else 1.0
 			_kill_sfx_player.play()
 
 	var tex: Texture2D = SkinDB.get_kill_icon_texture(weapon_id, streak, is_headshot) if SkinDB != null else null

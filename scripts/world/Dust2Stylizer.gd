@@ -179,7 +179,7 @@ func _attach_world_collider(mi: MeshInstance3D) -> void:
 	mi.add_child(body)
 
 
-## 为 Dust2 原贴图刷上蔚蓝档案明亮清新 / 樱花粉三渲二着色器
+## 为 Dust2 原贴图刷上蔚蓝档案明亮清新的三渲二着色器（去粉红遮罩版）
 func _stylize_mesh_ba(mi: MeshInstance3D) -> void:
 	var surf_cnt: int = mi.mesh.get_surface_count()
 	for i in range(surf_cnt):
@@ -201,32 +201,36 @@ func _stylize_mesh_ba(mi: MeshInstance3D) -> void:
 		if orig_mat is BaseMaterial3D and (orig_mat as BaseMaterial3D).albedo_texture != null:
 			smat.set_shader_parameter("albedo_texture", (orig_mat as BaseMaterial3D).albedo_texture)
 
-		# 按区域材质名拉开明暗反差：地面压暗、墙面明亮清透、木箱天蓝、门窗樱花粉
+		# 按区域材质名拉开明暗反差：地面压暗、墙面明亮清透、木箱蓝灰原木、门窗仅一点点缀
+		# 注意：pink_mix 一律压到 0（或门窗 0.05），避免画面被樱粉遮罩冲成一团糊
 		if "crt" in mname or "crate" in mname:
-			smat.set_shader_parameter("tint_color", Color(0.80, 0.91, 1.0, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.36, 0.56, 0.85, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.08)
-			smat.set_shader_parameter("albedo_gain", 0.76)
+			# 木箱：清爽蓝灰外调 + 原贴图自带原木棕色相
+			smat.set_shader_parameter("tint_color", Color(0.90, 0.93, 0.99, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.48, 0.62, 0.82, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.0)
+			smat.set_shader_parameter("albedo_gain", 0.78)
 		elif "door" in mname or "trim" in mname or "wndw" in mname:
-			smat.set_shader_parameter("tint_color", Color(0.98, 0.80, 0.88, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.62, 0.44, 0.72, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.62)
-			smat.set_shader_parameter("albedo_gain", 0.72)
+			# 门窗：只留极微的樱粉点缀，其余保持干净明亮
+			smat.set_shader_parameter("tint_color", Color(0.97, 0.93, 0.92, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.48, 0.60, 0.82, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.05)
+			smat.set_shader_parameter("albedo_gain", 0.74)
 		elif "road" in mname or ("sand" in mname and not ("wall" in mname or "ccrete" in mname)):
 			# 地面刻意压暗，与明亮墙体和人物脚底投影形成通透对比
-			smat.set_shader_parameter("tint_color", Color(0.90, 0.84, 0.88, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.42, 0.52, 0.78, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.24)
-			smat.set_shader_parameter("albedo_gain", 0.58)
+			smat.set_shader_parameter("tint_color", Color(0.84, 0.81, 0.76, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.48, 0.62, 0.82, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.0)
+			smat.set_shader_parameter("albedo_gain", 0.72)
 		else:
-			# 墙面与建筑主体保持清新奶油樱粉明亮感
-			smat.set_shader_parameter("tint_color", Color(0.96, 0.92, 0.95, 1.0))
-			smat.set_shader_parameter("shadow_tint", Color(0.46, 0.56, 0.82, 1.0))
-			smat.set_shader_parameter("pink_mix", 0.34)
-			smat.set_shader_parameter("albedo_gain", 0.78)
+			# 墙面与建筑主体：干净明亮的晴空砂岩 / 校园白，保留原砖墙红褐色相
+			smat.set_shader_parameter("tint_color", Color(0.98, 0.96, 0.92, 1.0))
+			smat.set_shader_parameter("shadow_tint", Color(0.48, 0.62, 0.82, 1.0))
+			smat.set_shader_parameter("pink_mix", 0.0)
+			smat.set_shader_parameter("albedo_gain", 0.76)
 
+		# 阴影统一为干净通透的天空冷蓝，让樱花粉 / 冰蓝粒子一眼可见
 		smat.set_shader_parameter("shadow_energy", 0.26)
-		smat.set_shader_parameter("rim_strength", 0.22)
+		smat.set_shader_parameter("rim_strength", 0.20)
 		smat.set_shader_parameter("cel_steps", 3.0)
 		mi.set_surface_override_material(i, smat)
 

@@ -2,19 +2,20 @@ shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
 // ============================================================================
-// 蔚蓝档案风 · 清透立体三渲二地图着色器（防过曝校准版）
-// 核心约束：ALBEDO 稳定落在 0.48 ~ 0.82 健康区间，配合 ACES 0.90 与 0.26 冷紫阴影，
-// 既保留原 Dust2 砖墙/木箱/地面清晰纹理，又呈现明亮通透、层次分明的校园日光感。
+// 蔚蓝档案风 · 清透立体三渲二地图着色器（去粉红遮罩版）
+// 核心约束：去掉刺眼的粉红蒙版与发灰钳制，保留原 Dust2 砖墙/木箱/地面真实色相与
+// 纹理细节，ALBEDO 走自然明暗区间 0.08 ~ 0.90，阴影是干净通透的天空冷蓝，
+// 让樱花粉 / 冰蓝 GPU 粒子特效一眼可见。
 // ============================================================================
 
 uniform sampler2D albedo_texture : source_color, hint_default_white;
-// 整体区域主色调（墙面/地面/木箱/门框可按区差异化微调）
-uniform vec4 tint_color : source_color = vec4(0.95, 0.92, 0.96, 1.0);
-// 干净的冷蓝紫阴影色，让暗部通透不发黑
-uniform vec4 shadow_tint : source_color = vec4(0.46, 0.55, 0.80, 1.0);
-// 樱花粉混色比例（0 = 清新奶油校园白，1 = 温柔樱花粉）
-uniform float pink_mix : hint_range(0.0, 1.0) = 0.28;
-// 区域明暗倍率：地面压暗到 ~0.60，墙面 ~0.78，一眼拉开地面与墙体立体反差
+// 整体区域主色调（墙面/地面/木箱/门框可按区差异化微调），默认干净晴空砂岩白
+uniform vec4 tint_color : source_color = vec4(0.98, 0.96, 0.92, 1.0);
+// 干净的天空冷蓝阴影色，让暗部通透不发黑、也不发粉紫混浊
+uniform vec4 shadow_tint : source_color = vec4(0.48, 0.62, 0.82, 1.0);
+// 樱花粉混色比例（默认 0 = 不加任何粉红遮罩，只有门窗等点缀区才给一点点）
+uniform float pink_mix : hint_range(0.0, 1.0) = 0.0;
+// 区域明暗倍率：地面 ~0.72，墙面 ~0.76，一眼拉开地面与墙体立体反差
 uniform float albedo_gain : hint_range(0.35, 1.05) = 0.74;
 // 阴影面能量下限（默认 0.26，做出清晰立体建筑投影）
 uniform float shadow_energy : hint_range(0.10, 0.55) = 0.26;
@@ -31,21 +32,24 @@ void fragment() {
 	// 温和拉开纹理反差（不再把暗部死抬到 1.0）
 	float tone = smoothstep(0.08, 0.92, luma);
 
-	// 2. 去土黄：保留 22% 原色相区分材质，其余拉向干净的奶油校园/樱粉基调
-	vec3 neutral = mix(tex, vec3(luma), 0.78);
-	vec3 warm_wall = vec3(0.86, 0.83, 0.81);
-	vec3 sakura_wall = vec3(0.92, 0.77, 0.84);
+	// 2. 只去掉 22% 饱和度：原贴图 78% 的真实色相（砂岩黄 / 砖红 / 木箱棕）完整保留
+	vec3 neutral = mix(tex, vec3(luma), 0.22);
+	// 干净明亮的晴空砂岩基调；pink_mix 拉高才会往樱花粉偏
+	vec3 warm_wall = vec3(0.95, 0.93, 0.89);
+	vec3 sakura_wall = vec3(0.95, 0.80, 0.87);
 	vec3 palette = mix(warm_wall, sakura_wall, pink_mix);
 
-	// 3. 把原图纹理明暗映射进健康区间，再乘区域 albedo_gain 拉开地/墙对比
+	// 3. 把原图纹理明暗映射进自然区间，再乘区域 albedo_gain 拉开地/墙对比
 	vec3 dark_tone = mix(palette * 0.62, shadow_tint.rgb * 0.78, 0.25);
 	vec3 base = mix(dark_tone, palette, tone);
-	base *= mix(vec3(0.84), vec3(1.08), neutral);
+	base *= mix(vec3(0.74), vec3(1.12), neutral);
+	// 把原贴图的色相方向乘回基色（限幅防过饱和）：砖墙回砖红、木箱回原木棕
+	vec3 chroma = clamp(tex / max(luma, 0.06), vec3(0.55), vec3(1.45));
+	base *= mix(vec3(1.0), chroma, 0.85);
 	base *= tint_color.rgb * albedo_gain;
 
-	// 强制钳制在 [0.48 * albedo_gain .. 0.82] 的舒适亮度区间，彻底杜绝死白过曝！
-	float min_floor = min(0.48 * albedo_gain, 0.42);
-	ALBEDO = clamp(base, vec3(min_floor), vec3(0.82));
+	// 自然明暗区间 0.08 ~ 0.90：不再强制抬高暗部，砖缝与投影反差清晰不糊
+	ALBEDO = clamp(base, vec3(0.08), vec3(0.90));
 
 	// 哑光建筑表面，避免塑料泛白反光
 	ROUGHNESS = 0.92;
@@ -71,7 +75,7 @@ void light() {
 	float stepped = floor(scaled) + smoothstep(0.42, 0.58, fract(scaled));
 	float cel = clamp(stepped / max(steps - 1.0, 1.0), 0.0, 1.0);
 
-	// 将实时阴影融入赛璐璐分层，背光面与屋檐下自然落入干净的冷蓝紫阴影
+	// 将实时阴影融入赛璐璐分层，背光面与屋檐下自然落入干净通透的天空冷蓝阴影
 	float lit = cel * ATTENUATION;
 	vec3 lit_tint = mix(shadow_tint.rgb, LIGHT_COLOR, lit);
 	float energy = mix(shadow_energy, 1.0, lit);

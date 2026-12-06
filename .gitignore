@@ -2,9 +2,11 @@
 # 萌弹反击 (moe-strike) .gitignore
 # =============================================================================
 
-# [版权隔离 - 严禁提交原版 CS1.6 提取素材到公开仓库]
+# [版权隔离 - 严禁提交原版 CS1.6 提取素材及本地二创 Mod 到公开仓库]
 assets/cs16_local/
 assets/cs16_local/**
+assets/mods_local/
+assets/mods_local/**
 
 # Godot 4 引擎缓存与导入元数据
 .godot/

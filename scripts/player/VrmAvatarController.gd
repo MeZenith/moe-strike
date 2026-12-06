@@ -11,6 +11,9 @@ const BLUE_VRM_PATH: String = "res://assets/characters/blue_girl.vrm"
 const RED_VRM_PATH: String = "res://assets/characters/red_girl.vrm"
 const MIXAMO_DIR: String = "res://assets/animations/mixamo/"
 
+## 仓库原创分件枪模根目录（第三人称 BOT / 远端玩家优先用这套装模，省显存也避免加载本地大体积 Mod）
+const ORIGINAL_THIRD_PERSON_ROOT: String = "res://assets/weapons/original/"
+
 ## 18 个 Mixamo 动作清单及是否循环
 const ANIM_CONFIGS: Dictionary = {
 	"rifle_aim_idle": true,
@@ -70,19 +73,35 @@ var _held_weapon_id: String = ""
 var _showcase_weapon_pos_offset: Vector3 = Vector3.ZERO   # 大厅看板专属挂点偏移（避免挡住下巴和嘴角）
 var _showcase_weapon_rot_offset: Vector3 = Vector3.ZERO   # 大厅看板专属倾角偏移（度）
 var _is_local: bool = false
+var _is_tp_debug: bool = false
 var _is_dead: bool = false
 var _override_timer: float = 0.0
 var _current_anim: String = ""
 var _fallback_bob: float = 0.0
 var _expr_tween: Tween = null
+## 受击闪烁状态（高亮覆盖材质 + 淡出 Tween）
+var _hit_flash_tween: Tween = null
+var _hit_flash_meshes: Array[MeshInstance3D] = []
 
 ## 第三人称右手持枪挂点姿态表（基于 VRM 1.0 RightHand 骨骼在 rifle_aim_idle 下的实测局部轴）
 ## RightHand 局部坐标系：+Y ≈ 角色前方(枪口朝向)，+X ≈ 世界正上方，+Z ≈ 角色左侧
+## *_custom 对应仓库原创分件枪模（枪口朝 -X，绕 Z 转 -90° 后 -X 正好指向角色前方 +Y）
+## 缩放与第一人称保持一致的真实尺寸：AK 0.75 / M4 0.77 / AWP 0.875
 const THIRD_PERSON_WEAPON_OFFSETS: Dictionary = {
 	"ak47_custom": {
 		"pos": Vector3(-0.075, 0.145, 0.025),
 		"rot_deg": Vector3(0.0, 0.0, -90.0),
-		"scale": 0.76,
+		"scale": 0.75,
+	},
+	"m4a1_custom": {
+		"pos": Vector3(-0.075, 0.150, 0.025),
+		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"scale": 0.77,
+	},
+	"awp_custom": {
+		"pos": Vector3(-0.075, 0.165, 0.025),
+		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"scale": 0.875,
 	},
 	"ak47_legacy": {
 		"pos": Vector3(-0.04, 0.15, 0.02),
@@ -136,7 +155,9 @@ func _process(delta: float) -> void:
 
 
 ## 初始化角色外观与动画库（is_showcase=true 时用于 3D 主界面看板，不挂局内战术袖标；全局已移除头顶光环）
-func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, is_showcase: bool = false) -> void:
+## custom_model_path：可选的角色专属 VRM 路径（大厅「角色装扮」选中的原创角色）；
+##                   路径为空或文件缺失时自动回退 user:// 自定义模型 → 阵营内置红蓝 VRM
+func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, is_showcase: bool = false, custom_model_path: String = "") -> void:
 	_ensure_pivot()
 	_is_local = is_local_player
 	_is_dead = false
@@ -155,7 +176,17 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 	var custom_path: String = "user://characters/blue.vrm" if team == NetworkManager.TEAM_BLUE else "user://characters/red.vrm"
 	var builtin_path: String = BLUE_VRM_PATH if team == NetworkManager.TEAM_BLUE else RED_VRM_PATH
 
-	if FileAccess.file_exists(custom_path):
+	# 1.1 角色专属模型优先级最高（大厅个人仓库「角色装扮」选中的原创角色 VRM）
+	var role_path: String = custom_model_path.strip_edges()
+	if not role_path.is_empty():
+		if ResourceLoader.exists(role_path):
+			var packed_role: Resource = load(role_path)
+			if packed_role is PackedScene:
+				_avatar_root = (packed_role as PackedScene).instantiate()
+		if _avatar_root == null and FileAccess.file_exists(role_path):
+			_avatar_root = _load_runtime_vrm(role_path)
+
+	if _avatar_root == null and FileAccess.file_exists(custom_path):
 		_avatar_root = _load_runtime_vrm(custom_path)
 	if _avatar_root == null and ResourceLoader.exists(builtin_path):
 		var packed: Resource = load(builtin_path)
@@ -316,8 +347,8 @@ func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -
 		_held_weapon_node.queue_free()
 		_held_weapon_node = null
 
-	# 本地第一人称玩家不渲染第三人称实体枪（只靠第一人称 ViewModel），避免穿模挡镜头
-	if _is_local:
+	# 本地第一人称玩家默认不渲染第三人称实体枪，除非开启 F3 开发者第三人称观察模式
+	if _is_local and not _is_tp_debug:
 		return
 
 	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
@@ -331,12 +362,18 @@ func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -
 		model_path = SkinDB.get_equipped_model_path(weapon_id)
 		is_custom = true
 	else:
-		model_path = String(w.get("w_model", ""))
-		if model_path.is_empty() or not ResourceLoader.exists(model_path):
-			model_path = String(w.get("p_model", ""))
-		if model_path.is_empty() or not ResourceLoader.exists(model_path):
-			model_path = WeaponDB.resolve_viewmodel_path(weapon_id)
-			is_custom = WeaponDB.has_custom_viewmodel(weapon_id)
+		# BOT / 远端玩家：优先用仓库内的原创分件枪模（体量小、无骨骼、不会去加载 68MB 的本地 Mod）
+		var original_path: String = ORIGINAL_THIRD_PERSON_ROOT + weapon_id + ".glb"
+		if WeaponDB.model_file_exists(original_path):
+			model_path = original_path
+			is_custom = true
+		else:
+			model_path = String(w.get("w_model", ""))
+			if model_path.is_empty() or not WeaponDB.model_file_exists(model_path):
+				model_path = String(w.get("p_model", ""))
+			if model_path.is_empty() or not WeaponDB.model_file_exists(model_path):
+				model_path = WeaponDB.resolve_viewmodel_path(weapon_id)
+				is_custom = WeaponDB.has_custom_viewmodel(weapon_id)
 
 	var scene: PackedScene = WeaponDB.safe_load_scene(model_path)
 	if scene == null:
@@ -755,3 +792,67 @@ func trigger_expression(expr_name: String, duration: float = 1.8) -> void:
 			if is_instance_valid(m):
 				m.set_blend_shape_value(int(item["idx"]), 0.0)
 	)
+
+
+## 第三人称受击闪烁：给角色所有可见网格临时叠加一层加法高亮
+## 普通受击是白闪，爆头是樱粉高亮；0.12 秒内淡出并清空 material_overlay，绝不残留覆盖材质
+## 注意：本地第一人称角色的网格是「仅投射阴影」防穿模模式，叠加高亮会穿帮，所以直接跳过
+func trigger_hit_flash(is_headshot: bool = false) -> void:
+	if _avatar_root == null or not is_instance_valid(_avatar_root):
+		return
+
+	# 先清掉上一次的残留高亮，避免连击时留下半亮状态
+	_clear_hit_flash()
+
+	var flash_col: Color = Color(1.0, 0.42, 0.72, 1.0) if is_headshot else Color(1.0, 1.0, 1.0, 1.0)
+	var overlay := StandardMaterial3D.new()
+	overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	overlay.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	overlay.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	overlay.albedo_color = flash_col
+
+	for node in _avatar_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or not mi.visible:
+			continue
+		# 仅投射阴影（本地第一人称防穿模模式）的网格不参与高亮
+		if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		mi.material_overlay = overlay
+		_hit_flash_meshes.append(mi)
+
+	if _hit_flash_meshes.is_empty():
+		return
+
+	if _hit_flash_tween != null and _hit_flash_tween.is_valid():
+		_hit_flash_tween.kill()
+	_hit_flash_tween = create_tween()
+	# 高亮在 0.12 秒内快速淡出，随后清空覆盖材质恢复原本渲染
+	_hit_flash_tween.tween_property(overlay, "albedo_color", Color(flash_col.r, flash_col.g, flash_col.b, 0.0), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	_hit_flash_tween.tween_callback(func() -> void: _clear_hit_flash())
+
+
+## 清掉受击高亮覆盖材质（恢复角色原本的渲染表现）
+func _clear_hit_flash() -> void:
+	for mi in _hit_flash_meshes:
+		if is_instance_valid(mi):
+			mi.material_overlay = null
+	_hit_flash_meshes.clear()
+
+
+## F3 开发者第三人称观察开关：切换本地角色可见性与第三人称武器挂点
+func set_third_person_debug_mode(enabled: bool, weapon_id: String = "") -> void:
+	_is_tp_debug = enabled
+	if _avatar_root != null and is_instance_valid(_avatar_root):
+		var shadow_mode := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if (enabled or not _is_local) else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		for node in _avatar_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			if mi != null:
+				mi.cast_shadow = shadow_mode
+	if enabled:
+		var wid := weapon_id if not weapon_id.is_empty() else _held_weapon_id
+		if not wid.is_empty():
+			equip_third_person_weapon(wid, true)
+	elif _is_local and _held_weapon_node != null and is_instance_valid(_held_weapon_node):
+		_held_weapon_node.queue_free()
+		_held_weapon_node = null

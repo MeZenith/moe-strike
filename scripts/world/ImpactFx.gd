@@ -354,11 +354,14 @@ func _init_pools() -> void:
 		add_child(gp)
 		_ice_shard_gpu_pool.append(gp)
 
-	# 8. 远端 3D 枪声音效池
+	# 8. 远端 3D 枪声音效池（统一挂在 SFX 总线，与本地枪声同一混音层）
 	for _i in range(POOL_AUDIO_3D):
 		var a := AudioStreamPlayer3D.new()
 		a.max_distance = 75.0
 		a.unit_size = 12.0
+		a.volume_db = -6.0   # 基础 -6 dB（再叠加 SFX 总线 -5 dB，远端枪声不喧宾夺主）
+		if SettingsManager != null:
+			SettingsManager.assign_bus(a, "SFX")
 		add_child(a)
 		_audio_pool.append(a)
 
@@ -562,7 +565,7 @@ func _play_remote_gunshot(weapon_id: String, pos: Vector3, is_silenced: bool) ->
 	_audio_cursor = (_audio_cursor + 1) % POOL_AUDIO_3D
 	audio.stop()
 	audio.stream = stream
-	audio.volume_db = SettingsManager.get_sfx_db(-3.0) if SettingsManager != null else -3.0
+	audio.volume_db = SettingsManager.get_sfx_db(-6.0) if SettingsManager != null else -6.0
 	audio.global_position = pos
 	audio.play()
 

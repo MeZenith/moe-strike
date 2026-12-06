@@ -81,7 +81,7 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_font_sizes/font_size = 16
-text = "武器仓库"
+text = "个人仓库"
 
 [node name="NavIndArmory" type="ColorRect" parent="TopCenterNav/NavRow/TabArmory"]
 unique_name_in_owner = true
@@ -167,7 +167,7 @@ size_flags_vertical = 4
 unique_name_in_owner = true
 layout_mode = 2
 expand_mode = 1
-stretch_mode = 5
+stretch_mode = 6
 
 [node name="InfoCol" type="VBoxContainer" parent="ProfileCard/Row"]
 layout_mode = 2
@@ -514,22 +514,22 @@ anchor_left = 1.0
 anchor_top = 0.5
 anchor_right = 1.0
 anchor_bottom = 0.5
-offset_left = -436.0
-offset_top = -245.0
+offset_left = -494.0
+offset_top = -262.0
 offset_right = -24.0
-offset_bottom = 210.0
+offset_bottom = 228.0
 grow_horizontal = 0
 grow_vertical = 2
 
 [node name="VBox" type="VBoxContainer" parent="DrawerArmory"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 8
 
 [node name="Header" type="Label" parent="DrawerArmory/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.08, 0.14, 0.24, 1)
 theme_override_font_sizes/font_size = 20
-text = "武器仓库 // ARMORY"
+text = "个人仓库 // MY LOADOUT"
 
 [node name="Sub" type="Label" parent="DrawerArmory/VBox"]
 layout_mode = 2
@@ -537,11 +537,89 @@ theme_override_colors/font_color = Color(0.30, 0.37, 0.48, 1)
 theme_override_font_sizes/font_size = 12
 text = "拖拽左侧画面可 360° 旋转观赏持枪美少女"
 
+[node name="TabRow" type="HBoxContainer" parent="DrawerArmory/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="BtnTabWeapons" type="Button" parent="DrawerArmory/VBox/TabRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 14
+text = "武器皮肤"
+
+[node name="BtnTabCharacters" type="Button" parent="DrawerArmory/VBox/TabRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 34)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 14
+text = "角色装扮"
+
+[node name="FilterRow" type="HBoxContainer" parent="DrawerArmory/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="BtnFilterAll" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "全部"
+
+[node name="BtnFilterAk" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "AK-47"
+
+[node name="BtnFilterM4" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "M4A1"
+
+[node name="BtnFilterAwp" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "AWP"
+
+[node name="BtnFilterKnife" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 11
+text = "匕首"
+
 [node name="Scroll" type="ScrollContainer" parent="DrawerArmory/VBox"]
+unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 
 [node name="ArmoryListBox" type="VBoxContainer" parent="DrawerArmory/VBox/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="CharScroll" type="ScrollContainer" parent="DrawerArmory/VBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="CharacterListBox" type="VBoxContainer" parent="DrawerArmory/VBox/CharScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3

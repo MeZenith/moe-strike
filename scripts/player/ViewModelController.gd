@@ -3,7 +3,7 @@ extends Node3D
 ##
 ## 挂在节点：Player/HeadPivot/Camera3D/ViewModelRig
 ## 核心职责：
-## 1. 优先加载自制高精度二次元痛枪（assets/weapons/custom/<id>.glb），缺失时回退原版 CS1.6 模型
+## 1. 优先加载仓库原创分件枪模（assets/weapons/original/<id>.glb）或本地 Mod 痛枪，缺失时回退原版 CS1.6 模型
 ## 2. 所有武器直接渲染原生高质量贴图（已彻底移除旧的樱花粉覆盖着色器）
 ## 3. 自动区分两套动画驱动：
 ##    - 无 AnimationPlayer 的自制痛枪：启用流畅 Tween 程序化动画（切枪/开火/换弹/F键侧翻检视），
@@ -13,18 +13,37 @@ extends Node3D
 
 const LEGACY_WEAPON_SCALE: float = 0.85
 
-## 自制高精度二次元痛枪位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
-## 中野三玖 AK.glb 实测：枪口在 -X（全长 1.185m），绕 Y 转 -90° 后枪口直指正前方 -Z！
+## 仓库原创分件枪模位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
+##
+## 实测数据（原创 .glb 枪口一律朝 -X，绕 Y 转 -90° 后 -X 映射为 -Z 正前方）：
+## - ak47.glb : Mesh_0 x=[-0.5859..0.5924] 全长 1.1782m → scale 0.75 得 0.88m（真实 AK 约 0.88m）
+## - m4a1.glb : Mesh_0 x=[-0.4658..0.4904]，Suppressor x=[-0.7440..-0.4568] 总长 1.234m → scale 0.77 得 0.95m
+##              装消音器枪口在 -0.7440，卸消音器枪口在 -0.4658，故 muzzle 分两套坐标
+## - awp.glb  : Mesh_0 x=[-0.8364..0.5108] 全长 1.3471m → scale 0.875 得 1.18m（真实 AWP 约 1.18m）
+## muzzle 坐标是「挂点坐标系」下的绝对位置：z = pos.z + scale * 模型枪口x，y 比枪身略高（枪管轴线）
 const CUSTOM_WEAPON_TRANSFORMS: Dictionary = {
 	"ak47": {
-		"pos": Vector3(0.22, -0.34, -0.36),
+		"pos": Vector3(0.18, -0.20, -0.42),
 		"rot_y": -90.0,
-		"scale": 0.72,
-		"muzzle": Vector3(0.22, -0.14, -0.82),
+		"scale": 0.75,
+		"muzzle": Vector3(0.18, -0.15, -0.86),
+	},
+	"m4a1": {
+		"pos": Vector3(0.18, -0.20, -0.40),
+		"rot_y": -90.0,
+		"scale": 0.77,
+		"muzzle": Vector3(0.18, -0.15, -0.76),          # 卸下消音器时的枪口
+		"muzzle_silenced": Vector3(0.18, -0.15, -0.97), # 装上消音器时的枪口（更靠前）
+	},
+	"awp": {
+		"pos": Vector3(0.18, -0.22, -0.44),
+		"rot_y": -90.0,
+		"scale": 0.875,
+		"muzzle": Vector3(0.18, -0.18, -1.17),
 	},
 }
 
-## 原版 CS1.6 武器回退位姿表（当某把枪尚未放入 assets/weapons/custom/ 时使用）
+## 原版 CS1.6 武器回退位姿表（当某把枪用不了仓库原创枪模时使用）
 const LEGACY_WEAPON_TRANSFORMS: Dictionary = {
 	"ak47": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.20, -0.10, -0.68)},
 	"m4a1": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.20, -0.10, -0.72)},
@@ -47,6 +66,12 @@ var _is_procedural: bool = false
 var _magazine_node: Node3D = null
 var _magazine_rest_pos: Vector3 = Vector3.ZERO
 var _magazine_rest_rot: Vector3 = Vector3.ZERO
+
+# M4A1 消音器（原创分件模型自带独立 Suppressor 子节点）：记录静息位姿以便拆装动画后复位
+var _suppressor_node: Node3D = null
+var _suppressor_rest_pos: Vector3 = Vector3.ZERO
+var _suppressor_rest_rot: Vector3 = Vector3.ZERO
+var _suppressor_tween: Tween = null
 
 # 程序化动画（Tween）与后坐力/晃动叠加变量
 var _base_offset: Vector3 = Vector3(0.22, -0.34, -0.36)
@@ -81,12 +106,16 @@ func _ensure_nodes() -> void:
 	if _audio_fire == null:
 		_audio_fire = AudioStreamPlayer.new()
 		_audio_fire.name = "FireAudio"
-		_audio_fire.volume_db = -4.0
+		_audio_fire.volume_db = -6.0   # 开火基础音量压低到 -6 dB（再叠加 SFX 总线 -5 dB，连续开火清晰不吵）
+		if SettingsManager != null:
+			SettingsManager.assign_bus(_audio_fire, "SFX")
 		add_child(_audio_fire)
 	if _audio_foley == null:
 		_audio_foley = AudioStreamPlayer.new()
 		_audio_foley.name = "FoleyAudio"
-		_audio_foley.volume_db = -5.0
+		_audio_foley.volume_db = -7.0   # 换弹/检视等拟音更轻，避免抢枪声风头
+		if SettingsManager != null:
+			SettingsManager.assign_bus(_audio_foley, "SFX")
 		add_child(_audio_foley)
 
 
@@ -124,7 +153,7 @@ func get_muzzle_world_position() -> Vector3:
 	return to_global(_muzzle_local_pos + _recoil_offset * 0.5)
 
 
-## 切换并实例化目标第一人称武器（优先加载 assets/weapons/custom/<id>.glb）
+## 切换并实例化目标第一人称武器（优先加载 assets/weapons/original/<id>.glb 或本地 Mod 痛枪）
 func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	_ensure_nodes()
 	_stop_procedural_tweens()
@@ -132,6 +161,7 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	is_silenced = silenced
 	_is_inspecting = false
 	_magazine_node = null
+	_suppressor_node = null
 
 	if _weapon_instance != null and is_instance_valid(_weapon_instance):
 		_weapon_instance.queue_free()
@@ -149,7 +179,11 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 		cfg = LEGACY_WEAPON_TRANSFORMS.get(weapon_id, {"pos": Vector3(0.22, -0.20, -0.36), "rot_y": -90.0, "scale": 0.78, "muzzle": Vector3(0.20, -0.12, -0.75)})
 
 	_base_offset = cfg["pos"]
-	_muzzle_local_pos = cfg.get("muzzle", Vector3(0.20, -0.12, -0.75))
+	# 枪口坐标：M4A1 装消音器时枪口更靠前，需要用另一套 muzzle_silenced 坐标
+	var muzzle_key: String = "muzzle"
+	if weapon_id == "m4a1" and is_silenced and cfg.has("muzzle_silenced"):
+		muzzle_key = "muzzle_silenced"
+	_muzzle_local_pos = cfg.get(muzzle_key, cfg.get("muzzle", Vector3(0.20, -0.12, -0.75)))
 	var base_rot_y: float = float(cfg.get("rot_y", -90.0))
 	var model_scale: float = float(cfg.get("scale", LEGACY_WEAPON_SCALE))
 
@@ -164,6 +198,11 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 			_anim_player.animation_finished.connect(_on_anim_finished)
 		# 搜索独立的弹匣子节点（Magazine），换弹时可做真实抽插动作！
 		_locate_magazine_node(_weapon_instance)
+		# 搜索独立的消音器节点（Suppressor），M4A1 可做旋上 / 旋下拆装动画！
+		_locate_suppressor_node(_weapon_instance)
+		# 初始消音状态：装消音器才显示消音器节点
+		if current_weapon_id == "m4a1" and _suppressor_node != null:
+			_suppressor_node.visible = is_silenced
 	else:
 		_weapon_instance = _create_placeholder_gun(weapon_id)
 		_weapon_pivot.add_child(_weapon_instance)
@@ -196,6 +235,18 @@ func _locate_magazine_node(root: Node3D) -> void:
 			_magazine_node = node as Node3D
 			_magazine_rest_pos = _magazine_node.position
 			_magazine_rest_rot = _magazine_node.rotation_degrees
+			return
+
+
+## 在自制痛枪节点树中查找独立消音器节点 `Suppressor`（大小写不敏感）
+## 原创 m4a1.glb 自带独立 Suppressor 子节点，可沿枪管轴(-X)旋转做旋上 / 旋下动画
+func _locate_suppressor_node(root: Node3D) -> void:
+	_suppressor_node = null
+	for node in root.find_children("*", "Node3D", true, false):
+		if "suppressor" in String(node.name).to_lower():
+			_suppressor_node = node as Node3D
+			_suppressor_rest_pos = _suppressor_node.position
+			_suppressor_rest_rot = _suppressor_node.rotation_degrees
 			return
 
 
@@ -338,6 +389,9 @@ func cancel_inspect() -> void:
 
 func play_silencer_toggle(now_silenced: bool) -> void:
 	cancel_inspect()
+	# 先打断进行中的抽枪 / 换弹动作并把弹匣、消音器复位到静息位姿（避免半拆状态残留）
+	# 注意：要在改 is_silenced 之前复位，这样消音器的显隐过渡完全由下面的拆装动画接管
+	_stop_procedural_tweens()
 	is_silenced = now_silenced
 	var w := WeaponDB.get_weapon("m4a1")
 	var anims: Dictionary = w.get("anims", {})
@@ -350,6 +404,55 @@ func play_silencer_toggle(now_silenced: bool) -> void:
 		if not _is_procedural:
 			_play_anim(String(anims.get("detach_silencer", "detach_silencer")))
 		_play_foley_sound(String(sounds.get("silencer_off", "")))
+
+	# 原创分件模型没有内置骨骼动画：用程序化 Tween 表现「旋上 / 旋下」消音器的干脆手感
+	if _is_procedural:
+		_play_procedural_silencer_toggle(now_silenced)
+
+
+## 程序化消音器拆装：枪身微倾露出枪口一侧 + 消音器沿枪管轴(-X)旋转一整圈旋上 / 旋下
+func _play_procedural_silencer_toggle(now_silenced: bool) -> void:
+	if _suppressor_node == null or not is_instance_valid(_suppressor_node):
+		return
+	if _suppressor_tween != null and _suppressor_tween.is_valid():
+		_suppressor_tween.kill()
+	# 拆装消音器时先打断正在进行的抽枪 / 换弹动作，避免两个 Tween 抢同一个枪身位姿
+	if _action_tween != null and _action_tween.is_valid():
+		_action_tween.kill()
+		_action_tween = null
+
+	# 枪管轴方向（模型局部 -X 即正前方），拆装时消音器会沿这个方向被推出去
+	var axis_offset := Vector3(-0.05, 0.0, 0.0)
+	var spin_delta: float = 360.0 if now_silenced else -360.0
+
+	_suppressor_tween = create_tween()
+
+	# 1) 枪身微微侧倾，露出枪口一侧，方便看清消音器旋上 / 旋下
+	_suppressor_tween.tween_property(self, "_proc_rot_deg", Vector3(0.0, -14.0, 10.0), 0.16).set_trans(Tween.TRANS_SINE)
+	_suppressor_tween.parallel().tween_property(self, "_proc_pos", Vector3(0.02, -0.02, 0.03), 0.16).set_trans(Tween.TRANS_SINE)
+
+	# 2) 消音器绕枪管轴旋转 360°（旋上顺时针 / 旋下逆时针），并同步沿轴向推入或拔出
+	if now_silenced:
+		# 旋上：先让消音器出现在枪口前方一点，再边转边推回枪管上
+		_suppressor_node.position = _suppressor_rest_pos + axis_offset
+		_suppressor_node.rotation_degrees = _suppressor_rest_rot
+		_suppressor_node.visible = true
+		_suppressor_tween.tween_property(_suppressor_node, "rotation_degrees", _suppressor_rest_rot + Vector3(spin_delta, 0.0, 0.0), 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_suppressor_tween.parallel().tween_property(_suppressor_node, "position", _suppressor_rest_pos, 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	else:
+		# 旋下：边转边往外拔，最后离开枪管并隐藏
+		_suppressor_node.rotation_degrees = _suppressor_rest_rot
+		_suppressor_node.visible = true
+		_suppressor_tween.tween_property(_suppressor_node, "rotation_degrees", _suppressor_rest_rot + Vector3(spin_delta, 0.0, 0.0), 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_suppressor_tween.parallel().tween_property(_suppressor_node, "position", _suppressor_rest_pos + axis_offset * 1.6, 0.42).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_suppressor_tween.tween_callback(func() -> void:
+			if _suppressor_node != null and is_instance_valid(_suppressor_node):
+				_suppressor_node.visible = false
+		)
+
+	# 3) 枪身回正端枪姿势
+	_suppressor_tween.tween_property(self, "_proc_rot_deg", Vector3.ZERO, 0.22).set_trans(Tween.TRANS_SINE)
+	_suppressor_tween.parallel().tween_property(self, "_proc_pos", Vector3.ZERO, 0.22).set_trans(Tween.TRANS_SINE)
 
 
 func play_dryfire() -> void:
@@ -364,9 +467,18 @@ func _stop_procedural_tweens() -> void:
 	if _mag_tween != null and _mag_tween.is_valid():
 		_mag_tween.kill()
 		_mag_tween = null
+	if _suppressor_tween != null and _suppressor_tween.is_valid():
+		_suppressor_tween.kill()
+		_suppressor_tween = null
 	if _magazine_node != null and is_instance_valid(_magazine_node):
 		_magazine_node.position = _magazine_rest_pos
 		_magazine_node.rotation_degrees = _magazine_rest_rot
+	# 消音器复位到静息位姿，并按当前消音状态同步显隐（防止被打断后残留半拆状态）
+	if _suppressor_node != null and is_instance_valid(_suppressor_node):
+		_suppressor_node.position = _suppressor_rest_pos
+		_suppressor_node.rotation_degrees = _suppressor_rest_rot
+		if current_weapon_id == "m4a1":
+			_suppressor_node.visible = is_silenced
 	_proc_pos = Vector3.ZERO
 	_proc_rot_deg = Vector3.ZERO
 
@@ -392,7 +504,7 @@ func _play_fire_sound(paths: Array) -> void:
 	var s := WeaponDB.safe_load_audio_variant(paths)
 	if s != null and _audio_fire != null:
 		if SettingsManager != null:
-			_audio_fire.volume_db = SettingsManager.get_sfx_db(-4.0)
+			_audio_fire.volume_db = SettingsManager.get_sfx_db(-6.0)   # 基础 -6 dB，音量衰减交给 SFX 总线
 		_audio_fire.stream = s
 		_audio_fire.play()
 
@@ -401,7 +513,7 @@ func _play_foley_sound(path: String) -> void:
 	var s := WeaponDB.safe_load_audio(path)
 	if s != null and _audio_foley != null:
 		if SettingsManager != null:
-			_audio_foley.volume_db = SettingsManager.get_sfx_db(-5.0)
+			_audio_foley.volume_db = SettingsManager.get_sfx_db(-7.0)   # 基础 -7 dB，音量衰减交给 SFX 总线
 		_audio_foley.stream = s
 		_audio_foley.play()
 

@@ -167,9 +167,9 @@ func _build_ba_range_arena() -> void:
 	_add_visual_box("LeftAccent", Vector3(-13.45, 2.3, -18.0), Vector3(0.08, 0.18, 48.0), Color(0.24, 0.78, 1.0, 1.0), true)
 	_add_visual_box("RightAccent", Vector3(13.45, 2.3, -18.0), Vector3(0.08, 0.18, 48.0), Color(1.0, 0.45, 0.78, 1.0), true)
 
-	# 5. 露天校园风深银蓝钢架横梁（透出蔚蓝晴空与清爽投影）
-	for bz in [-4.0, -14.0, -24.0, -34.0]:
-		_add_visual_box("Beam_%d" % int(abs(bz)), Vector3(0.0, 6.1, bz), Vector3(27.2, 0.26, 0.34), Color(0.46, 0.54, 0.66, 1.0), false)
+	# 5. 露天校园风深银蓝钢架横梁（抬高至视野上方避免横切天空，透出蔚蓝晴空与清爽投影）
+	for bz in [-12.0, -22.0, -32.0]:
+		_add_visual_box("Beam_%d" % int(abs(bz)), Vector3(0.0, 6.8, bz), Vector3(27.2, 0.24, 0.32), Color(0.46, 0.54, 0.66, 1.0), false)
 
 	# 6. 射击台左侧战术低矮护栏（深海蓝金属配天蓝顶条，留出宽敞通道方便走近靶位与右侧武器桌）
 	_add_static_box("BayDeskLeft", Vector3(-6.8, 0.45, -1.1), Vector3(6.0, 0.9, 0.55), Color(0.20, 0.27, 0.38, 1.0), 0.55)
@@ -238,11 +238,11 @@ func _build_weapon_table() -> void:
 	table_light.shadow_enabled = false
 	table_root.add_child(table_light)
 
-	# 精致紧凑的桌背小铭牌（贴近桌沿，绝不遮挡远处压枪墙和 10m 靶！）
+	# 精致紧凑的桌背小铭牌（微左收，确保在 16:9 右侧视野完整显示不裁切）
 	var header := Label3D.new()
 	header.text = "实景武器台 · 靠近按 [E] 换枪"
-	header.position = Vector3(0.0, 1.16, -0.42)
-	header.pixel_size = 0.0028
+	header.position = Vector3(-0.32, 1.15, -0.42)
+	header.pixel_size = 0.0025
 	header.font_size = 34
 	header.outline_size = 8
 	header.modulate = Color(0.45, 0.90, 1.0, 1.0)
@@ -250,23 +250,24 @@ func _build_weapon_table() -> void:
 	table_root.add_child(header)
 
 	# 2. 摆放 4 把实景 3D 武器（统一像战术展架一样水平端正立在各自垫板正中，配有精致枪托小支架）
-	# 注：原版 w_m4a1 / w_awp 在原始 XZ 平面里自带 20°~32° 倾斜角，用外层 tilt_z 抵消后即可 100% 水平贴合双展脚！
+	# 注：AK / M4 / AWP 全部换成仓库原创分件枪模（assets/weapons/original/），
+	#     原创模型本身就是正放的水平枪身，所以统一 rot_deg = Vector3.ZERO、tilt_z = 0.0 即可 100% 贴合双展脚！
 	var table_items := [
 		{
-			"name": "三玖 AK-47", "weapon_id": "ak47", "skin_id": "ak47_miku",
-			"x": -1.24, "rot_deg": Vector3(0.0, 0.0, 0.0), "tilt_z": 0.0, "target_len": 0.66, "custom": true, "procedural_knife": false,
+			"name": "AK-47 原创", "weapon_id": "ak47", "skin_id": "ak47_default",
+			"x": -1.24, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.64, "custom": true, "procedural_knife": false,
 		},
 		{
-			"name": "M4A1 消音", "weapon_id": "m4a1", "skin_id": "m4a1_default",
-			"x": -0.41, "rot_deg": Vector3(0.0, -90.0, 90.0), "tilt_z": -31.0, "target_len": 0.66, "custom": false, "procedural_knife": false,
+			"name": "M4A1 原创", "weapon_id": "m4a1", "skin_id": "m4a1_default",
+			"x": -0.41, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.68, "custom": true, "procedural_knife": false,
 		},
 		{
-			"name": "AWP 狙击", "weapon_id": "awp", "skin_id": "awp_default",
-			"x": 0.42, "rot_deg": Vector3(0.0, 90.0, -90.0), "tilt_z": 20.0, "target_len": 0.68, "custom": false, "procedural_knife": false,
+			"name": "AWP 原创", "weapon_id": "awp", "skin_id": "awp_default",
+			"x": 0.42, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.82, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "战术匕首", "weapon_id": "knife", "skin_id": "knife_default",
-			"x": 1.24, "rot_deg": Vector3(0.0, 0.0, 0.0), "tilt_z": 0.0, "target_len": 0.42, "custom": false, "procedural_knife": true,
+			"x": 1.24, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.42, "custom": false, "procedural_knife": true,
 		},
 	]
 	_weapon_slots.clear()
@@ -302,11 +303,12 @@ func _build_weapon_table() -> void:
 			# 加载实景武器 3D 模型（自制痛枪优先用 custom GLB，其余优先用 w_model）
 			var mpath: String = ""
 			if bool(item["custom"]) and SkinDB != null:
-				mpath = String(SkinDB.SKINS.get(String(item["skin_id"]), {}).get("model_path", ""))
-			if mpath.is_empty() or not ResourceLoader.exists(mpath):
+				# 通过 SkinDB.get_skin() 读取运行时皮肤表，不再直接访问静态配置常量
+				mpath = String(SkinDB.get_skin(String(item["skin_id"])).get("model_path", ""))
+			if mpath.is_empty() or not WeaponDB.model_file_exists(mpath):
 				var w_cfg: Dictionary = WeaponDB.get_weapon(wid)
 				mpath = String(w_cfg.get("w_model", ""))
-				if mpath.is_empty() or not ResourceLoader.exists(mpath):
+				if mpath.is_empty() or not WeaponDB.model_file_exists(mpath):
 					mpath = WeaponDB.resolve_viewmodel_path(wid)
 
 			var sc: PackedScene = WeaponDB.safe_load_scene(mpath)
@@ -637,6 +639,8 @@ func _spawn_range_targets() -> void:
 
 func _on_target_hit(info: Dictionary) -> void:
 	_total_hits += 1
+	if _total_shots < _total_hits:
+		_total_shots = _total_hits
 	var is_hs: bool = bool(info.get("is_headshot", false))
 	if is_hs:
 		_total_headshots += 1
@@ -807,7 +811,7 @@ func _build_range_ui() -> void:
 
 	var presets := [
 		["三玖 AK-47 (痛枪)", "ak47", "ak47_miku", Color(0.94, 0.34, 0.66)],
-		["AK-47 原版", "ak47", "ak47_default", Color(0.10, 0.56, 0.84)],
+		["AK-47 原创", "ak47", "ak47_default", Color(0.10, 0.56, 0.84)],
 		["M4A1 消音", "m4a1", "m4a1_default", Color(0.10, 0.56, 0.84)],
 		["AWP 狙击镜", "awp", "awp_default", Color(0.16, 0.44, 0.78)],
 		["战术匕首", "knife", "knife_default", Color(0.26, 0.36, 0.48)],
@@ -821,9 +825,13 @@ func _build_range_ui() -> void:
 		var wid: String = String(item[1])
 		var sid: String = String(item[2])
 		btn.pressed.connect(func() -> void:
+			# 本地 Mod 痛枪（如三玖 AK）可能没装，缺失时自动回退到该枪的默认皮肤
+			var use_sid: String = sid
+			if SkinDB != null and not SkinDB.has_skin(use_sid):
+				use_sid = wid + "_default"
 			var lp: Node = GameManager.player_nodes.get(1, null)
 			if lp != null and is_instance_valid(lp) and lp.has_method("force_equip_weapon_and_skin"):
-				lp.force_equip_weapon_and_skin(wid, sid)
+				lp.force_equip_weapon_and_skin(wid, use_sid)
 			set_console_open(false)
 		)
 		weapon_grid.add_child(btn)
