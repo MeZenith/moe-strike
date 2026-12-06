@@ -29,7 +29,7 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Card" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(660, 520)
+custom_minimum_size = Vector2(680, 540)
 layout_mode = 2
 
 [node name="VBox" type="VBoxContainer" parent="Center/Card"]
@@ -142,10 +142,22 @@ custom_minimum_size = Vector2(160, 0)
 layout_mode = 2
 text = "准星颜色"
 
-[node name="ChColorOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/操作与准星/R4"]
+[node name="ColorRow" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星/R4"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 10
+
+[node name="ChColorPicker" type="ColorPickerButton" parent="Center/Card/VBox/Tabs/操作与准星/R4/ColorRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(78, 30)
+layout_mode = 2
+tooltip_text = "点击打开自由调色盘，支持任意 RGB 与透明度调节"
+
+[node name="ChColorSwatches" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星/R4/ColorRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_constants/separation = 8
 
 [node name="R5" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
 layout_mode = 2
@@ -195,14 +207,22 @@ layout_mode = 2
 text = "2 px"
 horizontal_alignment = 2
 
-[node name="R7" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+[node name="R7" type="GridContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
 layout_mode = 2
-theme_override_constants/separation = 16
+theme_override_constants/h_separation = 24
+theme_override_constants/v_separation = 4
+columns = 2
 
 [node name="ChDotChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "中心瞄准点"
+
+[node name="ChLinesChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "显示准星外线"
 
 [node name="ChOutlineChk" type="CheckButton" parent="Center/Card/VBox/Tabs/操作与准星/R7"]
 unique_name_in_owner = true
@@ -270,7 +290,7 @@ text = "垂直同步 (VSync，防画面撕裂)"
 unique_name_in_owner = true
 layout_mode = 2
 button_pressed = true
-text = "局内显示实时帧率 (FPS)"
+text = "局内显示实时帧率 (FPS) 与网络延迟 (Ping)"
 
 [node name="音频" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
 visible = false

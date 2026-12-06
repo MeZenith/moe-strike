@@ -4,11 +4,11 @@
 [ext_resource type="Script" path="res://scripts/player/VrmAvatarController.gd" id="2_vrm"]
 
 [sub_resource type="ProceduralSkyMaterial" id="Sky_menu"]
-sky_top_color = Color(0.16, 0.56, 0.96, 1)
-sky_horizon_color = Color(0.82, 0.94, 1, 1)
-ground_bottom_color = Color(0.84, 0.90, 0.97, 1)
-ground_horizon_color = Color(0.88, 0.95, 1, 1)
-sun_angle_max = 28.0
+sky_top_color = Color(0.16, 0.48, 0.88, 1)
+sky_horizon_color = Color(0.76, 0.88, 0.98, 1)
+ground_bottom_color = Color(0.30, 0.39, 0.52, 1)
+ground_horizon_color = Color(0.62, 0.74, 0.88, 1)
+sun_angle_max = 24.0
 sun_curve = 0.08
 
 [sub_resource type="Sky" id="SkyRes_menu"]
@@ -18,10 +18,16 @@ sky_material = SubResource("Sky_menu")
 background_mode = 2
 sky = SubResource("SkyRes_menu")
 ambient_light_source = 3
-ambient_light_color = Color(0.84, 0.91, 1, 1)
-ambient_light_energy = 0.22
+ambient_light_color = Color(0.78, 0.87, 0.98, 1)
+ambient_light_energy = 0.28
 tonemap_mode = 3
-tonemap_exposure = 0.80
+tonemap_exposure = 0.86
+fog_enabled = true
+fog_mode = 0
+fog_light_color = Color(0.74, 0.86, 0.97, 1)
+fog_light_energy = 0.85
+fog_density = 0.011
+fog_sky_affect = 0.22
 glow_enabled = false
 
 [node name="MainMenu3D" type="Node3D"]
@@ -32,15 +38,16 @@ environment = SubResource("Env_menu")
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866025, -0.321394, 0.383022, 0, 0.766044, 0.642788, -0.5, -0.55667, 0.663414, 0, 6, 4)
-light_color = Color(1, 0.96, 0.93, 1)
-light_energy = 0.56
+light_color = Color(1, 0.92, 0.82, 1)
+light_energy = 0.72
 shadow_enabled = true
-shadow_blur = 1.6
+shadow_blur = 1.8
 
 [node name="RimLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.866025, 0.25, -0.433013, 0, 0.866025, 0.5, 0.5, 0.433013, -0.75, 0, 4, -4)
-light_color = Color(0.72, 0.88, 1, 1)
-light_energy = 0.20
+light_color = Color(0.54, 0.78, 1, 1)
+light_energy = 0.30
+sky_mode = 1
 
 [node name="StageCamera" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.996, 0.087, 0, -0.087, 0.996, 0.0, 1.24, 2.52)

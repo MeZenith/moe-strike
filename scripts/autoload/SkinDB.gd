@@ -18,48 +18,54 @@ extends Node
 signal skin_changed(weapon_id: String, skin_id: String)
 
 const DEFAULT_TRACER_COLOR := Color(1.0, 0.94, 0.76, 0.92)   # 默认暖金淡白曳光
-const MIKU_ICON_ROOT := "res://assets/ui/kill_icons/miku_ak/"
-const ICE_SFX_ROOT := "res://assets/audio/kill_sfx/ice/"
+const ORIGINAL_ICON_ROOT := "res://assets/ui/kill_icons/original/"
+const V4_SFX_ROOT := "res://assets/audio/kill_sfx/v4/"
+
+## 最新 512×512 原创 1~5 连杀与爆头徽章字典
+const ORIGINAL_KILL_ICONS: Dictionary = {
+	"kill_1": ORIGINAL_ICON_ROOT + "kill_1.png",
+	"kill_2": ORIGINAL_ICON_ROOT + "kill_2.png",
+	"kill_3": ORIGINAL_ICON_ROOT + "kill_3.png",
+	"kill_4": ORIGINAL_ICON_ROOT + "kill_4.png",
+	"kill_5": ORIGINAL_ICON_ROOT + "kill_5.png",
+	"hs_1": ORIGINAL_ICON_ROOT + "headshot_1.png",
+	"hs_2": ORIGINAL_ICON_ROOT + "headshot_2.png",
+	"hs_3": ORIGINAL_ICON_ROOT + "headshot_3.png",
+	"hs_4": ORIGINAL_ICON_ROOT + "headshot_4.png",
+	"hs_5": ORIGINAL_ICON_ROOT + "headshot_5.png",
+}
+
+## V4 全 CC0 48kHz 破冰击杀/爆头递进音效
+const V4_KILL_SOUNDS: Array[String] = [
+	V4_SFX_ROOT + "kill_1.wav",
+	V4_SFX_ROOT + "kill_2.wav",
+	V4_SFX_ROOT + "kill_3.wav",
+	V4_SFX_ROOT + "kill_4.wav",
+	V4_SFX_ROOT + "kill_5.wav",
+]
+
+const V4_HS_SOUNDS: Array[String] = [
+	V4_SFX_ROOT + "headshot_1.wav",
+	V4_SFX_ROOT + "headshot_2.wav",
+	V4_SFX_ROOT + "headshot_3.wav",
+	V4_SFX_ROOT + "headshot_4.wav",
+	V4_SFX_ROOT + "headshot_5.wav",
+]
 
 ## 全部皮肤配置表（以后新增 M4 / AWP / 匕首痛枪直接往这里加条目即可）
 const SKINS: Dictionary = {
-	# ================= AK-47 · 中野三玖·天使痛枪（默认装备）=================
+	# ================= AK-47 · 萌弹定制痛枪（默认装备）=================
 	"ak47_miku": {
 		"skin_id": "ak47_miku",
 		"weapon_id": "ak47",
-		"display_name": "中野三玖 · 天使痛枪",
-		"description": "高精度蓝粉白二次元痛枪，附带独立弹匣抽插、樱花粉专属曳光、10 款三玖徽章与 10 条递进式冰晶击杀音效。",
+		"display_name": "萌弹反击 · 樱粉 AK",
+		"description": "高精度蓝粉白二次元痛枪，附带独立弹匣抽插、樱花粉彗星曳光、10 款原创 512×512 徽章与 V4 全 CC0 破冰击杀音效。",
 		"model_path": "res://assets/weapons/custom/ak47.glb",
 		"is_custom": true,
-		"tracer_color": Color(1.0, 0.45, 0.78, 0.96),   # 三玖专属樱花粉弹道
-		"kill_icons": {
-			"kill_1": MIKU_ICON_ROOT + "kill_1.png",
-			"kill_2": MIKU_ICON_ROOT + "kill_2.png",
-			"kill_3": MIKU_ICON_ROOT + "kill_3.png",
-			"kill_4": MIKU_ICON_ROOT + "kill_4.png",
-			"kill_5": MIKU_ICON_ROOT + "kill_5.png",
-			"hs_1": MIKU_ICON_ROOT + "hs_1.png",
-			"hs_2": MIKU_ICON_ROOT + "hs_2.png",
-			"hs_3": MIKU_ICON_ROOT + "hs_3.png",
-			"hs_4": MIKU_ICON_ROOT + "hs_4.png",
-			"hs_5": MIKU_ICON_ROOT + "hs_5.png",
-		},
-		# 1~5 连杀递进式冰晶击杀音效（从清脆到华丽和弦逐级升调）
-		"kill_sounds": [
-			ICE_SFX_ROOT + "ice_kill_1.wav",
-			ICE_SFX_ROOT + "ice_kill_2.wav",
-			ICE_SFX_ROOT + "ice_kill_3.wav",
-			ICE_SFX_ROOT + "ice_kill_4.wav",
-			ICE_SFX_ROOT + "ice_kill_5.wav",
-		],
-		# 1~5 爆头连杀专属冰晶碎裂音效
-		"hs_sounds": [
-			ICE_SFX_ROOT + "ice_hs_1.wav",
-			ICE_SFX_ROOT + "ice_hs_2.wav",
-			ICE_SFX_ROOT + "ice_hs_3.wav",
-			ICE_SFX_ROOT + "ice_hs_4.wav",
-			ICE_SFX_ROOT + "ice_hs_5.wav",
-		],
+		"tracer_color": Color(1.0, 0.45, 0.78, 0.96),   # 专属樱花粉弹道
+		"kill_icons": ORIGINAL_KILL_ICONS,
+		"kill_sounds": V4_KILL_SOUNDS,
+		"hs_sounds": V4_HS_SOUNDS,
 	},
 
 	# ================= AK-47 · 经典原版（回退占位）=================
@@ -67,43 +73,51 @@ const SKINS: Dictionary = {
 		"skin_id": "ak47_default",
 		"weapon_id": "ak47",
 		"display_name": "AK-47 · 经典原版",
-		"description": "CS1.6 原版经典模型占位，使用默认暖金色曳光弹道与文字击杀反馈。",
+		"description": "经典原版模型占位，使用暖金彗星曳光与原创击杀徽章/V4 破冰音效。",
 		"model_path": "res://assets/cs16_local/models/weapons/ak47/v_ak47.glb",
 		"is_custom": false,
 		"tracer_color": DEFAULT_TRACER_COLOR,
-		"kill_icons": {},
+		"kill_icons": ORIGINAL_KILL_ICONS,
+		"kill_sounds": V4_KILL_SOUNDS,
+		"hs_sounds": V4_HS_SOUNDS,
 	},
 
 	# ================= 其余首发武器的默认皮肤条目 =================
 	"m4a1_default": {
 		"skin_id": "m4a1_default",
 		"weapon_id": "m4a1",
-		"display_name": "M4A1 · 经典原版",
-		"description": "支持右键拆装消音器的经典 M4A1，预留后续二次元痛枪替换位。",
+		"display_name": "M4A1 · 冰蓝战术",
+		"description": "支持右键拆装消音器的 M4A1，发射清澈冰蓝彗星曳光并联动原创破冰击杀反馈。",
 		"model_path": "res://assets/cs16_local/models/weapons/m4a1/v_m4a1.glb",
 		"is_custom": false,
-		"tracer_color": DEFAULT_TRACER_COLOR,
-		"kill_icons": {},
+		"tracer_color": Color(0.32, 0.86, 1.0, 0.96),   # M4 冰蓝彗星弹道
+		"kill_icons": ORIGINAL_KILL_ICONS,
+		"kill_sounds": V4_KILL_SOUNDS,
+		"hs_sounds": V4_HS_SOUNDS,
 	},
 	"awp_default": {
 		"skin_id": "awp_default",
 		"weapon_id": "awp",
-		"display_name": "AWP · 经典原版",
-		"description": "配正圆光学狙击镜与淡樱粉狙击气浪尾迹，预留后续二次元痛狙替换位。",
+		"display_name": "AWP · 凌雪涂装预备",
+		"description": "配正圆光学狙击镜 + 空气冲击波环 + 淡双色气浪尾迹，联动原创破冰击杀反馈。",
 		"model_path": "res://assets/cs16_local/models/weapons/awp/v_awp.glb",
 		"is_custom": false,
-		"tracer_color": Color(1.0, 0.88, 0.94, 0.95),
-		"kill_icons": {},
+		"tracer_color": Color(0.84, 0.94, 1.0, 0.98),
+		"kill_icons": ORIGINAL_KILL_ICONS,
+		"kill_sounds": V4_KILL_SOUNDS,
+		"hs_sounds": V4_HS_SOUNDS,
 	},
 	"knife_default": {
 		"skin_id": "knife_default",
 		"weapon_id": "knife",
 		"display_name": "战术匕首 · 经典原版",
-		"description": "切刀最高移速 + 右键背刺秒杀，预留后续二次元近战武器替换位。",
+		"description": "切刀最高移速 + 右键背刺秒杀，联动原创破冰击杀反馈。",
 		"model_path": "res://assets/cs16_local/models/weapons/knife/v_knife.glb",
 		"is_custom": false,
 		"tracer_color": DEFAULT_TRACER_COLOR,
-		"kill_icons": {},
+		"kill_icons": ORIGINAL_KILL_ICONS,
+		"kill_sounds": V4_KILL_SOUNDS,
+		"hs_sounds": V4_HS_SOUNDS,
 	},
 }
 

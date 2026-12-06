@@ -231,36 +231,111 @@ func _stylize_mesh_ba(mi: MeshInstance3D) -> void:
 		mi.set_surface_override_material(i, smat)
 
 
-## 在中门/A大/B洞等位置预留二次元贴纸/海报 Decal 挂点（用户后续只需往 assets/decals/ 放 PNG 贴图！）
+## 在中门/A大/B洞等位置自动探测最近墙面并贴上高清二次元定稿海报（支持 16:9 / 3:4 自适应比例，绝不压缩变形）
 func _build_poster_decal_spots() -> void:
 	if NetworkManager.is_headless_mode():
 		return
 
-	# 如果 assets/decals/ 下用户放了自己的自定义贴图，自动轮流贴到挂点上！
 	var custom_textures: Array[Texture2D] = _scan_custom_decals()
+	var space := get_world_3d().direct_space_state if is_inside_tree() else null
 
 	for idx in range(POSTER_SPOTS.size()):
 		var spot: Dictionary = POSTER_SPOTS[idx]
+		var tex: Texture2D = custom_textures[idx % custom_textures.size()] if not custom_textures.is_empty() else _make_placeholder_sticker_texture(idx)
+		var tex_sz := tex.get_size()
+		var aspect: float = clampf(tex_sz.x / maxf(1.0, tex_sz.y), 0.5, 2.2)
+		var board_h: float = 1.45 if aspect >= 1.2 else 1.85
+		var board_w: float = board_h * aspect
+
 		var holder := Node3D.new()
 		holder.name = String(spot["name"])
-		holder.position = spot["pos"]
-		holder.rotation_degrees = Vector3(0.0, float(spot["rot_y"]), 0.0)
 		decal_container.add_child(holder)
 
-		var decal := Decal.new()
-		decal.name = "StickerDecal"
-		decal.size = Vector3(2.2, 2.2, 1.4)
-		decal.cull_mask = 1
-		if not custom_textures.is_empty():
-			decal.texture_albedo = custom_textures[idx % custom_textures.size()]
+		# 自动向四周墙面（优先参考朝向）发水平探测射线，找到实体墙面后紧贴墙体表面挂载，绕过自定义 Shader 对 Decal 的兼容限制
+		var anchor_pos: Vector3 = spot["pos"]
+		var hit_wall := _probe_nearest_wall(space, anchor_pos, deg_to_rad(float(spot["rot_y"])))
+		if not hit_wall.is_empty():
+			var wpos: Vector3 = hit_wall["position"]
+			var wnorm: Vector3 = (hit_wall["normal"] as Vector3).normalized()
+			holder.global_position = wpos + wnorm * 0.032
+			var up_ref := Vector3.RIGHT if absf(wnorm.dot(Vector3.UP)) > 0.95 else Vector3.UP
+			holder.look_at(holder.global_position + wnorm, up_ref)
+			# look_at 让 -Z 朝向目标(法线方向)，翻转 180° 使 +Z(QuadMesh 正面) 面向玩家视线
+			holder.rotate_object_local(Vector3.UP, PI)
+
+			# 超薄深午夜蓝铝合金框底板 + 清晰亚光定稿海报面
+			var frame := MeshInstance3D.new()
+			var fbox := BoxMesh.new()
+			fbox.size = Vector3(board_w + 0.08, board_h + 0.08, 0.024)
+			frame.mesh = fbox
+			frame.position = Vector3(0.0, 0.0, -0.014)
+			var fmat := StandardMaterial3D.new()
+			fmat.albedo_color = Color(0.10, 0.16, 0.26, 1.0)
+			fmat.roughness = 0.45
+			frame.material_override = fmat
+			frame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			holder.add_child(frame)
+
+			var poster := MeshInstance3D.new()
+			var quad := QuadMesh.new()
+			quad.size = Vector2(board_w, board_h)
+			poster.mesh = quad
+			var pmat := StandardMaterial3D.new()
+			pmat.albedo_texture = tex
+			pmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			pmat.alpha_scissor_threshold = 0.15
+			pmat.roughness = 0.78
+			pmat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			poster.material_override = pmat
+			poster.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			holder.add_child(poster)
 		else:
-			# 默认给一张程序生成的清爽二次元“萌弹海报预留框”占位纹理
-			decal.texture_albedo = _make_placeholder_sticker_texture(idx)
-		holder.add_child(decal)
+			# 兜底：若该挂点附近 5m 无竖直墙面，退回水平地面 Decal
+			holder.position = anchor_pos
+			holder.rotation_degrees = Vector3(0.0, float(spot["rot_y"]), 0.0)
+			var decal := Decal.new()
+			decal.name = "StickerDecal"
+			decal.size = Vector3(board_w, 2.2, board_h)
+			decal.cull_mask = 1
+			decal.texture_albedo = tex
+			holder.add_child(decal)
+
+
+## 在挂点周围按优先朝向发射水平射线探测最近的垂直墙面（Layer 1）
+func _probe_nearest_wall(space: PhysicsDirectSpaceState3D, origin: Vector3, pref_yaw: float) -> Dictionary:
+	if space == null:
+		return {}
+	var best_hit: Dictionary = {}
+	var best_dist: float = INF
+	var dirs: Array[Vector3] = [
+		Vector3(sin(pref_yaw), 0.0, cos(pref_yaw)),
+		Vector3(-sin(pref_yaw), 0.0, -cos(pref_yaw)),
+		Vector3(1.0, 0.0, 0.0),
+		Vector3(-1.0, 0.0, 0.0),
+		Vector3(0.0, 0.0, 1.0),
+		Vector3(0.0, 0.0, -1.0),
+		Vector3(0.707, 0.0, 0.707),
+		Vector3(-0.707, 0.0, 0.707),
+		Vector3(0.707, 0.0, -0.707),
+		Vector3(-0.707, 0.0, -0.707),
+	]
+	for d in dirs:
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + d * 9.5, 1)
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			var n: Vector3 = hit["normal"]
+			# 只选取接近竖直的墙面，避免误贴到斜坡地面上
+			if absf(n.y) < 0.35:
+				var dist: float = origin.distance_to(hit["position"])
+				if dist < best_dist:
+					best_dist = dist
+					best_hit = hit
+	return best_hit
 
 
 func _scan_custom_decals() -> Array[Texture2D]:
 	var result: Array[Texture2D] = []
+	var fnames: Array[String] = []
 	var dir := DirAccess.open("res://assets/decals")
 	if dir == null:
 		return result
@@ -269,13 +344,16 @@ func _scan_custom_decals() -> Array[Texture2D]:
 	while not fname.is_empty():
 		var low := fname.to_lower()
 		if not dir.current_is_dir() and (low.ends_with(".png") or low.ends_with(".webp") or low.ends_with(".jpg")):
-			var full := "res://assets/decals/" + fname
-			if ResourceLoader.exists(full):
-				var tex: Resource = load(full)
-				if tex is Texture2D:
-					result.append(tex)
+			fnames.append(fname)
 		fname = dir.get_next()
 	dir.list_dir_end()
+	fnames.sort()
+	for fn in fnames:
+		var full := "res://assets/decals/" + fn
+		if ResourceLoader.exists(full):
+			var tex: Resource = load(full)
+			if tex is Texture2D:
+				result.append(tex)
 	return result
 
 

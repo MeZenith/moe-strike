@@ -86,7 +86,7 @@ func _ready() -> void:
 		if fps_lbl != null:
 			fps_lbl.anchor_left = 1.0
 			fps_lbl.anchor_right = 1.0
-			fps_lbl.offset_left = -108.0
+			fps_lbl.offset_left = -220.0
 			fps_lbl.offset_top = 14.0
 			fps_lbl.offset_right = -16.0
 			fps_lbl.offset_bottom = 34.0
@@ -143,7 +143,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	radar_canvas.queue_redraw()
 	if fps_lbl != null and fps_lbl.visible:
-		fps_lbl.text = "FPS %d" % Engine.get_frames_per_second()
+		fps_lbl.text = _format_perf_text()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
 	if scoreboard_panel.visible != show_tab:
 		scoreboard_panel.visible = show_tab
@@ -292,34 +292,24 @@ func _on_crosshair_draw() -> void:
 	var length: float = maxf(6.0, raw_len) * ui_scale
 	var thick: float = maxf(1.6, raw_thick) * ui_scale
 	var show_dot: bool = SettingsManager.crosshair_dot if SettingsManager != null else false
+	var show_lines: bool = SettingsManager.crosshair_show_lines if SettingsManager != null else true
 	var show_outline: bool = SettingsManager.crosshair_outline if SettingsManager != null else true
 	var dyn: bool = SettingsManager.crosshair_dynamic if SettingsManager != null else true
 
 	var g: float = (_current_ch_gap if dyn else 6.0) * ui_scale
 	var half_t: float = thick * 0.5
 	var outline_px: float = maxf(1.0, round(ui_scale))
-	var outline_col := Color(0.02, 0.04, 0.08, 0.94)
+	var outline_col := Color(0.02, 0.04, 0.08, minf(0.94, col.a))
 
 	if style == 1:
-		# === B 型：CF 经典圆环 + 外侧四向短十字 + 精准中心点 ===
-		var ring_r: float = clampf(g + length * 0.45, 9.0 * ui_scale, 36.0 * ui_scale)
-		var ring_w: float = maxf(1.6 * ui_scale, thick * 0.85)
-		if show_outline:
-			_crosshair_canvas.draw_arc(c, ring_r, 0.0, TAU, 56, outline_col, ring_w + outline_px * 2.1, true)
-		_crosshair_canvas.draw_arc(c, ring_r, 0.0, TAU, 56, col, ring_w, true)
-
-		# 圆环外围四向精悍刻度线
-		var tick_len: float = maxf(4.5 * ui_scale, length * 0.58)
-		var tick_start: float = ring_r + 1.0 * ui_scale
-		_draw_ch_rect(Rect2(c.x - half_t, c.y - tick_start - tick_len, thick, tick_len), col, show_outline, outline_col, outline_px)
-		_draw_ch_rect(Rect2(c.x - half_t, c.y + tick_start, thick, tick_len), col, show_outline, outline_col, outline_px)
-		_draw_ch_rect(Rect2(c.x - tick_start - tick_len, c.y - half_t, tick_len, thick), col, show_outline, outline_col, outline_px)
-		_draw_ch_rect(Rect2(c.x + tick_start, c.y - half_t, tick_len, thick), col, show_outline, outline_col, outline_px)
-
-		# B 型自带中心锁头锚点（勾选“中心瞄准点”时略放大）
-		var dot_sz: float = (thick + 1.4 * ui_scale) if show_dot else maxf(2.2 * ui_scale, thick)
-		_draw_ch_rect(Rect2(c.x - dot_sz * 0.5, c.y - dot_sz * 0.5, dot_sz, dot_sz), col, show_outline, outline_col, outline_px)
-	else:
+		# === B 型：CF 纯净圆环（仅绘制中心点开关 + 纯圆环外框，不再绘外侧四向短线）===
+		if show_lines:
+			var ring_r: float = clampf(g + length * 0.45, 9.0 * ui_scale, 36.0 * ui_scale)
+			var ring_w: float = maxf(1.6 * ui_scale, thick * 0.85)
+			if show_outline:
+				_crosshair_canvas.draw_arc(c, ring_r, 0.0, TAU, 56, outline_col, ring_w + outline_px * 2.1, true)
+			_crosshair_canvas.draw_arc(c, ring_r, 0.0, TAU, 56, col, ring_w, true)
+	elif show_lines:
 		# === A 型（经典十字）与 C 型（T 型顶部缺口，瞄头不遮挡）===
 		if style == 0:
 			_draw_ch_rect(Rect2(c.x - half_t, c.y - g - length, thick, length), col, show_outline, outline_col, outline_px)
@@ -327,9 +317,26 @@ func _on_crosshair_draw() -> void:
 		_draw_ch_rect(Rect2(c.x - g - length, c.y - half_t, length, thick), col, show_outline, outline_col, outline_px)
 		_draw_ch_rect(Rect2(c.x + g, c.y - half_t, length, thick), col, show_outline, outline_col, outline_px)
 
-		if show_dot:
-			var dot_sz: float = maxf(2.4 * ui_scale, thick + 0.8 * ui_scale)
-			_draw_ch_rect(Rect2(c.x - dot_sz * 0.5, c.y - dot_sz * 0.5, dot_sz, dot_sz), col, show_outline, outline_col, outline_px)
+	# 中心瞄准点统一由 show_dot 开关控制：关闭外线 + 开启中心点 = 纯圆点准星
+	if show_dot:
+		var dot_sz: float = maxf(2.4 * ui_scale, thick + 0.8 * ui_scale)
+		_draw_ch_rect(Rect2(c.x - dot_sz * 0.5, c.y - dot_sz * 0.5, dot_sz, dot_sz), col, show_outline, outline_col, outline_px)
+
+
+## 格式化顶部 FPS 与实时网络延迟 (Ping) 显示文本
+func _format_perf_text() -> String:
+	var fps_val: int = Engine.get_frames_per_second()
+	if NetworkManager.is_training_range or multiplayer.multiplayer_peer == null:
+		return "FPS %d  |  LOCAL 0 ms" % fps_val
+	if multiplayer.is_server():
+		return "FPS %d  |  HOST 0 ms" % fps_val
+	var ping_ms: int = 0
+	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		var enet_peer := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+		var srv_peer: ENetPacketPeer = enet_peer.get_peer(1)
+		if srv_peer != null:
+			ping_ms = maxi(0, int(round(srv_peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))))
+	return "FPS %d  |  %d ms" % [fps_val, ping_ms]
 
 
 ## 绘制带 1px 深色描边的锐利准星矩形条

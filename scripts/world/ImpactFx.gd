@@ -1,31 +1,89 @@
 extends Node3D
-## 射击弹道与命中特效管理器（ImpactFx）
+## 高性能射击弹道与命中特效管理器（ImpactFx · 对象池 + GPU 粒子重构版）
 ##
-## 挂在节点：Dust2World/ImpactFx
-## 职责：
-## 1. 皮肤专属炫酷曳光弹：从 SkinDB 读取当前皮肤弹道色（如三玖痛枪樱花粉），
-##    双层光核+半透光晕清晰肉眼可见，配枪口星芒闪焰与沿途飘散星光尾粒子！
-## 2. AWP 专属气浪尾迹：极细淡樱粉半透明直线气浪，优雅消散
-## 3. 墙面小弹孔 + 皮肤同色星光火星溅射（自动池化最多保留 48 个弹孔）
-## 4. 爆头精致交叉星芒 + 樱粉光环
-## 5. 远端玩家 3D 空间枪声（音量实时受 SettingsManager 控制）
+## 挂在节点：Dust2World/ImpactFx 与 RangeWorld/ImpactFx
+## 架构原则（彻底告别每发子弹现场 new Mesh / new Material 导致的开火掉帧与塑料方块感）：
+## 1. 全资源预生成：所有柔边透明贴图、X 交叉光带网格、四边形、Shader/材质全部在 _ready() 初始化一次并全局共享
+## 2. 全对象池复用：枪口星焰、曳光彗星光带、气浪尾迹、空气冲击波环、弹孔、3D 枪声播放器均采用固定大小环形池零 GC 复用
+## 3. GPUParticles3D 爆发粒子池：墙面/命中火星、爆头「冰晶四角星芒 & 菱形碎片炸裂」由 GPU 粒子池直接爆发
+## 4. BLEND_MODE_ADD 加法发光材质：所有光效呈现通透的二次元发光质感，绝无不透明方块边缘
 
-const MAX_BULLET_HOLES: int = 48
-const TRACER_CORE_RADIUS: float = 0.0085     # 核心高亮弹道半径（肉眼清晰锐利）
-const TRACER_GLOW_RADIUS: float = 0.022      # 外层柔光晕半径（二次元华丽质感）
-const TRACER_LENGTH: float = 2.6             # 曳光弹长度（米）
-const TRACER_SPEED: float = 82.0             # 略微放慢弹道飞行速度（米/秒），方便看清樱粉光束划过！
+const POOL_BULLET_HOLES_MAX: int = 180    # 弹孔池总容量（靶场用满 180，实战取前 48 个循环覆盖）
+const POOL_FLARES: int = 20               # 枪口星焰 & 爆头冰晶四角星芒池
+const POOL_RINGS: int = 24                # M4 消音微气环 / AWP 空气冲击波环 / 命中微环池
+const POOL_TRACERS: int = 32              # 彗星渐变曳光弹道池
+const POOL_VAPORS: int = 12               # AWP 淡双色气浪尾迹池
+const POOL_SPARK_GPUS: int = 12           # 墙面/身体溅射火星 GPUParticles3D 池
+const POOL_ICE_SHARD_GPUS: int = 8        # 爆头菱形冰晶碎片炸裂 GPUParticles3D 池
+const POOL_AUDIO_3D: int = 16             # 远端玩家 3D 枪声音效播放器池
 
-var _bullet_holes: Array[Node3D] = []
-var _hole_texture: ImageTexture = null
+const TRACER_LENGTH: float = 2.8          # 彗星曳光光带长度（米）
+const TRACER_WIDTH: float = 0.068         # 彗星曳光光带横截宽度（米）
+const TRACER_SPEED: float = 86.0          # 曳光弹视觉飞行速度（米/秒）
+
+# === 共享程序化柔边贴图与基础几何网格（全局只创建一次）===
+var _tex_hole: ImageTexture = null
+var _tex_star_flare: ImageTexture = null
+var _tex_ice_star: ImageTexture = null
+var _tex_soft_ring: ImageTexture = null
+var _tex_comet_tracer: ImageTexture = null
+var _tex_vapor_ribbon: ImageTexture = null
+var _tex_spark_dot: ImageTexture = null
+var _tex_diamond_shard: ImageTexture = null
+
+var _mesh_hole: QuadMesh = null
+var _mesh_quad: QuadMesh = null
+var _mesh_comet_cross: ArrayMesh = null
+var _mat_hole: StandardMaterial3D = null
+var _mat_spark_gpu: StandardMaterial3D = null
+var _mat_ice_shard_gpu: StandardMaterial3D = null
+
+# === 各类对象池与游标 ===
+var _hole_pool: Array[MeshInstance3D] = []
+var _hole_cursor: int = 0
+
+var _flare_pool: Array[Dictionary] = []
+var _flare_cursor: int = 0
+
+var _ring_pool: Array[Dictionary] = []
+var _ring_cursor: int = 0
+
+var _tracer_pool: Array[Dictionary] = []
+var _tracer_cursor: int = 0
+
+var _vapor_pool: Array[Dictionary] = []
+var _vapor_cursor: int = 0
+
+var _spark_gpu_pool: Array[GPUParticles3D] = []
+var _spark_gpu_cursor: int = 0
+
+var _ice_shard_gpu_pool: Array[GPUParticles3D] = []
+var _ice_shard_gpu_cursor: int = 0
+
+var _audio_pool: Array[AudioStreamPlayer3D] = []
+var _audio_cursor: int = 0
 
 
 func _ready() -> void:
 	if NetworkManager.is_headless_mode():
 		return
-	_hole_texture = _generate_bullet_hole_texture()
+	_init_shared_resources()
+	_init_pools()
 	GameManager.shot_fx_received.connect(_on_shot_fx_received)
 
+
+func _process(delta: float) -> void:
+	if NetworkManager.is_headless_mode():
+		return
+	_step_flare_pool(delta)
+	_step_ring_pool(delta)
+	_step_tracer_pool(delta)
+	_step_vapor_pool(delta)
+
+
+# ==============================================================================
+# 核心入口：接收服务端权威广播的射击特效事件
+# ==============================================================================
 
 func _on_shot_fx_received(data: Dictionary) -> void:
 	if NetworkManager.is_headless_mode():
@@ -38,33 +96,70 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 	var hit_normal: Vector3 = data.get("hit_normal", Vector3.UP)
 	var hit_type: String = String(data.get("hit_type", "world"))
 
-	# 计算视觉枪口起点与弹道配色（真人玩家走 SkinDB 皮肤专属色如三玖樱花粉；BOT 用经典暖金以便战场区分敌我火力）
 	var muzzle_pos: Vector3 = _resolve_visual_muzzle(shooter_id, start_pos, hit_pos)
 	var is_bot_shooter: bool = NetworkManager.is_bot_id(shooter_id)
-	var skin_col: Color = Color(1.0, 0.90, 0.58, 0.90) if is_bot_shooter else (SkinDB.get_tracer_color(weapon_id) if SkinDB != null else Color(1.0, 0.94, 0.76, 0.92))
-	var is_custom_skin: bool = (not is_bot_shooter) and SkinDB != null and SkinDB.is_equipped_custom_model(weapon_id)
+	var is_silenced: bool = _resolve_shooter_silenced(shooter_id, weapon_id)
 
-	# 1. 非近战：枪口星芒闪焰 + 清晰慢速双层曳光弹 + 沿途微星粒子
+	# 解析武器专属弹道颜色：AK 樱粉 / M4 冰蓝 / AWP 亮白冰青 / BOT 暖金区分火力
+	var skin_col: Color = _resolve_weapon_fx_color(weapon_id, is_bot_shooter)
+	var shot_dir: Vector3 = (hit_pos - muzzle_pos).normalized()
+	if shot_dir.length_squared() < 0.01:
+		shot_dir = (hit_pos - start_pos).normalized()
+	if shot_dir.length_squared() < 0.01:
+		shot_dir = Vector3.FORWARD
+
+	# 1. 非近战武器：枪口特效 + 彗星渐变曳光弹道 + AWP 冲击波环与双色气浪
 	if weapon_id != "knife":
-		_spawn_muzzle_star_flash(muzzle_pos, skin_col, is_custom_skin)
-		if muzzle_pos.distance_to(hit_pos) > 0.5:
-			_spawn_vivid_tracer(muzzle_pos, hit_pos, skin_col, is_custom_skin)
-			if weapon_id == "awp":
-				_spawn_awp_vapor_trail(muzzle_pos, hit_pos)
+		if weapon_id == "m4a1" and is_silenced:
+			# M4 消音态：极淡冰蓝微气环（柔和低调不晃眼）
+			_spawn_ring(muzzle_pos + shot_dir * 0.04, shot_dir, Color(0.55, 0.90, 1.0, 0.36), 0.05, 0.22, 0.16)
+		else:
+			# 标准放射星焰贴图随机旋转一闪
+			_spawn_flare(muzzle_pos, _tex_star_flare, skin_col, 0.22, 0.42, 0.075, true)
 
-	# 2. 按命中类型生成弹孔 + 皮肤同色炫酷星光火星 / 爆头星芒
+		if muzzle_pos.distance_to(hit_pos) > 0.45:
+			_spawn_comet_tracer(muzzle_pos, hit_pos, skin_col, 0.95 if weapon_id == "awp" else 0.78)
+			if weapon_id == "awp":
+				_spawn_awp_shockwave_and_vapor(muzzle_pos, hit_pos, shot_dir)
+
+	# 2. 按命中部位爆发弹孔 / GPU 火星 / 爆头冰晶四角星芒与菱形碎片
 	match hit_type:
 		"world":
 			_spawn_bullet_hole(hit_pos, hit_normal)
-			_spawn_wall_sparks(hit_pos, hit_normal, skin_col, 10 if is_custom_skin else 6, is_custom_skin)
+			_spawn_gpu_sparks(hit_pos, hit_normal, skin_col)
+			if not is_bot_shooter:
+				_spawn_ring(hit_pos + hit_normal * 0.018, hit_normal, Color(skin_col.r, skin_col.g, skin_col.b, 0.62), 0.04, 0.28, 0.20)
 		"body":
-			_spawn_body_hit_sparks(hit_pos, hit_normal, skin_col)
+			_spawn_gpu_sparks(hit_pos, hit_normal, Color(0.45, 0.90, 1.0, 0.95) if weapon_id == "m4a1" else skin_col)
 		"head":
-			_spawn_headshot_starburst(hit_pos, skin_col)
+			# 爆头专属：冰晶四角星芒 + 晶体冲击环 + 菱形冰晶碎片 GPU 炸裂（与 V4 破冰音效完美同步）
+			_spawn_headshot_ice_crystal_burst(hit_pos, hit_normal, skin_col)
 
-	# 3. 远端玩家开火播放 3D 空间枪声
+	# 3. 远端玩家开火播放池化 3D 空间枪声
 	if shooter_id != multiplayer.get_unique_id():
-		_play_remote_gunshot(weapon_id, muzzle_pos)
+		_play_remote_gunshot(weapon_id, muzzle_pos, is_silenced)
+
+
+func _resolve_weapon_fx_color(weapon_id: String, is_bot_shooter: bool) -> Color:
+	if is_bot_shooter:
+		return Color(1.0, 0.86, 0.48, 0.90)
+	if weapon_id == "m4a1":
+		return SkinDB.get_tracer_color("m4a1") if SkinDB != null else Color(0.32, 0.86, 1.0, 0.96)
+	if weapon_id == "ak47":
+		return SkinDB.get_tracer_color("ak47") if SkinDB != null else Color(1.0, 0.45, 0.78, 0.96)
+	if weapon_id == "awp":
+		return SkinDB.get_tracer_color("awp") if SkinDB != null else Color(0.75, 0.93, 1.0, 0.98)
+	return SkinDB.get_tracer_color(weapon_id) if SkinDB != null else Color(1.0, 0.94, 0.76, 0.92)
+
+
+func _resolve_shooter_silenced(shooter_id: int, weapon_id: String) -> bool:
+	if weapon_id != "m4a1":
+		return false
+	if GameManager.player_nodes.has(shooter_id):
+		var pnode: Node = GameManager.player_nodes[shooter_id]
+		if is_instance_valid(pnode) and pnode.get("is_silenced") != null:
+			return bool(pnode.get("is_silenced"))
+	return true
 
 
 func _resolve_visual_muzzle(shooter_id: int, eye_pos: Vector3, target_pos: Vector3) -> Vector3:
@@ -83,326 +178,642 @@ func _resolve_visual_muzzle(shooter_id: int, eye_pos: Vector3, target_pos: Vecto
 	return eye_pos + right * 0.22 - Vector3(0.0, 0.16, 0.0) + fwd * 0.45
 
 
-## 枪口瞬间绽放的二次元星芒闪焰（三玖 AK 呈樱花粉+天蓝十字星焰！）
-func _spawn_muzzle_star_flash(pos: Vector3, col: Color, is_custom: bool) -> void:
-	var holder := Node3D.new()
-	add_child(holder)
-	holder.global_position = pos
+# ==============================================================================
+# 初始化：共享柔边贴图、几何体与各对象池
+# ==============================================================================
 
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(col.r, col.g, col.b, 0.92)
+func _init_shared_resources() -> void:
+	_tex_hole = _gen_bullet_hole_texture()
+	_tex_star_flare = _gen_star_flare_texture(128, false)
+	_tex_ice_star = _gen_star_flare_texture(128, true)
+	_tex_soft_ring = _gen_soft_ring_texture(128)
+	_tex_comet_tracer = _gen_comet_tracer_texture(32, 128)
+	_tex_vapor_ribbon = _gen_vapor_ribbon_texture(32, 64)
+	_tex_spark_dot = _gen_spark_dot_texture(32)
+	_tex_diamond_shard = _gen_diamond_shard_texture(64)
 
-	var sz_main: float = 0.20 if is_custom else 0.13
-	for dims in [Vector3(sz_main, 0.016, 0.016), Vector3(0.016, sz_main, 0.016), Vector3(0.016, 0.016, sz_main * 1.2)]:
-		var m := MeshInstance3D.new()
-		var b := BoxMesh.new()
-		b.size = dims
-		m.mesh = b
-		m.material_override = mat
-		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(m)
+	_mesh_hole = QuadMesh.new()
+	_mesh_hole.size = Vector2(0.095, 0.095)
 
-	holder.rotation_degrees = Vector3(randf_range(0, 90), randf_range(0, 90), randf_range(0, 90))
-	holder.scale = Vector3.ONE * 0.4
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(holder, "scale", Vector3.ONE * 1.35, 0.07).set_trans(Tween.TRANS_BACK)
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.09)
-	tw.chain().tween_callback(holder.queue_free)
+	_mesh_quad = QuadMesh.new()
+	_mesh_quad.size = Vector2(1.0, 1.0)
+
+	_mesh_comet_cross = _build_cross_ribbon_mesh()
+
+	# 全弹孔共享同一份静态非发光贴花材质（零运行时材质拷贝）
+	_mat_hole = StandardMaterial3D.new()
+	_mat_hole.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_hole.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_hole.albedo_texture = _tex_hole
+	_mat_hole.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_mat_hole.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+
+	# GPU 火星粒子共享加法发光材质
+	_mat_spark_gpu = StandardMaterial3D.new()
+	_mat_spark_gpu.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_spark_gpu.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_spark_gpu.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_mat_spark_gpu.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_mat_spark_gpu.vertex_color_use_as_albedo = true
+	_mat_spark_gpu.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_mat_spark_gpu.albedo_texture = _tex_spark_dot
+
+	# GPU 爆头菱形冰晶碎片共享加法发光材质
+	_mat_ice_shard_gpu = StandardMaterial3D.new()
+	_mat_ice_shard_gpu.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mat_ice_shard_gpu.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mat_ice_shard_gpu.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_mat_ice_shard_gpu.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_mat_ice_shard_gpu.vertex_color_use_as_albedo = true
+	_mat_ice_shard_gpu.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_mat_ice_shard_gpu.albedo_texture = _tex_diamond_shard
 
 
-## 皮肤专属双层光晕曳光弹（略慢、更粗、更梦幻，附带沿途星光尾粒！）
-func _spawn_vivid_tracer(from_pos: Vector3, to_pos: Vector3, tracer_color: Color, is_custom: bool) -> void:
+func _init_pools() -> void:
+	# 1. 弹孔池
+	for _i in range(POOL_BULLET_HOLES_MAX):
+		var h := MeshInstance3D.new()
+		h.mesh = _mesh_hole
+		h.material_override = _mat_hole
+		h.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		h.visible = false
+		add_child(h)
+		_hole_pool.append(h)
+
+	# 2. 星焰 / 冰晶四角星芒池
+	for _i in range(POOL_FLARES):
+		var mi := MeshInstance3D.new()
+		mi.mesh = _mesh_quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		var mat := _make_additive_mat(_tex_star_flare)
+		mi.material_override = mat
+		add_child(mi)
+		_flare_pool.append({
+			"node": mi, "mat": mat, "active": false,
+			"age": 0.0, "life": 0.1, "s0": 0.2, "s1": 0.5,
+			"col": Color.WHITE, "roll": 0.0, "face_cam": true,
+		})
+
+	# 3. 冲击波 / 微气环池
+	for _i in range(POOL_RINGS):
+		var mi := MeshInstance3D.new()
+		mi.mesh = _mesh_quad
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		var mat := _make_additive_mat(_tex_soft_ring)
+		mi.material_override = mat
+		add_child(mi)
+		_ring_pool.append({
+			"node": mi, "mat": mat, "active": false,
+			"age": 0.0, "life": 0.2, "s0": 0.1, "s1": 0.5, "col": Color.WHITE,
+		})
+
+	# 4. 彗星渐变曳光弹道池
+	for _i in range(POOL_TRACERS):
+		var mi := MeshInstance3D.new()
+		mi.mesh = _mesh_comet_cross
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		var mat := _make_additive_mat(_tex_comet_tracer)
+		mi.material_override = mat
+		add_child(mi)
+		_tracer_pool.append({
+			"node": mi, "mat": mat, "active": false,
+			"age": 0.0, "life": 0.12, "p0": Vector3.ZERO, "p1": Vector3.ZERO, "col": Color.WHITE,
+		})
+
+	# 5. AWP 淡双色气浪尾迹池
+	for _i in range(POOL_VAPORS):
+		var mi := MeshInstance3D.new()
+		mi.mesh = _mesh_comet_cross
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.visible = false
+		var mat := _make_additive_mat(_tex_vapor_ribbon)
+		mi.material_override = mat
+		add_child(mi)
+		_vapor_pool.append({
+			"node": mi, "mat": mat, "active": false,
+			"age": 0.0, "life": 0.45, "base_col": Color.WHITE, "w0": 0.04, "len": 1.0,
+		})
+
+	# 6. 墙面/命中 GPU 火星粒子池
+	var spark_quad := QuadMesh.new()
+	spark_quad.size = Vector2(0.055, 0.055)
+	for _i in range(POOL_SPARK_GPUS):
+		var gp := GPUParticles3D.new()
+		gp.amount = 14
+		gp.lifetime = 0.28
+		gp.one_shot = true
+		gp.explosiveness = 0.96
+		gp.emitting = false
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gp.draw_pass_1 = spark_quad
+		gp.material_override = _mat_spark_gpu
+
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0.0, 0.0, -1.0)
+		pm.spread = 48.0
+		pm.initial_velocity_min = 2.4
+		pm.initial_velocity_max = 6.2
+		pm.gravity = Vector3(0.0, -9.8, 0.0)
+		pm.damping_min = 2.5
+		pm.damping_max = 4.5
+		pm.scale_min = 0.55
+		pm.scale_max = 1.25
+		gp.process_material = pm
+		add_child(gp)
+		_spark_gpu_pool.append(gp)
+
+	# 7. 爆头菱形冰晶碎片炸裂 GPU 粒子池
+	var shard_quad := QuadMesh.new()
+	shard_quad.size = Vector2(0.145, 0.145)
+	for _i in range(POOL_ICE_SHARD_GPUS):
+		var gp := GPUParticles3D.new()
+		gp.amount = 22
+		gp.lifetime = 0.48
+		gp.one_shot = true
+		gp.explosiveness = 0.98
+		gp.emitting = false
+		gp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gp.draw_pass_1 = shard_quad
+		gp.material_override = _mat_ice_shard_gpu
+
+		var pm := ParticleProcessMaterial.new()
+		pm.direction = Vector3(0.0, 0.25, -1.0)
+		pm.spread = 155.0
+		pm.initial_velocity_min = 2.6
+		pm.initial_velocity_max = 6.0
+		pm.gravity = Vector3(0.0, -5.2, 0.0)
+		pm.damping_min = 2.6
+		pm.damping_max = 4.8
+		pm.scale_min = 0.7
+		pm.scale_max = 1.55
+		pm.color_ramp = _build_ice_shard_color_ramp()
+		gp.process_material = pm
+		add_child(gp)
+		_ice_shard_gpu_pool.append(gp)
+
+	# 8. 远端 3D 枪声音效池
+	for _i in range(POOL_AUDIO_3D):
+		var a := AudioStreamPlayer3D.new()
+		a.max_distance = 75.0
+		a.unit_size = 12.0
+		add_child(a)
+		_audio_pool.append(a)
+
+
+# ==============================================================================
+# 发射各池化特效
+# ==============================================================================
+
+func _spawn_flare(pos: Vector3, tex: Texture2D, col: Color, s0: float, s1: float, life: float, face_cam: bool) -> void:
+	var slot: Dictionary = _flare_pool[_flare_cursor]
+	_flare_cursor = (_flare_cursor + 1) % POOL_FLARES
+
+	var mi: MeshInstance3D = slot["node"]
+	var mat: StandardMaterial3D = slot["mat"]
+	mat.albedo_texture = tex
+	mat.albedo_color = col
+	mi.global_position = pos
+	mi.scale = Vector3.ONE * s0
+	mi.visible = true
+
+	slot["active"] = true
+	slot["age"] = 0.0
+	slot["life"] = life
+	slot["s0"] = s0
+	slot["s1"] = s1
+	slot["col"] = col
+	slot["roll"] = randf() * TAU
+	slot["face_cam"] = face_cam
+	_orient_flare_to_cam(mi, float(slot["roll"]))
+
+
+func _spawn_ring(pos: Vector3, axis_dir: Vector3, col: Color, s0: float, s1: float, life: float) -> void:
+	var slot: Dictionary = _ring_pool[_ring_cursor]
+	_ring_cursor = (_ring_cursor + 1) % POOL_RINGS
+
+	var n := axis_dir.normalized()
+	if n.length_squared() < 0.01:
+		n = Vector3.UP
+	var mi: MeshInstance3D = slot["node"]
+	var mat: StandardMaterial3D = slot["mat"]
+	mat.albedo_color = col
+	mi.global_position = pos
+	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	mi.look_at(pos + n, up_ref)
+	mi.scale = Vector3.ONE * s0
+	mi.visible = true
+
+	slot["active"] = true
+	slot["age"] = 0.0
+	slot["life"] = life
+	slot["s0"] = s0
+	slot["s1"] = s1
+	slot["col"] = col
+
+
+func _spawn_comet_tracer(from_pos: Vector3, to_pos: Vector3, col: Color, width_mult: float) -> void:
 	var total_dist: float = from_pos.distance_to(to_pos)
 	var seg_len: float = minf(TRACER_LENGTH, total_dist * 0.72)
-	if seg_len < 0.18:
+	if seg_len < 0.16:
 		return
 
+	var slot: Dictionary = _tracer_pool[_tracer_cursor]
+	_tracer_cursor = (_tracer_cursor + 1) % POOL_TRACERS
+
 	var dir: Vector3 = (to_pos - from_pos).normalized()
-	var holder := Node3D.new()
-	add_child(holder)
-
-	# 内层高亮点心（偏亮白樱粉）
-	var core := MeshInstance3D.new()
-	var cyl_core := CylinderMesh.new()
-	cyl_core.top_radius = TRACER_CORE_RADIUS
-	cyl_core.bottom_radius = TRACER_CORE_RADIUS * 0.65
-	cyl_core.height = seg_len
-	cyl_core.radial_segments = 8
-	core.mesh = cyl_core
-	var core_mat := StandardMaterial3D.new()
-	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	core_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	core_mat.albedo_color = tracer_color.lightened(0.28)
-	core.material_override = core_mat
-	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	holder.add_child(core)
-
-	# 外层柔光晕（浓郁饱和樱花粉）
-	var glow := MeshInstance3D.new()
-	var cyl_glow := CylinderMesh.new()
-	cyl_glow.top_radius = TRACER_GLOW_RADIUS
-	cyl_glow.bottom_radius = TRACER_GLOW_RADIUS * 0.5
-	cyl_glow.height = seg_len * 1.15
-	cyl_glow.radial_segments = 8
-	glow.mesh = cyl_glow
-	var glow_mat := StandardMaterial3D.new()
-	glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	glow_mat.albedo_color = Color(tracer_color.r, tracer_color.g, tracer_color.b, 0.55)
-	glow.material_override = glow_mat
-	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	holder.add_child(glow)
-
 	var start_center: Vector3 = from_pos + dir * (seg_len * 0.5)
 	var end_center: Vector3 = to_pos - dir * (seg_len * 0.45)
-	holder.global_position = start_center
-	_orient_cylinder_along(holder, dir)
 
-	# 飞行时间控制在 0.085~0.20s，让玩家每开一枪都能清晰欣赏樱花粉光束划过！
-	var fly_time: float = clampf(total_dist / TRACER_SPEED, 0.085, 0.20)
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(holder, "global_position", end_center, fly_time)
-	tw.tween_property(core_mat, "albedo_color:a", 0.0, fly_time * 0.85).set_delay(fly_time * 0.45)
-	tw.tween_property(glow_mat, "albedo_color:a", 0.0, fly_time * 0.95).set_delay(fly_time * 0.35)
-	tw.chain().tween_callback(holder.queue_free)
+	var mi: MeshInstance3D = slot["node"]
+	var mat: StandardMaterial3D = slot["mat"]
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.98)
+	mi.global_position = start_center
+	var up_ref := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	mi.look_at(start_center + dir, up_ref)
+	var w: float = TRACER_WIDTH * width_mult
+	mi.scale = Vector3(w, w, seg_len)
+	mi.visible = true
 
-	# 定制痛枪额外沿弹道撒 4 颗梦幻粉蓝飘散小星星！
-	if is_custom:
-		_spawn_trail_sparkles(from_pos, to_pos, tracer_color, 4)
-
-
-## 弹道沿途飘散的二次元樱粉/天蓝小星尘
-func _spawn_trail_sparkles(from_pos: Vector3, to_pos: Vector3, main_col: Color, count: int) -> void:
-	for i in range(count):
-		var t: float = float(i + 1) / float(count + 1)
-		var p: Vector3 = from_pos.lerp(to_pos, t) + Vector3(randf_range(-0.08, 0.08), randf_range(-0.08, 0.08), randf_range(-0.08, 0.08))
-		var star := MeshInstance3D.new()
-		var b := BoxMesh.new()
-		b.size = Vector3(0.032, 0.032, 0.032)
-		star.mesh = b
-		star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		# 樱花粉与天蓝交替闪烁，绝配三玖蓝粉痛枪！
-		var col: Color = main_col if (i % 2 == 0) else Color(0.32, 0.84, 1.0, 0.92)
-		mat.albedo_color = col
-		star.material_override = mat
-
-		add_child(star)
-		star.global_position = p
-		star.rotation_degrees = Vector3(45.0, randf_range(0, 90), 45.0)
-
-		var drift := Vector3(randf_range(-0.18, 0.18), randf_range(0.06, 0.24), randf_range(-0.18, 0.18))
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(star, "global_position", p + drift, 0.34).set_trans(Tween.TRANS_SINE)
-		tw.tween_property(star, "scale", Vector3.ONE * 0.1, 0.34)
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.34)
-		tw.chain().tween_callback(star.queue_free)
+	slot["active"] = true
+	slot["age"] = 0.0
+	slot["life"] = clampf(total_dist / TRACER_SPEED, 0.068, 0.175)
+	slot["p0"] = start_center
+	slot["p1"] = end_center
+	slot["col"] = Color(col.r, col.g, col.b, 0.98)
 
 
-## AWP 专属：淡樱粉半透明狙击气浪尾迹
-func _spawn_awp_vapor_trail(from_pos: Vector3, to_pos: Vector3) -> void:
-	var length: float = from_pos.distance_to(to_pos)
-	if length < 1.0:
+## AWP 专属：沿枪线生成 2 个极薄空气冲击波环 + 樱粉/冰蓝淡双色气浪尾迹
+func _spawn_awp_shockwave_and_vapor(from_pos: Vector3, to_pos: Vector3, dir: Vector3) -> void:
+	var total_dist: float = from_pos.distance_to(to_pos)
+	if total_dist < 1.2:
 		return
-	var dir: Vector3 = (to_pos - from_pos).normalized()
-	var trail := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.006
-	cyl.bottom_radius = 0.006
-	cyl.height = length
-	cyl.radial_segments = 6
-	trail.mesh = cyl
 
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1.0, 0.62, 0.84, 0.45)
-	trail.material_override = mat
-	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# 1. 极薄空气冲击波环（枪口前方 1.0m 与 2.8m 处轻透扩散）
+	for dist_m in [1.0, minf(2.8, total_dist * 0.55)]:
+		if dist_m < total_dist * 0.9:
+			_spawn_ring(from_pos + dir * dist_m, dir, Color(0.78, 0.94, 1.0, 0.48), 0.06, 0.52, 0.24)
 
-	add_child(trail)
-	trail.global_position = (from_pos + to_pos) * 0.5
-	_orient_cylinder_along(trail, dir)
+	# 2. 淡双色气浪尾迹（冰蓝 + 樱粉平行微错位双带，保留各自色相不过曝成纯白）
+	var center: Vector3 = (from_pos + to_pos) * 0.5
+	var up_ref := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	var side: Vector3 = dir.cross(up_ref).normalized()
+	var dual_configs := [
+		{"col": Color(0.24, 0.84, 1.0, 0.58), "w": 0.068, "roll": 0.0, "off": -side * 0.055},
+		{"col": Color(1.0, 0.24, 0.68, 0.72), "w": 0.062, "roll": 0.78, "off": side * 0.055},
+	]
+	for cfg in dual_configs:
+		var slot: Dictionary = _vapor_pool[_vapor_cursor]
+		_vapor_cursor = (_vapor_cursor + 1) % POOL_VAPORS
+		var mi: MeshInstance3D = slot["node"]
+		var mat: StandardMaterial3D = slot["mat"]
+		var c: Color = cfg["col"]
+		mat.albedo_color = c
+		var p_off: Vector3 = cfg["off"]
+		mi.global_position = center + p_off
+		mi.look_at(center + p_off + dir, up_ref)
+		mi.rotate_object_local(Vector3.FORWARD, float(cfg["roll"]))
+		mi.scale = Vector3(float(cfg["w"]), float(cfg["w"]), total_dist)
+		mi.visible = true
 
-	var tw := create_tween()
-	tw.tween_property(mat, "albedo_color:a", 0.0, 0.45).set_trans(Tween.TRANS_SINE)
-	tw.tween_callback(trail.queue_free)
+		slot["active"] = true
+		slot["age"] = 0.0
+		slot["life"] = 0.48
+		slot["base_col"] = c
+		slot["w0"] = float(cfg["w"])
+		slot["len"] = total_dist
 
 
-## 在墙面/地面生成清晰的圆形焦黑小弹孔贴片（自动法线贴合 + 池化回收）
 func _spawn_bullet_hole(pos: Vector3, normal: Vector3) -> void:
 	var n: Vector3 = normal.normalized()
 	if n.length_squared() < 0.01:
 		n = Vector3.UP
 
-	var hole := MeshInstance3D.new()
-	var quad := QuadMesh.new()
-	quad.size = Vector2(0.095, 0.095)
-	hole.mesh = quad
-	hole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cap: int = POOL_BULLET_HOLES_MAX if NetworkManager.is_training_range else 48
+	var hole: MeshInstance3D = _hole_pool[_hole_cursor % cap]
+	_hole_cursor = (_hole_cursor + 1) % cap
 
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_texture = _hole_texture
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	hole.material_override = mat
-
-	add_child(hole)
 	hole.global_position = pos + n * 0.008
 	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
 	hole.look_at(hole.global_position + n, up_ref)
 	hole.rotate_object_local(Vector3.FORWARD, randf() * TAU)
-
-	_bullet_holes.append(hole)
-	var max_holes: int = 180 if NetworkManager.is_training_range else MAX_BULLET_HOLES
-	while _bullet_holes.size() > max_holes:
-		var oldest: Node3D = _bullet_holes.pop_front()
-		if is_instance_valid(oldest):
-			oldest.queue_free()
+	hole.visible = true
 
 
-## 供靶场压枪测试墙「一键清墙」按钮清空场上所有弹孔
+## 供靶场压枪测试墙「一键清墙」按钮清空场上所有弹孔（仅隐藏池化节点，零分配释放）
 func clear_bullet_holes() -> void:
-	for h in _bullet_holes:
+	for h in _hole_pool:
 		if is_instance_valid(h):
-			h.queue_free()
-	_bullet_holes.clear()
+			h.visible = false
+	_hole_cursor = 0
 
 
-## 墙面命中后的皮肤同色星光火星 + 绽放冲击微环（三玖 AK 打墙炸出粉蓝星芒超爽！）
-func _spawn_wall_sparks(pos: Vector3, normal: Vector3, skin_col: Color, count: int, is_custom: bool) -> void:
+func _spawn_gpu_sparks(pos: Vector3, normal: Vector3, col: Color) -> void:
+	var gp: GPUParticles3D = _spark_gpu_pool[_spark_gpu_cursor]
+	_spark_gpu_cursor = (_spark_gpu_cursor + 1) % POOL_SPARK_GPUS
+
 	var n: Vector3 = normal.normalized()
-
-	# 痛枪专属：墙面命中点绽放一圈极细樱花粉扩散光环
-	if is_custom:
-		var ring := MeshInstance3D.new()
-		var torus := TorusMesh.new()
-		torus.inner_radius = 0.055
-		torus.outer_radius = 0.072
-		ring.mesh = torus
-		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var rmat := StandardMaterial3D.new()
-		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.albedo_color = Color(skin_col.r, skin_col.g, skin_col.b, 0.88)
-		ring.material_override = rmat
-		add_child(ring)
-		ring.global_position = pos + n * 0.02
-		var up_r := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.95 else Vector3.UP
-		ring.look_at(ring.global_position + n, up_r)
-		ring.rotate_object_local(Vector3.RIGHT, PI * 0.5)
-		ring.scale = Vector3.ONE * 0.35
-		var rtw := create_tween()
-		rtw.set_parallel(true)
-		rtw.tween_property(ring, "scale", Vector3.ONE * 2.4, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		rtw.tween_property(rmat, "albedo_color:a", 0.0, 0.26)
-		rtw.chain().tween_callback(ring.queue_free)
-
-	# 火星溅射（痛枪使用樱花粉+天蓝双色星光，普通枪用暖金火星）
-	for i in range(count):
-		var spark := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.022, 0.022, 0.085) if is_custom else Vector3(0.016, 0.016, 0.055)
-		spark.mesh = box
-		spark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		if is_custom:
-			mat.albedo_color = skin_col if (i % 3 != 0) else Color(0.32, 0.85, 1.0, 0.95)
-		else:
-			mat.albedo_color = Color(1.0, randf_range(0.75, 0.95), 0.45, 0.95)
-		spark.material_override = mat
-
-		add_child(spark)
-		spark.global_position = pos + n * 0.025
-		var scatter := (n + Vector3(randf_range(-0.95, 0.95), randf_range(-0.35, 1.0), randf_range(-0.95, 0.95))).normalized()
-		var dest := pos + scatter * randf_range(0.35, 0.88) + Vector3(0.0, -0.18, 0.0)
-		var up_ref := Vector3.RIGHT if absf(scatter.dot(Vector3.UP)) > 0.95 else Vector3.UP
-		spark.look_at(dest, up_ref)
-
-		var life := randf_range(0.20, 0.34)
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(spark, "global_position", dest, life).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		tw.tween_property(mat, "albedo_color:a", 0.0, life)
-		tw.chain().tween_callback(spark.queue_free)
+	if n.length_squared() < 0.01:
+		n = Vector3.UP
+	gp.global_position = pos + n * 0.025
+	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	gp.look_at(gp.global_position + n, up_ref)
+	var pm := gp.process_material as ParticleProcessMaterial
+	if pm != null:
+		pm.color = col.lightened(0.18)
+	gp.emitting = false
+	gp.restart()
+	gp.emitting = true
 
 
-## 命中身体：皮肤同色+天蓝微火花
-func _spawn_body_hit_sparks(pos: Vector3, normal: Vector3, skin_col: Color) -> void:
+## 爆头「冰晶四角星芒 & 菱形碎片炸裂」（与 V4 破冰音效节奏同步，远距离 25~35m 依旧鲜明锐利）
+func _spawn_headshot_ice_crystal_burst(pos: Vector3, normal: Vector3, _skin_col: Color) -> void:
+	# 1. 中心冰青亮白四角星芒闪耀
+	_spawn_flare(pos, _tex_ice_star, Color(0.62, 0.95, 1.0, 1.0), 0.46, 1.65, 0.34, true)
+	# 2. 极薄晶体破碎扩散冲击环
+	_spawn_ring(pos, normal, Color(0.55, 0.92, 1.0, 0.92), 0.16, 1.25, 0.28)
+	# 3. 22 枚菱形冰晶碎片 GPU 粒子四散炸裂
+	var gp: GPUParticles3D = _ice_shard_gpu_pool[_ice_shard_gpu_cursor]
+	_ice_shard_gpu_cursor = (_ice_shard_gpu_cursor + 1) % POOL_ICE_SHARD_GPUS
 	var n: Vector3 = normal.normalized()
-	for i in range(6):
-		var dot := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = Vector3(0.022, 0.022, 0.065)
-		dot.mesh = box
-		dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = skin_col if (i % 2 == 0) else Color(0.42, 0.88, 1.0, 0.95)
-		dot.material_override = mat
-
-		add_child(dot)
-		dot.global_position = pos
-		var dir := (n + Vector3(randf_range(-0.8, 0.8), randf_range(-0.4, 0.8), randf_range(-0.8, 0.8))).normalized()
-		var tw := create_tween()
-		tw.set_parallel(true)
-		tw.tween_property(dot, "global_position", pos + dir * 0.42, 0.22)
-		tw.tween_property(mat, "albedo_color:a", 0.0, 0.22)
-		tw.chain().tween_callback(dot.queue_free)
+	if n.length_squared() < 0.01:
+		n = Vector3.UP
+	gp.global_position = pos + n * 0.03
+	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	gp.look_at(gp.global_position + n, up_ref)
+	gp.emitting = false
+	gp.restart()
+	gp.emitting = true
 
 
-## 爆头专属：华丽二次元十字星芒 + 樱粉扩散环
-func _spawn_headshot_starburst(pos: Vector3, skin_col: Color) -> void:
-	var holder := Node3D.new()
-	add_child(holder)
-	holder.global_position = pos
+func _play_remote_gunshot(weapon_id: String, pos: Vector3, is_silenced: bool) -> void:
+	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
+	if w.is_empty():
+		return
+	var sounds: Dictionary = w.get("sounds", {})
+	var fire_list: Array = sounds.get("fire_unsilenced", sounds.get("fire", [])) if (weapon_id == "m4a1" and not is_silenced) else sounds.get("fire", [])
+	var stream: AudioStream = WeaponDB.safe_load_audio_variant(fire_list)
+	if stream == null:
+		return
 
-	var star_mat := StandardMaterial3D.new()
-	star_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	star_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	star_mat.albedo_color = Color(skin_col.r, skin_col.g, skin_col.b, 0.98)
-
-	var axes := [Vector3(0.018, 0.56, 0.018), Vector3(0.56, 0.018, 0.018), Vector3(0.018, 0.018, 0.56)]
-	for sz in axes:
-		var ray := MeshInstance3D.new()
-		var b := BoxMesh.new()
-		b.size = sz
-		ray.mesh = b
-		ray.material_override = star_mat
-		ray.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		holder.add_child(ray)
-
-	holder.rotation_degrees = Vector3(randf_range(-20, 20), randf_range(0, 90), randf_range(-20, 20))
-	holder.scale = Vector3.ONE * 0.4
-
-	var tw := create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(holder, "scale", Vector3.ONE * 1.65, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	tw.tween_property(star_mat, "albedo_color:a", 0.0, 0.28).set_delay(0.05)
-	tw.chain().tween_callback(holder.queue_free)
+	var audio: AudioStreamPlayer3D = _audio_pool[_audio_cursor]
+	_audio_cursor = (_audio_cursor + 1) % POOL_AUDIO_3D
+	audio.stop()
+	audio.stream = stream
+	audio.volume_db = SettingsManager.get_sfx_db(-3.0) if SettingsManager != null else -3.0
+	audio.global_position = pos
+	audio.play()
 
 
-func _orient_cylinder_along(node: Node3D, dir: Vector3) -> void:
-	var up_ref := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.98 else Vector3.UP
-	node.look_at(node.global_position + dir, up_ref)
-	node.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+# ==============================================================================
+# 每帧池化步进更新（零 Tween 开销）
+# ==============================================================================
+
+func _step_flare_pool(delta: float) -> void:
+	for slot in _flare_pool:
+		if not bool(slot["active"]):
+			continue
+		var age: float = float(slot["age"]) + delta
+		var life: float = float(slot["life"])
+		if age >= life:
+			slot["active"] = false
+			(slot["node"] as MeshInstance3D).visible = false
+			continue
+		slot["age"] = age
+		var t: float = age / life
+		var s: float = lerpf(float(slot["s0"]), float(slot["s1"]), sin(minf(1.0, t * 1.45) * PI * 0.5))
+		var mi: MeshInstance3D = slot["node"]
+		mi.scale = Vector3.ONE * s
+		if bool(slot["face_cam"]):
+			_orient_flare_to_cam(mi, float(slot["roll"]))
+		var col: Color = slot["col"]
+		(slot["mat"] as StandardMaterial3D).albedo_color.a = col.a * (1.0 - t * t)
 
 
-func _generate_bullet_hole_texture() -> ImageTexture:
+func _step_ring_pool(delta: float) -> void:
+	for slot in _ring_pool:
+		if not bool(slot["active"]):
+			continue
+		var age: float = float(slot["age"]) + delta
+		var life: float = float(slot["life"])
+		if age >= life:
+			slot["active"] = false
+			(slot["node"] as MeshInstance3D).visible = false
+			continue
+		slot["age"] = age
+		var t: float = age / life
+		var ease_out: float = 1.0 - pow(1.0 - t, 2.2)
+		var s: float = lerpf(float(slot["s0"]), float(slot["s1"]), ease_out)
+		(slot["node"] as MeshInstance3D).scale = Vector3.ONE * s
+		var col: Color = slot["col"]
+		(slot["mat"] as StandardMaterial3D).albedo_color.a = col.a * (1.0 - t)
+
+
+func _step_tracer_pool(delta: float) -> void:
+	for slot in _tracer_pool:
+		if not bool(slot["active"]):
+			continue
+		var age: float = float(slot["age"]) + delta
+		var life: float = float(slot["life"])
+		if age >= life:
+			slot["active"] = false
+			(slot["node"] as MeshInstance3D).visible = false
+			continue
+		slot["age"] = age
+		var t: float = age / life
+		var mi: MeshInstance3D = slot["node"]
+		mi.global_position = (slot["p0"] as Vector3).lerp(slot["p1"] as Vector3, t)
+		var alpha_scale: float = 1.0 if t < 0.5 else clampf(1.0 - (t - 0.5) / 0.5, 0.0, 1.0)
+		var col: Color = slot["col"]
+		(slot["mat"] as StandardMaterial3D).albedo_color.a = col.a * alpha_scale
+
+
+func _step_vapor_pool(delta: float) -> void:
+	for slot in _vapor_pool:
+		if not bool(slot["active"]):
+			continue
+		var age: float = float(slot["age"]) + delta
+		var life: float = float(slot["life"])
+		if age >= life:
+			slot["active"] = false
+			(slot["node"] as MeshInstance3D).visible = false
+			continue
+		slot["age"] = age
+		var t: float = age / life
+		var mi: MeshInstance3D = slot["node"]
+		var w: float = float(slot["w0"]) * lerpf(1.0, 2.1, t)
+		mi.scale = Vector3(w, w, float(slot["len"]))
+		var col: Color = slot["base_col"]
+		(slot["mat"] as StandardMaterial3D).albedo_color.a = col.a * (1.0 - t)
+
+
+func _orient_flare_to_cam(mi: MeshInstance3D, roll_rad: float) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam != null and mi.global_position.distance_squared_to(cam.global_position) > 0.001:
+		mi.look_at(cam.global_position, Vector3.UP)
+	mi.rotate_object_local(Vector3.FORWARD, roll_rad)
+
+
+# ==============================================================================
+# 工具方法：加法材质、X 交叉光带网格与程序化柔边贴图生成（全部仅启动生成一次）
+# ==============================================================================
+
+func _make_additive_mat(tex: Texture2D) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.albedo_texture = tex
+	return mat
+
+
+## 生成由两个正交平面交叉组成的体积光带网格（局部 -Z 为头端 UV.y=0，+Z 为尾端 UV.y=1）
+func _build_cross_ribbon_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 水平光带面（沿 X 轴展开）
+	_add_ribbon_quad(st, Vector3(-0.5, 0.0, -0.5), Vector3(0.5, 0.0, -0.5), Vector3(0.5, 0.0, 0.5), Vector3(-0.5, 0.0, 0.5))
+	# 垂直光带面（沿 Y 轴展开，任意视角均无扁平消失死角）
+	_add_ribbon_quad(st, Vector3(0.0, -0.5, -0.5), Vector3(0.0, 0.5, -0.5), Vector3(0.0, 0.5, 0.5), Vector3(0.0, -0.5, 0.5))
+	return st.commit()
+
+
+func _add_ribbon_quad(st: SurfaceTool, h0: Vector3, h1: Vector3, t1: Vector3, t0: Vector3) -> void:
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(h0)
+	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(h1)
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(t1)
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(h0)
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(t1)
+	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(t0)
+
+
+func _build_ice_shard_color_ramp() -> GradientTexture1D:
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.88, 0.98, 1.0, 1.0))
+	grad.add_point(0.45, Color(0.52, 0.92, 1.0, 0.85))
+	grad.set_color(grad.get_point_count() - 1, Color(1.0, 0.65, 0.88, 0.0))
+	var gtex := GradientTexture1D.new()
+	gtex.gradient = grad
+	return gtex
+
+
+## 生成放射星焰贴图（four_point_ice=true 时生成锐利冰晶四角星芒，否则生成枪口 8 向星焰）
+func _gen_star_flare_texture(sz: int, four_point_ice: bool) -> ImageTexture:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = (sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var nx: float = (float(x) - half) / half
+			var ny: float = (float(y) - half) / half
+			var r: float = sqrt(nx * nx + ny * ny)
+			if r >= 1.0:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			# 锐利十字星芒峰值
+			var cross_x: float = exp(-absf(ny) * 14.0) * maxf(0.0, 1.0 - absf(nx))
+			var cross_y: float = exp(-absf(nx) * 14.0) * maxf(0.0, 1.0 - absf(ny))
+			var star_val: float = maxf(cross_x, cross_y)
+			if not four_point_ice:
+				# 枪口焰叠加 45° 斜向短芒，形成热闹放射星焰
+				var dx: float = (nx + ny) * 0.7071
+				var dy: float = (nx - ny) * 0.7071
+				var diag1: float = exp(-absf(dy) * 16.0) * maxf(0.0, 1.0 - absf(dx) * 1.35)
+				var diag2: float = exp(-absf(dx) * 16.0) * maxf(0.0, 1.0 - absf(dy) * 1.35)
+				star_val = maxf(star_val, maxf(diag1, diag2) * 0.72)
+			var core: float = exp(-r * r * 14.0)
+			var edge_fade: float = clampf((1.0 - r) * 2.5, 0.0, 1.0)
+			var intensity: float = clampf((core + star_val * 0.95) * edge_fade, 0.0, 1.0)
+			var whiten: float = clampf(core * 0.9 + star_val * 0.35, 0.0, 1.0)
+			img.set_pixel(x, y, Color(lerpf(0.85, 1.0, whiten), lerpf(0.92, 1.0, whiten), 1.0, intensity))
+	return ImageTexture.create_from_image(img)
+
+
+## 生成极薄空气冲击波 / 消音器微气环柔边贴图
+func _gen_soft_ring_texture(sz: int) -> ImageTexture:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = (sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var nx: float = (float(x) - half) / half
+			var ny: float = (float(y) - half) / half
+			var r: float = sqrt(nx * nx + ny * ny)
+			if r >= 0.98:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			var band: float = exp(-pow((r - 0.74) / 0.085, 2.0))
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, band))
+	return ImageTexture.create_from_image(img)
+
+
+## 生成头亮白、尾渐透明的彗星渐变曳光贴图（v=0 为头部亮白，v=1 为尾部柔和消散）
+func _gen_comet_tracer_texture(w: int, h: int) -> ImageTexture:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(h):
+		var v: float = float(y) / float(h - 1)
+		# 头部(v=0) 0..0.12 快速点亮，随后平稳长尾消散到 v=1
+		var len_env: float = smoothstep(0.0, 0.08, v) * pow(maxf(0.0, 1.0 - v), 1.35)
+		var head_white: float = exp(-pow((v - 0.09) / 0.11, 2.0))
+		for x in range(w):
+			var u: float = (float(x) / float(w - 1) - 0.5) * 2.0
+			var radial: float = exp(-u * u * 5.2)
+			var alpha: float = clampf(len_env * radial, 0.0, 1.0)
+			# 头端 RGB 拉向高亮纯白，中尾端透出材质主色调
+			var c_mix: float = clampf(head_white * 0.75 + exp(-u * u * 16.0) * 0.25, 0.0, 1.0)
+			img.set_pixel(x, y, Color(lerpf(0.85, 1.45, c_mix), lerpf(0.85, 1.45, c_mix), lerpf(0.85, 1.45, c_mix), alpha))
+	return ImageTexture.create_from_image(img)
+
+
+## 生成 AWP 气浪细长渐变光带贴图
+func _gen_vapor_ribbon_texture(w: int, h: int) -> ImageTexture:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(h):
+		var v: float = float(y) / float(h - 1)
+		var ends: float = sin(v * PI)
+		for x in range(w):
+			var u: float = (float(x) / float(w - 1) - 0.5) * 2.0
+			var radial: float = exp(-u * u * 4.0)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, ends * radial))
+	return ImageTexture.create_from_image(img)
+
+
+func _gen_spark_dot_texture(sz: int) -> ImageTexture:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = (sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var nx: float = (float(x) - half) / half
+			var ny: float = (float(y) - half) / half
+			var r: float = sqrt(nx * nx + ny * ny)
+			var alpha: float = exp(-r * r * 5.8) if r < 1.0 else 0.0
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+	return ImageTexture.create_from_image(img)
+
+
+## 生成爆头专属尖锐菱形冰晶碎片贴图
+func _gen_diamond_shard_texture(sz: int) -> ImageTexture:
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half: float = (sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var nx: float = absf((float(x) - half) / half)
+			var ny: float = absf((float(y) - half) / half)
+			# 竖长菱形晶体切面（L1 范数）
+			var d: float = nx * 1.45 + ny * 0.92
+			if d >= 0.96:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+				continue
+			var alpha: float = clampf((0.96 - d) * 4.0, 0.0, 1.0)
+			var glint: float = clampf(1.0 - d * 0.65, 0.45, 1.0)
+			img.set_pixel(x, y, Color(glint, minf(1.0, glint + 0.08), 1.0, alpha))
+	return ImageTexture.create_from_image(img)
+
+
+func _gen_bullet_hole_texture() -> ImageTexture:
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	var c := Vector2(31.5, 31.5)
 	for y in range(64):
@@ -419,24 +830,3 @@ func _generate_bullet_hole_texture() -> ImageTexture:
 				var t2: float = (d - 0.62) / 0.30
 				img.set_pixel(x, y, Color(0.22, 0.18, 0.26, lerpf(0.28, 0.0, t2)))
 	return ImageTexture.create_from_image(img)
-
-
-func _play_remote_gunshot(weapon_id: String, pos: Vector3) -> void:
-	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
-	if w.is_empty():
-		return
-	var sounds: Dictionary = w.get("sounds", {})
-	var fire_list: Array = sounds.get("fire", [])
-	var stream: AudioStream = WeaponDB.safe_load_audio_variant(fire_list)
-	if stream == null:
-		return
-
-	var audio := AudioStreamPlayer3D.new()
-	audio.stream = stream
-	audio.max_distance = 75.0
-	audio.unit_size = 12.0
-	audio.volume_db = SettingsManager.get_sfx_db(-3.0) if SettingsManager != null else -3.0
-	add_child(audio)
-	audio.global_position = pos
-	audio.finished.connect(audio.queue_free)
-	audio.play()

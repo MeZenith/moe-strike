@@ -135,8 +135,8 @@ func _process(delta: float) -> void:
 		_override_timer = maxf(0.0, _override_timer - delta)
 
 
-## 初始化角色外观与动画库（enable_mixamo=false 时保持 VRM 原生自然优雅站姿，适合 3D 主界面看板）
-func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true) -> void:
+## 初始化角色外观与动画库（is_showcase=true 时用于 3D 主界面看板，不挂局内战术袖标；全局已移除头顶光环）
+func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, is_showcase: bool = false) -> void:
 	_ensure_pivot()
 	_is_local = is_local_player
 	_is_dead = false
@@ -189,8 +189,89 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true) 
 		else:
 			_apply_natural_showcase_pose(_skeleton)
 		_setup_hand_weapon_mount(_skeleton)
+		if not is_showcase:
+			_setup_tactical_armbands(_skeleton, team)
 		if not _held_weapon_id.is_empty():
 			equip_third_person_weapon(_held_weapon_id)
+
+
+## 局内第三人称阵营标识：在左右上臂骨骼挂载蓝/红战术袖标（全局去光环后的清晰敌我辨识）
+func _setup_tactical_armbands(skel: Skeleton3D, team: int) -> void:
+	if skel == null:
+		return
+	var team_col := Color(0.18, 0.76, 1.0, 1.0) if team == NetworkManager.TEAM_BLUE else Color(1.0, 0.28, 0.52, 1.0)
+	var stripe_col := Color(0.95, 0.98, 1.0, 1.0)
+	var arm_pairs := [
+		["LeftArmBand", BONE_ALIASES["leftarm"], BONE_ALIASES["leftforearm"]],
+		["RightArmBand", BONE_ALIASES["rightarm"], BONE_ALIASES["rightforearm"]],
+	]
+
+	for pair in arm_pairs:
+		var band_name: String = pair[0]
+		var upper_bone := ""
+		var lower_bone := ""
+		for cand in pair[1]:
+			if skel.find_bone(String(cand)) >= 0:
+				upper_bone = String(cand)
+				break
+		for cand2 in pair[2]:
+			if skel.find_bone(String(cand2)) >= 0:
+				lower_bone = String(cand2)
+				break
+		if upper_bone.is_empty() or lower_bone.is_empty():
+			continue
+
+		var lower_idx := skel.find_bone(lower_bone)
+		var arm_vec: Vector3 = skel.get_bone_rest(lower_idx).origin
+		var arm_len: float = arm_vec.length()
+		if arm_len < 0.05:
+			continue
+		var arm_dir: Vector3 = arm_vec / arm_len
+
+		var ba := BoneAttachment3D.new()
+		ba.name = band_name
+		ba.bone_name = upper_bone
+		skel.add_child(ba)
+
+		var band_holder := Node3D.new()
+		band_holder.position = arm_dir * (arm_len * 0.44)
+		# 让圆柱局部 +Y 精准对齐上臂骨骼走向，稳稳套在袖子上
+		band_holder.quaternion = Quaternion(Vector3.UP, arm_dir)
+		ba.add_child(band_holder)
+
+		var main_band := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.064
+		cyl.bottom_radius = 0.062
+		cyl.height = 0.064
+		cyl.radial_segments = 20
+		main_band.mesh = cyl
+		var bmat := StandardMaterial3D.new()
+		bmat.albedo_color = team_col
+		bmat.emission_enabled = true
+		bmat.emission = team_col
+		bmat.emission_energy_multiplier = 0.45
+		bmat.roughness = 0.42
+		main_band.material_override = bmat
+		if _is_local:
+			main_band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		band_holder.add_child(main_band)
+
+		# 中央白色战术识别细环
+		var stripe := MeshInstance3D.new()
+		var scyl := CylinderMesh.new()
+		scyl.top_radius = 0.066
+		scyl.bottom_radius = 0.066
+		scyl.height = 0.014
+		scyl.radial_segments = 20
+		stripe.mesh = scyl
+		var smat := StandardMaterial3D.new()
+		smat.albedo_color = stripe_col
+		smat.roughness = 0.35
+		stripe.material_override = smat
+		if _is_local:
+			stripe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+		band_holder.add_child(stripe)
 
 
 ## 在 VRM 骨架的 RightHand 骨骼上挂载 BoneAttachment3D，供主界面看板与战局第三人称角色稳稳端枪
@@ -338,7 +419,7 @@ func _load_runtime_vrm(file_path: String) -> Node3D:
 	return node as Node3D if node is Node3D else null
 
 
-## 构建二次元比例（1.66m）清爽占位人偶（带头环 Halo 蔚蓝档案小彩蛋！）
+## 构建二次元比例（1.66m）清爽占位人偶（配红蓝战术袖标，无头顶光环）
 func _build_fallback_anime_doll(team: int) -> Node3D:
 	var root := Node3D.new()
 	root.name = "FallbackAnimeDoll"
@@ -366,18 +447,21 @@ func _build_fallback_anime_doll(team: int) -> Node3D:
 	head.material_override = hmat
 	root.add_child(head)
 
-	# 蔚蓝档案招牌头顶光环 Halo！
-	var halo := MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.18
-	torus.outer_radius = 0.21
-	halo.mesh = torus
-	halo.position = Vector3(0.0, 1.78, 0.0)
-	var halo_mat := StandardMaterial3D.new()
-	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	halo_mat.albedo_color = main_col.lightened(0.25)
-	halo.material_override = halo_mat
-	root.add_child(halo)
+	# 战术袖标识别带
+	var armband := MeshInstance3D.new()
+	var acap := CylinderMesh.new()
+	acap.top_radius = 0.23
+	acap.bottom_radius = 0.23
+	acap.height = 0.08
+	armband.mesh = acap
+	armband.position = Vector3(0.0, 1.08, 0.0)
+	var amat := StandardMaterial3D.new()
+	amat.albedo_color = Color(0.18, 0.78, 1.0, 1.0) if team == NetworkManager.TEAM_BLUE else Color(1.0, 0.30, 0.54, 1.0)
+	amat.emission_enabled = true
+	amat.emission = amat.albedo_color
+	amat.emission_energy_multiplier = 0.5
+	armband.material_override = amat
+	root.add_child(armband)
 	return root
 
 

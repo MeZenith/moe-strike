@@ -4,7 +4,7 @@ class_name RangeTarget
 ##
 ## 挂在节点：RangeWorld/Targets 下的各个固定靶 / 横向移动靶
 ## 功能：
-## 1. 构建带头/胸/四肢分区受击盒（Layer 3 Hitbox）的清爽蔚蓝人形靶（头顶配标志性樱粉光环）
+## 1. 构建带头/胸/四肢分区受击盒（Layer 3 Hitbox）的标准高对比人形靶（无头顶光环）
 ## 2. 命中瞬间在命中点上方浮显 3D 伤害浮字（如「头部 -144 [爆头]」「躯干 -36」），并闪烁受击高光
 ## 3. 血量归零后向后倒靶，同时走 GameManager 播报触发三玖连杀/爆头徽章 + 递进冰晶音效，1.6 秒后自动弹起复位
 ## 4. 支持横向往返滑轨移动，速度由 RangeController 快捷控台实时调节
@@ -165,22 +165,9 @@ func _build_target_visuals_and_hitboxes() -> void:
 	head_face.material_override = hf_mat
 	_pivot.add_child(head_face)
 
-	# 头顶光环（蔚蓝档案辨识标志，辅助快速拉枪定位爆头高度）
-	var halo := MeshInstance3D.new()
-	var halo_torus := TorusMesh.new()
-	halo_torus.inner_radius = 0.15
-	halo_torus.outer_radius = 0.18
-	halo.mesh = halo_torus
-	halo.position = Vector3(0.0, 1.82, 0.0)
-	var halo_mat := StandardMaterial3D.new()
-	halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	halo_mat.albedo_color = Color(0.28, 0.86, 1.0, 1.0) if not is_moving else Color(1.0, 0.44, 0.78, 1.0)
-	halo.material_override = halo_mat
-	_pivot.add_child(halo)
-
 	# 靶顶精简距离与血量标（紧凑不遮挡相邻靶位）
 	_hp_label = Label3D.new()
-	_hp_label.position = Vector3(0.0, 2.02, 0.0)
+	_hp_label.position = Vector3(0.0, 1.94, 0.0)
 	_hp_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_hp_label.font_size = 24
 	_hp_label.outline_size = 7

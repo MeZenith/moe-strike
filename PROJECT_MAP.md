@@ -25,8 +25,11 @@ res://
 │   ├── weapons/custom/                 # 自制高精度二次元痛枪（如 ak47.glb = 中野三玖 AK）
 │   ├── ui/
 │   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
-│   │   └── kill_icons/miku_ak/         # 10 张 Flood Fill 透明三玖连杀/爆头徽章 (kill_1..5, hs_1..5)
-│   ├── audio/kill_sfx/ice/             # 10 条递进式冰晶击杀/爆头音效 (ice_kill_1..5, ice_hs_1..5)
+│   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
+│   │   └── kill_icons/miku_ak/         # 早期 10 张 Flood Fill 透明三玖连杀/爆头徽章 (备用)
+│   ├── audio/
+│   │   ├── kill_sfx/v4/                # 10 条全 CC0 48kHz 破冰击杀/爆头音效 (kill_1..5, headshot_1..5)
+│   │   └── kill_sfx/ice/               # 早期冰晶击杀音效 (备用)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
 │   │   ├── maps/de_dust2/de_dust2.glb
 │   │   ├── models/weapons/{ak47,m4a1,awp,knife}/ (v_*, p_*, w_*.glb)
@@ -42,21 +45,21 @@ res://
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新/粉红三渲二地图着色器（ACES 防过曝版）
 │   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
 │   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
-│   └── decals/                         # 预留墙面二次元贴纸/海报挂点素材
+│   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面）
 │   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面（图形Logo + 顶部斜切午夜蓝导航 + 左下玩家名片 + 右下DEPLOY斜切主按钮）
-│   ├── main/MainMenu3D.tscn            # 蔚蓝档案校园天台 3D 展示台（天台护栏/建筑/樱花花瓣粒子 + ±2° 鼠标视差 + VRM 端枪 + 光环）
-│   ├── ui/SettingsUI.tscn              # 完整设置菜单（灵敏度/FOV/CF三型准星+1px描边/画面/音量，蔚蓝浅白卡片主题，持久到 user://settings.cfg）
-│   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 贴纸挂点 + 红蓝 8v8 出生点 + Players容器
+│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（冷暖光影/低饱和蓝灰地砖/铁丝网护栏/水塔/教学楼群/柔边樱花/VRM 端枪，无光环）
+│   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
+│   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 定稿海报挂点 + 红蓝 8v8 出生点 + Players容器
 │   ├── world/RangeWorld.tscn           # 蔚蓝档案风高对比战术靶场（深蓝灰防滑地坪+深午夜蓝背墙+十环靶+4枪实景武器桌+压枪墙+B键控台）
 │   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
-│   └── ui/GameHUD.tscn                 # CF 布局 + 无黑框极简 HUD + CF A/B/C型自绘准星(2K自适应+1px描边) + 底部三玖徽章（靶场自动精简隐藏比分与播报）
+│   └── ui/GameHUD.tscn                 # CF 布局 + 无黑框极简 HUD + FPS/Ping 实时指示 + CF A/B/C型自绘准星(自由配色+外线开关) + 底部原创连杀徽章
 └── scripts/
     ├── autoload/
     │   ├── WeaponDB.gd                 # 武器配置表（真实 CS1.6 首发精度 AK 0.16°/M4 0.12° + 经典压枪曲线）+ 奥特飞踢配置 + 资源路径
-    │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/1~5连杀与爆头图标 + 10条递进式冰晶击杀音效）
-    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含 CF A/B/C 型准星与 1px 深色描边开关）
+    │   ├── SkinDB.gd                   # 通用皮肤系统（武器模型/专属弹道色/原创 512×512 连杀爆头徽章 + V4 全 CC0 破冰击杀音效）
+    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/默认显示 FPS）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算、计分板、击杀播报、3秒重生调度
     ├── player/
@@ -65,13 +68,13 @@ res://
     │   ├── BotAI.gd                    # 服务端权威 BOT AI（Dust2 17路点 BFS 巡逻、Layer 1 通视索敌、急停点射、三档难度）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── ViewModelController.gd      # 第一人称枪模（优先自制痛枪+Tween程序化动画/Magazine弹匣抽插/F检视，回退CS原版）
-    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Rest-Pose 共轭 Mixamo 18 动作重定向、RightHand 端枪挂点（含大厅低姿偏移）、面部表情联动
+    │   └── VrmAvatarController.gd      # 第三人称 VRM 加载、Rest-Pose 共轭 Mixamo 18 动作重定向、RightHand 端枪挂点、局内红蓝战术袖标（全局无光环）
     ├── world/
-    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷 BA 粉红/清新材质、贴纸挂点、8v8出生点、BOT路点图
+    │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷 BA 粉红/清新材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台）
-    │   ├── RangeTarget.gd              # 标准高对比十环人形靶（头红粉爆头圆/胸十环靶心/3D部位伤害浮字/倒靶复位与三玖徽章+冰晶音效联动）
+    │   ├── RangeTarget.gd              # 标准高对比十环人形靶（头红粉爆头圆/胸十环靶心/3D部位伤害浮字/倒靶复位与原创徽章+V4破冰音效联动）
     │   ├── RangeTargetHitbox.gd        # 靶场人形靶 Layer 3 受击盒代理（供 GameManager 权威射线统一命中）
-    │   └── ImpactFx.gd                 # 枪口高速极细曳光弹、AWP气浪尾迹、墙面弹孔(靶场180发池化+清墙)+火星溅射、爆头精致星芒
+    │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D（星焰枪口/M4消音微气环/彗星弹道/AWP气浪/破冰四角星&菱形碎片）
     └── ui/
         ├── LobbyUI.gd
         └── GameHUD.gd

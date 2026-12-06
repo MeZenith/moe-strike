@@ -19,10 +19,10 @@ const CROSSHAIR_COLORS: Array[Dictionary] = [
 	{"name": "纯净亮白", "color": Color(1.0, 1.0, 1.0, 0.98)},
 ]
 
-## CF（穿越火线）经典三套准星样式：0=A型十字, 1=B型圆环+短十字, 2=C型T字瞄头缺口
+## CF（穿越火线）经典三套准星样式：0=A型十字, 1=B型纯净圆环, 2=C型T字瞄头缺口
 const CROSSHAIR_STYLES: Array[String] = [
 	"A 型 · 经典十字",
-	"B 型 · CF 圆环准星",
+	"B 型 · CF 纯净圆环",
 	"C 型 · T 型顶部缺口",
 ]
 
@@ -39,11 +39,13 @@ const FPS_OPTIONS: Array[int] = [0, 60, 120, 144, 240]
 var mouse_sensitivity: float = 1.0
 var scope_sens_mult: float = 0.55
 var fov: float = 75.0
-var crosshair_style: int = 1       # 0=A型十字, 1=B型CF圆环, 2=C型T字顶部缺口
-var crosshair_color_idx: int = 0
+var crosshair_style: int = 1       # 0=A型十字, 1=B型CF纯净圆环, 2=C型T字顶部缺口
+var crosshair_color_idx: int = 0   # 兼容旧版预设色下标（用于旧配置平滑迁移）
+var crosshair_color: Color = Color(0.18, 1.0, 0.38, 0.98) # 自由准星颜色（支持任意调色盘与快捷色块）
 var crosshair_size: float = 10.0
 var crosshair_thickness: float = 2.0
 var crosshair_dot: bool = false
+var crosshair_show_lines: bool = true # 显示准星外线（关闭外线 + 开启中心点 = 纯圆点准星）
 var crosshair_outline: bool = true # 默认开启 1px 深色描边，明亮地图绝不发虚
 var crosshair_dynamic: bool = true
 
@@ -85,9 +87,13 @@ func load_settings() -> void:
 	fov = clampf(float(cfg.get_value("controls", "fov", 75.0)), 75.0, 110.0)
 	crosshair_style = clampi(int(cfg.get_value("controls", "crosshair_style", 1)), 0, CROSSHAIR_STYLES.size() - 1)
 	crosshair_color_idx = clampi(int(cfg.get_value("controls", "crosshair_color_idx", 0)), 0, CROSSHAIR_COLORS.size() - 1)
+	var fallback_col: Color = CROSSHAIR_COLORS[crosshair_color_idx]["color"]
+	var saved_col: Variant = cfg.get_value("controls", "crosshair_color", fallback_col)
+	crosshair_color = saved_col as Color if saved_col is Color else fallback_col
 	crosshair_size = clampf(float(cfg.get_value("controls", "crosshair_size", 10.0)), 4.0, 22.0)
 	crosshair_thickness = clampf(float(cfg.get_value("controls", "crosshair_thickness", 2.0)), 1.0, 5.0)
 	crosshair_dot = bool(cfg.get_value("controls", "crosshair_dot", false))
+	crosshair_show_lines = bool(cfg.get_value("controls", "crosshair_show_lines", true))
 	crosshair_outline = bool(cfg.get_value("controls", "crosshair_outline", true))
 	crosshair_dynamic = bool(cfg.get_value("controls", "crosshair_dynamic", true))
 
@@ -118,9 +124,11 @@ func save_settings() -> void:
 	cfg.set_value("controls", "fov", fov)
 	cfg.set_value("controls", "crosshair_style", crosshair_style)
 	cfg.set_value("controls", "crosshair_color_idx", crosshair_color_idx)
+	cfg.set_value("controls", "crosshair_color", crosshair_color)
 	cfg.set_value("controls", "crosshair_size", crosshair_size)
 	cfg.set_value("controls", "crosshair_thickness", crosshair_thickness)
 	cfg.set_value("controls", "crosshair_dot", crosshair_dot)
+	cfg.set_value("controls", "crosshair_show_lines", crosshair_show_lines)
 	cfg.set_value("controls", "crosshair_outline", crosshair_outline)
 	cfg.set_value("controls", "crosshair_dynamic", crosshair_dynamic)
 
@@ -152,9 +160,11 @@ func reset_defaults() -> void:
 	fov = 75.0
 	crosshair_style = 1
 	crosshair_color_idx = 0
+	crosshair_color = CROSSHAIR_COLORS[0]["color"]
 	crosshair_size = 10.0
 	crosshair_thickness = 2.0
 	crosshair_dot = false
+	crosshair_show_lines = true
 	crosshair_outline = true
 	crosshair_dynamic = true
 	window_mode = 0
@@ -217,9 +227,16 @@ func get_mouse_rad_per_px(scope_level: int = 0) -> float:
 	return base
 
 
-## 获取当前选中的准星颜色
+## 获取当前准星颜色（优先使用自由调色盘颜色）
 func get_crosshair_color() -> Color:
-	return CROSSHAIR_COLORS[clampi(crosshair_color_idx, 0, CROSSHAIR_COLORS.size() - 1)]["color"]
+	return crosshair_color
+
+
+## 选中快捷颜色预设块并同步更新自由准星颜色
+func apply_crosshair_preset(idx: int) -> void:
+	crosshair_color_idx = clampi(idx, 0, CROSSHAIR_COLORS.size() - 1)
+	crosshair_color = CROSSHAIR_COLORS[crosshair_color_idx]["color"]
+	save_settings()
 
 
 ## 按设置比例折算枪械/战斗音效 dB 值

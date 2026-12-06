@@ -14,12 +14,14 @@ signal closed
 @onready var fov_slider: HSlider = %FovSlider
 @onready var fov_val: Label = %FovVal
 @onready var ch_style_opt: OptionButton = %ChStyleOpt
-@onready var ch_color_opt: OptionButton = %ChColorOpt
+@onready var ch_color_picker: ColorPickerButton = %ChColorPicker
+@onready var ch_color_swatches: HBoxContainer = %ChColorSwatches
 @onready var ch_size_slider: HSlider = %ChSizeSlider
 @onready var ch_size_val: Label = %ChSizeVal
 @onready var ch_thick_slider: HSlider = %ChThickSlider
 @onready var ch_thick_val: Label = %ChThickVal
 @onready var ch_dot_chk: CheckButton = %ChDotChk
+@onready var ch_lines_chk: CheckButton = %ChLinesChk
 @onready var ch_outline_chk: CheckButton = %ChOutlineChk
 @onready var ch_dyn_chk: CheckButton = %ChDynChk
 
@@ -59,9 +61,34 @@ func _populate_dropdowns() -> void:
 	for s_name in SettingsManager.CROSSHAIR_STYLES:
 		ch_style_opt.add_item(s_name)
 
-	ch_color_opt.clear()
-	for item in SettingsManager.CROSSHAIR_COLORS:
-		ch_color_opt.add_item(String(item["name"]))
+	# 构建快捷色块按钮（支持一键切换常用色，同时保留右侧自由调色盘）
+	for child in ch_color_swatches.get_children():
+		child.queue_free()
+	for i in range(SettingsManager.CROSSHAIR_COLORS.size()):
+		var item: Dictionary = SettingsManager.CROSSHAIR_COLORS[i]
+		var col: Color = item["color"]
+		var sw := Button.new()
+		sw.custom_minimum_size = Vector2(28, 28)
+		sw.tooltip_text = String(item["name"])
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = col
+		sb.border_color = Color(0.18, 0.28, 0.42, 0.90)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(5)
+		var sbh := sb.duplicate()
+		sbh.border_color = Color(0.05, 0.62, 0.92, 1.0)
+		sbh.set_border_width_all(3)
+		sw.add_theme_stylebox_override("normal", sb)
+		sw.add_theme_stylebox_override("hover", sbh)
+		sw.add_theme_stylebox_override("pressed", sbh)
+		var preset_idx: int = i
+		sw.pressed.connect(func() -> void:
+			SettingsManager.apply_crosshair_preset(preset_idx)
+			_loading_ui = true
+			ch_color_picker.color = SettingsManager.crosshair_color
+			_loading_ui = false
+		)
+		ch_color_swatches.add_child(sw)
 
 	win_mode_opt.clear()
 	win_mode_opt.add_item("窗口化")
@@ -105,9 +132,9 @@ func _connect_controls() -> void:
 			SettingsManager.crosshair_style = i
 			SettingsManager.save_settings()
 	)
-	ch_color_opt.item_selected.connect(func(i: int) -> void:
+	ch_color_picker.color_changed.connect(func(c: Color) -> void:
 		if not _loading_ui:
-			SettingsManager.crosshair_color_idx = i
+			SettingsManager.crosshair_color = c
 			SettingsManager.save_settings()
 	)
 	ch_size_slider.value_changed.connect(func(v: float) -> void:
@@ -125,6 +152,11 @@ func _connect_controls() -> void:
 	ch_dot_chk.toggled.connect(func(on: bool) -> void:
 		if not _loading_ui:
 			SettingsManager.crosshair_dot = on
+			SettingsManager.save_settings()
+	)
+	ch_lines_chk.toggled.connect(func(on: bool) -> void:
+		if not _loading_ui:
+			SettingsManager.crosshair_show_lines = on
 			SettingsManager.save_settings()
 	)
 	ch_outline_chk.toggled.connect(func(on: bool) -> void:
@@ -222,12 +254,13 @@ func refresh_from_manager() -> void:
 	fov_slider.value = SettingsManager.fov
 	fov_val.text = "%d°" % int(round(SettingsManager.fov))
 	ch_style_opt.selected = SettingsManager.crosshair_style
-	ch_color_opt.selected = SettingsManager.crosshair_color_idx
+	ch_color_picker.color = SettingsManager.crosshair_color
 	ch_size_slider.value = SettingsManager.crosshair_size
 	ch_size_val.text = "%d px" % int(round(SettingsManager.crosshair_size))
 	ch_thick_slider.value = SettingsManager.crosshair_thickness
 	ch_thick_val.text = "%d px" % int(round(SettingsManager.crosshair_thickness))
 	ch_dot_chk.button_pressed = SettingsManager.crosshair_dot
+	ch_lines_chk.button_pressed = SettingsManager.crosshair_show_lines
 	ch_outline_chk.button_pressed = SettingsManager.crosshair_outline
 	ch_dyn_chk.button_pressed = SettingsManager.crosshair_dynamic
 
