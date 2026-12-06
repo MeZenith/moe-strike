@@ -10,19 +10,20 @@
     --output_dir "D:\\Game\\素材\\最新素材\\characters_for_mixamo"
     --height     1.80
 
-本脚本自动完成 3 件核心预处理（为后续上传 Mixamo 3 分钟自动绑骨做准备）：
-1. 【防走光安全裤】在裙底内侧（骨盆至大腿根部区域）自动采样模型尺寸，生成贴合的黑色哑光安全裤网格。
-2. 【脚底归零 + 1.80m 标准身高】将角色水平居中、脚底精准对齐 Z=0.0，并等比缩放到 1.80m 标准身高后应用全部变换。
-3. 【内嵌贴图 FBX 导出】打包全部贴图纹理并导出为 Mixamo 兼容的 .fbx（01_lingxue.fbx / 02_taonai.fbx / 03_qinglan.fbx）。
+本脚本自动完成 3 件核心预处理（零额外穿模几何，100% 适配 AccuRIG / Mixamo 绑骨）：
+1. 【零穿模防走光安全裤】不新增任何外部圆柱体或穿模网格！直接扫描原始角色网格中位于
+   「裙摆高度内侧、靠近胯部与裙底内面」的多边形面片，赋予纯黑哑光材质，彻底防走光且
+   100% 保留原始干净拓扑，不干扰 AccuRIG / Mixamo 自动绑骨权重。
+2. 【脚底归零 + 1.80m 标准身高】将角色水平居中、脚底精准对齐 Z=0.0，并等比缩放到 1.80m
+   标准身高后应用全部变换。
+3. 【内嵌贴图 FBX 导出】打包全部贴图纹理并导出为标准 .fbx（01_lingxue.fbx / 02_taonai.fbx / 03_qinglan.fbx）。
 """
 
 import argparse
 import math
-import os
 import sys
 from pathlib import Path
 
-import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
@@ -31,7 +32,7 @@ DEFAULT_INPUT_DIR = r"D:\Game\素材\最新素材\characters_apose"
 DEFAULT_OUTPUT_DIR = r"D:\Game\素材\最新素材\characters_for_mixamo"
 DEFAULT_TARGET_HEIGHT = 1.80
 
-# 中文源文件名 -> Mixamo 安全英文文件名映射表
+# 中文源文件名 -> AccuRIG / Mixamo 安全英文文件名映射表
 NAME_MAP = {
     "看板娘建模": "01_lingxue",
     "粉毛建模": "02_taonai",
@@ -95,7 +96,7 @@ def compute_world_bounds(mesh_objects):
 def normalize_height_and_ground(target_height: float):
     """
     将角色水平居中到 (X=0, Y=0)、脚底贴地 Z=0，并等比缩放到目标身高（默认 1.80m）。
-    最后应用所有物体变换，防止 Mixamo 出现缩放异常或悬空。
+    最后应用所有物体变换，防止 AccuRIG / Mixamo 出现缩放异常或悬空。
     """
     mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
     if not mesh_objs:
@@ -110,11 +111,9 @@ def normalize_height_and_ground(target_height: float):
     center_x = (min_co.x + max_co.x) * 0.5
     center_y = (min_co.y + max_co.y) * 0.5
 
-    # 先让所有对象数据独立，避免多用户网格导致 transform_apply 报错
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.object.make_single_user(type="ALL", object=True, obdata=True, material=False, animation=False)
 
-    # 创建一个临时根空物体统一执行居中、贴地、等比缩放，再解绑保留世界变换
     root_empty = bpy.data.objects.new("_TempNormalizeRoot", None)
     bpy.context.scene.collection.objects.link(root_empty)
 
@@ -125,7 +124,6 @@ def normalize_height_and_ground(target_height: float):
         obj.matrix_parent_inverse = Matrix.Identity(4)
         obj.matrix_world = world_mat
 
-    # 先平移到原点、脚底归零，再缩放
     root_empty.location = Vector((-center_x * scale_factor, -center_y * scale_factor, -min_co.z * scale_factor))
     root_empty.scale = Vector((scale_factor, scale_factor, scale_factor))
     bpy.context.view_layer.update()
@@ -137,7 +135,6 @@ def normalize_height_and_ground(target_height: float):
 
     bpy.data.objects.remove(root_empty, do_unlink=True)
 
-    # 应用全场景变换（Location / Rotation / Scale）
     bpy.ops.object.select_all(action="DESELECT")
     for obj in bpy.context.scene.objects:
         if obj.type in ("MESH", "ARMATURE", "EMPTY"):
@@ -146,7 +143,6 @@ def normalize_height_and_ground(target_height: float):
         bpy.context.view_layer.objects.active = mesh_objs[0]
         bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
 
-    # 二次核验并做微米级贴地微调（防止旋转/缩放舍入误差）
     new_min, new_max = compute_world_bounds(mesh_objs)
     if abs(new_min.z) > 1e-4 or abs(new_min.x + new_max.x) > 1e-3:
         dx = -(new_min.x + new_max.x) * 0.5
@@ -163,79 +159,9 @@ def normalize_height_and_ground(target_height: float):
     return cur_height, new_min, new_max
 
 
-def sample_pelvis_dimensions(mesh_objs, target_height: float):
-    """
-    采样骨盆与大腿根部区域（身高 41% ~ 53%）的真实顶点位置，
-    返回安全裤的腰围半宽/前后厚、裆部高度与左右大腿中心 X 坐标，
-    避免写死尺寸导致穿出裙子外侧或悬空。
-    """
-    z_pelvis_low = target_height * 0.455   # ~0.82m
-    z_pelvis_high = target_height * 0.525  # ~0.945m
-    z_thigh_low = target_height * 0.395    # ~0.71m
-    z_thigh_high = target_height * 0.455   # ~0.82m
-
-    pelvis_pts = []
-    left_thigh_x = []
-    right_thigh_x = []
-    thigh_y = []
-
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    for obj in mesh_objs:
-        if obj.type != "MESH" or obj.data is None:
-            continue
-        eval_obj = obj.evaluated_get(depsgraph)
-        mesh = eval_obj.to_mesh()
-        mat = obj.matrix_world
-        for v in mesh.vertices:
-            co = mat @ v.co
-            if z_pelvis_low <= co.z <= z_pelvis_high:
-                pelvis_pts.append(co)
-            elif z_thigh_low <= co.z <= z_thigh_high:
-                if co.x < -0.025:
-                    left_thigh_x.append(co.x)
-                elif co.x > 0.025:
-                    right_thigh_x.append(co.x)
-                thigh_y.append(co.y)
-        eval_obj.to_mesh_clear()
-
-    # 默认经验比例（1.80m 身高兜底）
-    waist_rx = 0.135
-    waist_ry = 0.095
-    pelvis_center_y = 0.0
-    leg_offset_x = 0.095
-    leg_radius = 0.072
-
-    if pelvis_pts:
-        xs = sorted(abs(p.x) for p in pelvis_pts)
-        ys = [p.y for p in pelvis_pts]
-        # 取 65% 分位而非最大值，自动避开宽大百褶裙摆外缘，精准贴合裙内骨盆！
-        p65 = xs[int(len(xs) * 0.65)]
-        waist_rx = max(0.105, min(0.155, p65 * 0.88))
-        y_span = max(ys) - min(ys)
-        waist_ry = max(0.078, min(0.115, y_span * 0.38))
-        pelvis_center_y = sum(ys) / len(ys)
-
-    if left_thigh_x and right_thigh_x:
-        avg_lx = sum(left_thigh_x) / len(left_thigh_x)
-        avg_rx = sum(right_thigh_x) / len(right_thigh_x)
-        leg_offset_x = max(0.072, min(0.118, (abs(avg_lx) + abs(avg_rx)) * 0.5))
-
-    return {
-        "z_waist": target_height * 0.525,   # 0.945m
-        "z_crotch": target_height * 0.455,  # 0.819m
-        "z_hem": target_height * 0.400,     # 0.720m
-        "waist_rx": waist_rx,
-        "waist_ry": waist_ry,
-        "center_y": pelvis_center_y,
-        "leg_offset_x": leg_offset_x,
-        "leg_radius": leg_radius,
-    }
-
-
 def create_matte_black_material():
-    """创建黑色哑光安全裤 Principled BSDF 材质（兼容 Blender 3.x / 4.x）。"""
+    """创建纯黑哑光安全裤 Principled BSDF 材质（兼容 Blender 3.x / 4.x / 5.x）。"""
     mat = bpy.data.materials.new(name="Mat_SafetyShorts_BlackMatte")
-    mat.use_nodes = True
     nt = mat.node_tree
     bsdf = None
     for node in nt.nodes:
@@ -245,105 +171,100 @@ def create_matte_black_material():
     if bsdf is None:
         bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
 
-    bsdf.inputs["Base Color"].default_value = (0.015, 0.015, 0.018, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.92
+    bsdf.inputs["Base Color"].default_value = (0.012, 0.012, 0.015, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.94
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.05
+        bsdf.inputs["Specular IOR Level"].default_value = 0.03
     elif "Specular" in bsdf.inputs:
-        bsdf.inputs["Specular"].default_value = 0.05
+        bsdf.inputs["Specular"].default_value = 0.03
     return mat
 
 
-def add_elliptical_frustum(bm: bmesh.types.BMesh, z_bottom: float, z_top: float,
-                           rx_bot: float, ry_bot: float, rx_top: float, ry_top: float,
-                           cx_bot: float, cy_bot: float, cx_top: float, cy_top: float,
-                           segments: int = 20):
-    """向 bmesh 追加一段椭圆台面（带上下封口），用于构造平顺贴合的安全裤结构。"""
-    ring_bot = []
-    ring_top = []
-    for i in range(segments):
-        ang = (2.0 * math.pi * i) / segments
-        ca = math.cos(ang)
-        sa = math.sin(ang)
-        ring_bot.append(bm.verts.new((cx_bot + ca * rx_bot, cy_bot + sa * ry_bot, z_bottom)))
-        ring_top.append(bm.verts.new((cx_top + ca * rx_top, cy_top + sa * ry_top, z_top)))
-
-    for i in range(segments):
-        ni = (i + 1) % segments
-        bm.faces.new((ring_bot[i], ring_bot[ni], ring_top[ni], ring_top[i]))
-
-    bm.faces.new(ring_top)
-    bm.faces.new(list(reversed(ring_bot)))
-
-
-def add_safety_shorts(target_height: float):
-    """在裙底内侧生成黑色哑光安全裤模型，彻底杜绝动作大幅度时走光。"""
+def paint_underskirt_safety_shorts(target_height: float):
+    """
+    零穿模方案：不新增任何独立几何体或圆柱体！
+    直接扫描原始网格在裙摆高度区间的「裙底内侧 & 胯部内面」多边形，为其赋予纯黑哑光材质：
+    1. 先按 36 个方位角扇区，统计裙摆高度 (0.43H ~ 0.51H，即 0.77m ~ 0.92m) 内的外缘最大半径 R_outer(theta)
+       （过滤掉 A-Pose 手臂顶点：|x| > 0.30m）；
+    2. 对每个中心落在裙底安全区 (0.425H ~ 0.520H，即 0.765m ~ 0.936m) 的多边形：
+       - 若半径严格位于裙摆外缘内侧（r < R_outer * 0.78），且满足「面朝下 (nz < -0.15) 或靠近胯部核心 (r < 0.115m)」，
+         则直接改赋纯黑哑光安全裤材质槽。
+    结果：外裙摆与大腿外侧 100% 保持原貌零黑斑、零穿模，裙底仰视全黑防走光，且 AccuRIG 绑骨权重不受任何干扰！
+    """
     mesh_objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
-    dims = sample_pelvis_dimensions(mesh_objs, target_height)
+    black_mat = create_matte_black_material()
 
-    bm = bmesh.new()
-    cy = dims["center_y"]
+    z_skirt_low = target_height * 0.430    # ~0.774m
+    z_skirt_high = target_height * 0.515   # ~0.927m
+    z_paint_low = target_height * 0.425    # ~0.765m
+    z_paint_high = target_height * 0.525   # ~0.945m
+    num_sectors = 36
 
-    # 1. 上段：骨盆包裹主体（从裆部包到腰际，略缩进裙摆内侧）
-    add_elliptical_frustum(
-        bm,
-        z_bottom=dims["z_crotch"],
-        z_top=dims["z_waist"],
-        rx_bot=dims["waist_rx"] * 0.95,
-        ry_bot=dims["waist_ry"] * 0.92,
-        rx_top=dims["waist_rx"],
-        ry_top=dims["waist_ry"],
-        cx_bot=0.0,
-        cy_bot=cy,
-        cx_top=0.0,
-        cy_top=cy,
-        segments=24,
-    )
+    total_painted = 0
+    for obj in mesh_objs:
+        mesh = obj.data
+        if mesh is None or len(mesh.polygons) == 0:
+            continue
 
-    # 2. 下段：左右两条微张的大腿内侧短裤管（匹配 A-Pose 双腿角度）
-    leg_x = dims["leg_offset_x"]
-    leg_r = dims["leg_radius"]
-    for sign in (-1.0, 1.0):
-        add_elliptical_frustum(
-            bm,
-            z_bottom=dims["z_hem"],
-            z_top=dims["z_crotch"] + 0.025,
-            rx_bot=leg_r * 0.94,
-            ry_bot=leg_r * 0.92,
-            rx_top=leg_r * 1.04,
-            ry_top=leg_r * 1.02,
-            cx_bot=sign * (leg_x + 0.012),
-            cy_bot=cy,
-            cx_top=sign * (leg_x * 0.85),
-            cy_top=cy,
-            segments=20,
-        )
+        mat_world = obj.matrix_world
+        rot_world = mat_world.to_3x3()
 
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    mesh = bpy.data.meshes.new("SafetyShorts_Mesh")
-    bm.to_mesh(mesh)
-    bm.free()
+        # 统计每个角度扇区的裙摆外缘半径（排除 A-Pose 垂下的双手/袖口）
+        sector_max_r = [0.16] * num_sectors
+        for v in mesh.vertices:
+            co = mat_world @ v.co
+            if z_skirt_low <= co.z <= z_skirt_high and abs(co.x) <= 0.30:
+                r = math.hypot(co.x, co.y)
+                if r <= 0.30:
+                    ang = math.atan2(co.y, co.x)
+                    sec = int(((ang + math.pi) / (2.0 * math.pi)) * num_sectors) % num_sectors
+                    if r > sector_max_r[sec]:
+                        sector_max_r[sec] = r
 
-    # 赋予平滑着色 + 黑色哑光材质
-    for poly in mesh.polygons:
-        poly.use_smooth = True
+        # 确保材质槽末尾挂上纯黑哑光安全裤材质
+        black_slot_idx = len(obj.data.materials)
+        obj.data.materials.append(black_mat)
 
-    shorts_obj = bpy.data.objects.new("SafetyShorts", mesh)
-    bpy.context.scene.collection.objects.link(shorts_obj)
-    shorts_obj.data.materials.append(create_matte_black_material())
-    return dims
+        painted_here = 0
+        for poly in mesh.polygons:
+            center = mat_world @ poly.center
+            if not (z_paint_low <= center.z <= z_paint_high):
+                continue
+            if abs(center.x) > 0.26:
+                continue
+
+            r = math.hypot(center.x, center.y)
+            ang = math.atan2(center.y, center.x)
+            sec = int(((ang + math.pi) / (2.0 * math.pi)) * num_sectors) % num_sectors
+            outer_r = sector_max_r[sec]
+
+            # 严格约束在裙摆外缘内侧（< 78% 外半径），绝不波及外侧裙褶与大腿外侧
+            if r >= outer_r * 0.78:
+                continue
+
+            world_n = (rot_world @ poly.normal).normalized()
+            is_underside = world_n.z < -0.15
+            is_inner_crotch = r < 0.115
+
+            if is_underside or is_inner_crotch:
+                poly.material_index = black_slot_idx
+                painted_here += 1
+
+        mesh.update()
+        total_painted += painted_here
+
+    return total_painted
 
 
 def process_one_glb(glb_path: Path, output_dir: Path, target_height: float):
-    """处理单个角色 GLB 并导出为内嵌贴图的 Mixamo 标准 FBX。"""
+    """处理单个角色 GLB 并导出为内嵌贴图的 AccuRIG/Mixamo 标准 FBX。"""
     clear_scene()
     print(f"\n[BlenderPrep] 正在导入角色：{glb_path.name}")
     bpy.ops.import_scene.gltf(filepath=str(glb_path))
 
     cur_h, min_co, max_co = normalize_height_and_ground(target_height)
-    dims = add_safety_shorts(target_height)
+    painted_faces = paint_underskirt_safety_shorts(target_height)
 
-    # 打包 GLB 中解出的外部/内存贴图，确保 FBX 导出时 100% 内嵌贴图
     try:
         bpy.ops.file.pack_all()
     except Exception as exc:
@@ -371,7 +292,7 @@ def process_one_glb(glb_path: Path, output_dir: Path, target_height: float):
     print(
         f"[BlenderPrep] 完成：{glb_path.name} -> {out_path.name} ({size_mb:.2f} MB)\n"
         f"             原身高={cur_h:.3f}m -> 校准后 Z=[{min_co.z:.4f}m .. {max_co.z:.4f}m]\n"
-        f"             安全裤尺寸：waist_rx={dims['waist_rx']:.3f}m, leg_x={dims['leg_offset_x']:.3f}m"
+        f"             零穿模安全裤：已将裙底内侧/胯部 {painted_faces} 个原始面片赋为纯黑哑光（无多余几何体）"
     )
 
 
@@ -392,7 +313,7 @@ def main():
     print(f"[BlenderPrep] 共发现 {len(glb_files)} 个角色 GLB，目标身高：{args.height:.2f}m")
     for glb_path in glb_files:
         process_one_glb(glb_path, out_dir, args.height)
-    print("\n[BlenderPrep] 全部角色预处理与 FBX 导出完成，可直接上传 Mixamo 绑骨！")
+    print("\n[BlenderPrep] 全部角色预处理与 FBX 导出完成，可直接丢进 AccuRIG / Mixamo 绑骨！")
 
 
 if __name__ == "__main__":

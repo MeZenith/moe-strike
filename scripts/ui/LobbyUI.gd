@@ -7,7 +7,7 @@ extends Control
 ## - 右上：深午夜蓝斜切小按钮（设置 / 退出）
 ## - 左下：深午夜蓝紧凑玩家名片（角色立绘头像 + 特工昵称 + 阵营实时一键切换）
 ## - 右下：斜切渐变高亮主战大按钮「开始对战 / DEPLOY」（配樱粉斜角装饰）+ 磨砂白斜切「加入服务器」按钮
-## - 右侧抽屉：按需滑出毛玻璃建房 / 直连 / 个人仓库（武器皮肤 + 角色装扮双标签页）面板；
+## - 右侧抽屉：按需滑出毛玻璃建房 / 直连 面板（CF 端游风个人仓库已升级为左侧 55% 全屏大气面板）；
 ##   画面空白处支持左键拖拽 360° 旋转角色！
 
 const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
@@ -15,6 +15,17 @@ const MIDNIGHT_BLUE := Color(0.106, 0.141, 0.220, 0.90)   # #1B2438 概念图深
 const SKY_CYAN := Color(0.22, 0.80, 1.0, 1.0)
 const SAKURA_PINK := Color(1.0, 0.44, 0.76, 1.0)
 
+## 个人仓库的 6 大武器子分类（与 SkinDB.get_skins_by_category 的分类键一一对应）
+const WEAPON_CATEGORIES: Array[Dictionary] = [
+	{"key": "rifle", "label": "步枪"},
+	{"key": "sniper", "label": "狙击枪"},
+	{"key": "smg", "label": "冲锋枪"},
+	{"key": "shotgun", "label": "霰弹枪"},
+	{"key": "pistol", "label": "手枪"},
+	{"key": "melee", "label": "近战"},
+]
+
+@onready var top_left_logo: TextureRect = %TopLeftLogo
 @onready var top_center_nav: PanelContainer = %TopCenterNav
 @onready var btn_nav_lobby: Button = %BtnNavLobby
 @onready var btn_nav_armory: Button = %BtnNavArmory
@@ -32,6 +43,7 @@ const SAKURA_PINK := Color(1.0, 0.44, 0.76, 1.0)
 @onready var btn_profile_team: Button = %BtnProfileTeam
 
 @onready var btn_nav_join: Button = %BtnNavJoin
+@onready var bottom_right_cta: HBoxContainer = %BottomRightCTA
 @onready var deploy_btn_wrap: Control = %DeployBtnWrap
 @onready var deploy_bg: ColorRect = %DeployBg
 @onready var btn_nav_play: Button = %BtnNavPlay
@@ -39,19 +51,21 @@ const SAKURA_PINK := Color(1.0, 0.44, 0.76, 1.0)
 @onready var drawer_host: PanelContainer = %DrawerHost
 @onready var drawer_join: PanelContainer = %DrawerJoin
 @onready var drawer_armory: PanelContainer = %DrawerArmory
-@onready var armory_list_box: VBoxContainer = %ArmoryListBox
+@onready var armory_list_box: GridContainer = %ArmoryListBox
 
-# 个人仓库（CF 端游风）双标签页控件：武器皮肤 / 角色装扮
+# 个人仓库（CF 端游风全屏大气面板）双标签页控件：武器 / 角色
 @onready var btn_tab_weapons: Button = %BtnTabWeapons
 @onready var btn_tab_characters: Button = %BtnTabCharacters
+@onready var btn_close_warehouse: Button = %BtnCloseWarehouse
 @onready var filter_row: HBoxContainer = %FilterRow
-@onready var btn_filter_all: Button = %BtnFilterAll
-@onready var btn_filter_ak: Button = %BtnFilterAk
-@onready var btn_filter_m4: Button = %BtnFilterM4
-@onready var btn_filter_awp: Button = %BtnFilterAwp
-@onready var btn_filter_knife: Button = %BtnFilterKnife
+@onready var btn_cat_rifle: Button = %BtnCatRifle
+@onready var btn_cat_sniper: Button = %BtnCatSniper
+@onready var btn_cat_smg: Button = %BtnCatSmg
+@onready var btn_cat_shotgun: Button = %BtnCatShotgun
+@onready var btn_cat_pistol: Button = %BtnCatPistol
+@onready var btn_cat_melee: Button = %BtnCatMelee
 @onready var char_scroll: ScrollContainer = %CharScroll
-@onready var character_list_box: VBoxContainer = %CharacterListBox
+@onready var character_list_box: GridContainer = %CharacterListBox
 @onready var armory_scroll: ScrollContainer = %Scroll
 
 # 建房抽屉控件
@@ -81,10 +95,10 @@ var _settings_popup: Control = null
 var _selected_team: int = NetworkManager.TEAM_BLUE
 var _is_dragging_3d: bool = false
 var _toast_tween: Tween = null
-## 个人仓库当前标签页："weapons"（武器皮肤） | "characters"（角色装扮）
+## 个人仓库当前标签页："weapons"（武器） | "characters"（角色）
 var _armory_tab: String = "weapons"
-## 武器皮肤筛选：all / ak47 / m4a1 / awp / knife
-var _weapon_filter: String = "all"
+## 个人仓库当前武器子分类：rifle / sniper / smg / shotgun / pistol / melee（默认步枪）
+var _weapon_category: String = "rifle"
 ## 程序化占位立绘缓存（角色专属立绘缺失时的降级头像）
 var _placeholder_portraits: Dictionary = {}
 
@@ -97,7 +111,7 @@ func _ready() -> void:
 	_select_team(_selected_team)
 	_close_all_drawers()
 	_switch_armory_tab("weapons")
-	_set_weapon_filter("all")
+	_set_weapon_category("rifle")
 
 
 ## 由 Main.gd 绑定背后的 3D 校园天台展示舞台，实现阵营换人、拖拽旋转与抽屉运镜联动
@@ -142,23 +156,23 @@ func _load_saved_profile() -> void:
 func _connect_signals() -> void:
 	# 顶部居中横排导航：大厅 | 个人仓库 | 靶场训练场
 	btn_nav_lobby.pressed.connect(_close_all_drawers)
-	btn_nav_armory.pressed.connect(func() -> void:
-		_rebuild_armory_cards()
-		_rebuild_character_cards()
-		_toggle_drawer(drawer_armory, "weapon")
-	)
+	btn_nav_armory.pressed.connect(_open_warehouse)
 	btn_nav_range.pressed.connect(_on_enter_training_range)
 
-	# 个人仓库双标签页切换（武器皮肤 / 角色装扮）
+	# 个人仓库双标签页切换（武器 / 角色）
 	btn_tab_weapons.pressed.connect(func() -> void: _switch_armory_tab("weapons"))
 	btn_tab_characters.pressed.connect(func() -> void: _switch_armory_tab("characters"))
 
-	# 武器皮肤筛选：全部 / AK-47 / M4A1 / AWP / 匕首
-	btn_filter_all.pressed.connect(func() -> void: _set_weapon_filter("all"))
-	btn_filter_ak.pressed.connect(func() -> void: _set_weapon_filter("ak47"))
-	btn_filter_m4.pressed.connect(func() -> void: _set_weapon_filter("m4a1"))
-	btn_filter_awp.pressed.connect(func() -> void: _set_weapon_filter("awp"))
-	btn_filter_knife.pressed.connect(func() -> void: _set_weapon_filter("knife"))
+	# 仓库右上角「返回大厅」：关闭全屏仓库并恢复大厅 UI
+	btn_close_warehouse.pressed.connect(_close_all_drawers)
+
+	# 武器子分类切换：步枪 / 狙击枪 / 冲锋枪 / 霰弹枪 / 手枪 / 近战
+	btn_cat_rifle.pressed.connect(func() -> void: _set_weapon_category("rifle"))
+	btn_cat_sniper.pressed.connect(func() -> void: _set_weapon_category("sniper"))
+	btn_cat_smg.pressed.connect(func() -> void: _set_weapon_category("smg"))
+	btn_cat_shotgun.pressed.connect(func() -> void: _set_weapon_category("shotgun"))
+	btn_cat_pistol.pressed.connect(func() -> void: _set_weapon_category("pistol"))
+	btn_cat_melee.pressed.connect(func() -> void: _set_weapon_category("melee"))
 
 	# 右上操作 & 右下主战 / 加入服务器按钮
 	btn_nav_settings.pressed.connect(_open_settings)
@@ -211,6 +225,7 @@ func _gui_input(event: InputEvent) -> void:
 			_menu_stage.rotate_preview_by_drag((event as InputEventMouseMotion).relative.x)
 
 
+## 右侧小抽屉（建房 / 加入）的开关逻辑
 func _toggle_drawer(target: PanelContainer, cam_mode: String) -> void:
 	var already_open: bool = target.visible
 	_close_all_drawers()
@@ -221,16 +236,47 @@ func _toggle_drawer(target: PanelContainer, cam_mode: String) -> void:
 		tw.tween_property(target, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_SINE)
 		if _menu_stage != null and _menu_stage.has_method("set_camera_mode"):
 			_menu_stage.set_camera_mode(cam_mode)
-		_refresh_top_nav_active(target == drawer_armory)
+		_refresh_top_nav_active(false)
 
 
+## 展开全屏「个人仓库」：左侧 55% 面板铺满，右侧 45% 留给 3D 人物 + 武器联动实时预览
+func _open_warehouse() -> void:
+	_close_all_drawers()
+	# 先把内容刷新好再淡入，避免面板弹出瞬间是空网格
+	_switch_armory_tab(_armory_tab)
+	_set_weapon_category(_weapon_category)
+	drawer_armory.visible = true
+	drawer_armory.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(drawer_armory, "modulate:a", 1.0, 0.18).set_trans(Tween.TRANS_SINE)
+	# 仓库全屏时隐藏大厅的 Logo / 名片 / 右下 CTA，避免遮挡面板
+	_set_lobby_chrome_visible(false)
+	# 运镜到「仓库机位」：3D 人物挪到画面右侧 45% 区域
+	if _menu_stage != null and _menu_stage.has_method("set_camera_mode"):
+		_menu_stage.set_camera_mode("warehouse")
+	_refresh_top_nav_active(true)
+
+
+## 关闭全部抽屉并回到大厅（同时恢复 Logo / 名片 / 右下 CTA）
 func _close_all_drawers() -> void:
 	drawer_host.visible = false
 	drawer_join.visible = false
 	drawer_armory.visible = false
+	_set_lobby_chrome_visible(true)
 	if _menu_stage != null and _menu_stage.has_method("set_camera_mode"):
 		_menu_stage.set_camera_mode("character")
 	_refresh_top_nav_active(false)
+
+
+## 大厅外围 UI（Logo / 名片 / 右下 CTA）的显示与隐藏
+## 仓库全屏展开时收起，关闭仓库后原样恢复
+func _set_lobby_chrome_visible(show_up: bool) -> void:
+	if is_instance_valid(top_left_logo):
+		top_left_logo.visible = show_up
+	if is_instance_valid(profile_card):
+		profile_card.visible = show_up
+	if is_instance_valid(bottom_right_cta):
+		bottom_right_cta.visible = show_up
 
 
 ## 更新顶部居中导航栏亮天蓝选中发光下划线与高亮字色
@@ -401,10 +447,10 @@ func _open_settings() -> void:
 
 
 ## ==============================================================================
-## 个人仓库（CF 端游风）双标签页：武器皮肤 / 角色装扮
+## 个人仓库（CF 端游风全屏面板）双标签页：武器 / 角色
 ## ==============================================================================
 
-## 切换个人仓库标签页（"weapons" 武器皮肤 | "characters" 角色装扮）
+## 切换个人仓库标签页（"weapons" 武器 | "characters" 角色）
 func _switch_armory_tab(tab: String) -> void:
 	_armory_tab = tab
 	var is_weapons: bool = (tab == "weapons")
@@ -425,21 +471,23 @@ func _switch_armory_tab(tab: String) -> void:
 		_rebuild_character_cards()
 
 
-## 设置武器皮肤筛选条件（all / ak47 / m4a1 / awp / knife）
-func _set_weapon_filter(filter_key: String) -> void:
-	_weapon_filter = filter_key
+## 切换武器子分类（rifle / sniper / smg / shotgun / pistol / melee）
+## 选中项高亮成亮天蓝实底，同时按新分类重建 2 列大号网格卡片
+func _set_weapon_category(cat_key: String) -> void:
+	_weapon_category = cat_key
 	var map := {
-		"all": btn_filter_all,
-		"ak47": btn_filter_ak,
-		"m4a1": btn_filter_m4,
-		"awp": btn_filter_awp,
-		"knife": btn_filter_knife,
+		"rifle": btn_cat_rifle,
+		"sniper": btn_cat_sniper,
+		"smg": btn_cat_smg,
+		"shotgun": btn_cat_shotgun,
+		"pistol": btn_cat_pistol,
+		"melee": btn_cat_melee,
 	}
 	for k in map.keys():
 		var b: Button = map[k]
 		if b == null:
 			continue
-		var active: bool = (String(k) == _weapon_filter)
+		var active: bool = (String(k) == _weapon_category)
 		b.add_theme_color_override("font_color", Color.WHITE if active else Color(0.16, 0.26, 0.38, 1.0))
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.10, 0.55, 0.86, 0.96) if active else Color(0.92, 0.96, 1.0, 0.82)
@@ -452,6 +500,14 @@ func _set_weapon_filter(filter_key: String) -> void:
 		b.add_theme_stylebox_override("pressed", sb)
 		b.add_theme_stylebox_override("focus", sb)
 	_rebuild_armory_cards()
+
+
+## 取某个武器子分类的中文名（用于「敬请期待」空槽位提示）
+func _weapon_category_label(cat_key: String) -> String:
+	for item in WEAPON_CATEGORIES:
+		if String(item.get("key", "")) == cat_key:
+			return String(item.get("label", cat_key))
+	return cat_key
 
 
 ## 标签页按钮的选中 / 未选中样式（深午夜蓝实底 ↔ 冰白磨砂底）
@@ -474,122 +530,223 @@ func _style_tab_btn(btn: Button, active: bool) -> void:
 	btn.add_theme_color_override("font_hover_color", Color.WHITE if active else Color(0.04, 0.44, 0.78, 1.0))
 
 
-## 判断皮肤素材来源（原创主线 / 本地 MOD / CS1.6 原版），用于卡片上的来源标记
+## 判断皮肤素材来源，用于卡片上的来源标记
+## 只有「本地 MOD」（.gitignore 隔离的本机二创枪模）与「制式装备」（主线原创 / CS1.6 回退枪模）两类
 func _skin_source_tag(skin: Dictionary) -> String:
 	var mpath: String = String(skin.get("model_path", ""))
+	# 本地二创 Mod 枪模（仅本机可见可切换）
 	if SkinDB != null and mpath.begins_with(SkinDB.LOCAL_MOD_ROOT):
 		return "本地 MOD"
-	if SkinDB != null and mpath.begins_with(SkinDB.ORIGINAL_WEAPON_ROOT):
-		return "仓库原创"
-	if mpath.begins_with("res://assets/cs16_local/"):
-		return "CS1.6 原版"
-	return "素材库"
+	# 其余（主线原创枪模 / CS1.6 回退素材）都算制式装备
+	return "制式装备"
 
 
-## 动态构建「个人仓库 · 武器皮肤」列表（读取 SkinDB，支持按武器筛选与一键装备）
+## 动态构建「个人仓库 · 武器」2 列大号网格卡片
+## 按当前子分类（rifle / sniper / smg / shotgun / pistol / melee）取 SkinDB 数据，
+## 每张卡片展示高清透明武器图标 + 武器名 + 曳光色块 + 来源标签 + 简介 + 一键装备
 func _rebuild_armory_cards() -> void:
+	# 先摘出再释放，避免旧卡片在网格里多占一帧格子
 	for c in armory_list_box.get_children():
+		armory_list_box.remove_child(c)
 		c.queue_free()
 	if SkinDB == null:
 		return
 
-	for skin in SkinDB.get_all_skins():
-		var sid: String = String(skin.get("skin_id", ""))
-		var wid: String = String(skin.get("weapon_id", ""))
-		# 按当前筛选条件过滤（"all" 时展示所有武器的皮肤）
-		if _weapon_filter != "all" and wid != _weapon_filter:
-			continue
-		var is_eq: bool = (SkinDB.get_equipped_skin_id(wid) == sid)
+	var skins: Array[Dictionary] = SkinDB.get_skins_by_category(_weapon_category)
+	for skin in skins:
+		armory_list_box.add_child(_make_weapon_card(skin))
 
-		var card := PanelContainer.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.96, 0.99, 1.0, 0.95) if is_eq else Color(0.94, 0.97, 1.0, 0.80)
-		sb.border_width_left = 5
-		sb.border_color = SAKURA_PINK if is_eq else SKY_CYAN
-		sb.set_corner_radius_all(8)
-		sb.set_content_margin_all(10)
-		card.add_theme_stylebox_override("panel", sb)
-
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		card.add_child(row)
-
-		var icon_tex: Texture2D = SkinDB.get_kill_icon_texture(wid, 5, true) if not (skin.get("kill_icons", {}) as Dictionary).is_empty() else null
-		if icon_tex != null:
-			var tr := TextureRect.new()
-			tr.texture = icon_tex
-			tr.custom_minimum_size = Vector2(50, 50)
-			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-			row.add_child(tr)
-
-		var info_v := VBoxContainer.new()
-		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info_v)
-
-		var title := Label.new()
-		title.text = String(skin.get("display_name", sid))
-		title.add_theme_font_size_override("font_size", 15)
-		title.add_theme_color_override("font_color", Color(0.08, 0.14, 0.24, 1.0))
-		info_v.add_child(title)
-
-		var desc := Label.new()
-		desc.text = String(skin.get("description", ""))
-		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.add_theme_font_size_override("font_size", 11)
-		desc.add_theme_color_override("font_color", Color(0.30, 0.37, 0.48, 1.0))
-		info_v.add_child(desc)
-
-		# 标签行：曳光弹道色块 + 素材来源标记（原创 / MOD / CS1.6）
-		var tag_row := HBoxContainer.new()
-		tag_row.add_theme_constant_override("separation", 6)
-		info_v.add_child(tag_row)
-
-		var tracer_col: Color = SkinDB.get_tracer_color(wid)
-		var swatch := PanelContainer.new()
-		var sw_sb := StyleBoxFlat.new()
-		sw_sb.bg_color = tracer_col
-		sw_sb.set_corner_radius_all(3)
-		sw_sb.set_content_margin_all(2)
-		swatch.add_theme_stylebox_override("panel", sw_sb)
-		swatch.custom_minimum_size = Vector2(18, 18)
-		swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tag_row.add_child(swatch)
-
-		var tracer_lbl := Label.new()
-		tracer_lbl.text = "曳光 %s" % tracer_col.to_html(false)
-		tracer_lbl.add_theme_font_size_override("font_size", 10)
-		tracer_lbl.add_theme_color_override("font_color", Color(0.34, 0.42, 0.52, 1.0))
-		tracer_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tag_row.add_child(tracer_lbl)
-
-		var src_lbl := Label.new()
-		src_lbl.text = "[%s]" % _skin_source_tag(skin)
-		src_lbl.add_theme_font_size_override("font_size", 10)
-		src_lbl.add_theme_color_override("font_color", SAKURA_PINK if _skin_source_tag(skin) == "本地 MOD" else Color(0.24, 0.52, 0.80, 1.0))
-		src_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tag_row.add_child(src_lbl)
-
-		var eq_btn := Button.new()
-		eq_btn.custom_minimum_size = Vector2(76, 34)
-		eq_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		eq_btn.text = "已装备" if is_eq else "装备"
-		_style_action_btn(eq_btn, SAKURA_PINK if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
-		eq_btn.pressed.connect(func() -> void:
-			SkinDB.equip_skin(wid, sid)
-			if _menu_stage != null and _menu_stage.has_method("refresh_weapon_preview"):
-				_menu_stage.refresh_weapon_preview(wid)
-			_show_toast("已装备并预览：%s" % String(skin.get("display_name", sid)))
-			_rebuild_armory_cards()
-		)
-		row.add_child(eq_btn)
-
-		armory_list_box.add_child(card)
+	# 该子分类暂时没有任何武器时，生成「敬请期待」空槽位卡片，避免网格空荡
+	if skins.is_empty():
+		for i in range(3):
+			armory_list_box.add_child(_make_coming_soon_card(_weapon_category_label(_weapon_category), i))
 
 
-## 动态构建「个人仓库 · 角色装扮」列表（凌雪 / 桃奈 / 青岚 三张角色卡片）
+## 构建单张武器大卡片（高清武器图标 + 名称 + 曳光色块 + 来源 + 简介 + 装备按钮）
+func _make_weapon_card(skin: Dictionary) -> PanelContainer:
+	var sid: String = String(skin.get("skin_id", ""))
+	var wid: String = String(skin.get("weapon_id", ""))
+	var is_eq: bool = (SkinDB.get_equipped_skin_id(wid) == sid)
+	var skin_name: String = String(skin.get("display_name", sid))
+	var src_tag: String = _skin_source_tag(skin)
+
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.96, 0.99, 1.0, 0.95) if is_eq else Color(0.94, 0.97, 1.0, 0.82)
+	sb.border_width_left = 5
+	sb.border_color = SAKURA_PINK if is_eq else SKY_CYAN
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(12)
+	card.add_theme_stylebox_override("panel", sb)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	card.add_child(col)
+
+	# ---- 高清透明武器侧视图（512×192，居中保持比例，高度约 84px）----
+	var icon_frame := PanelContainer.new()
+	var if_sb := StyleBoxFlat.new()
+	if_sb.bg_color = Color(0.09, 0.14, 0.24, 0.92)
+	if_sb.border_color = Color(0.22, 0.76, 0.98, 0.55) if not is_eq else SAKURA_PINK
+	if_sb.set_border_width_all(1)
+	if_sb.set_corner_radius_all(8)
+	if_sb.set_content_margin_all(6)
+	icon_frame.add_theme_stylebox_override("panel", if_sb)
+	icon_frame.custom_minimum_size = Vector2(0, 96)
+	col.add_child(icon_frame)
+
+	var icon_tex: Texture2D = SkinDB.get_weapon_icon_texture(sid)
+	if icon_tex == null:
+		# 图标缺失时用文字占位，绝不留空白
+		var icon_ph := Label.new()
+		icon_ph.text = "无预览图"
+		icon_ph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		icon_ph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		icon_ph.add_theme_font_size_override("font_size", 12)
+		icon_ph.add_theme_color_override("font_color", Color(0.55, 0.66, 0.80, 1.0))
+		icon_frame.add_child(icon_ph)
+	else:
+		var icon := TextureRect.new()
+		icon.texture = icon_tex
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon_frame.add_child(icon)
+
+	# ---- 武器名 ----
+	var title := Label.new()
+	title.text = skin_name
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.08, 0.14, 0.24, 1.0))
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(title)
+
+	# ---- 曳光弹道色块 + 素材来源标签（制式装备 / 本地 MOD）----
+	var tag_row := HBoxContainer.new()
+	tag_row.add_theme_constant_override("separation", 6)
+	col.add_child(tag_row)
+
+	var raw_tc: Variant = skin.get("tracer_color", SkinDB.DEFAULT_TRACER_COLOR)
+	var tracer_col: Color = raw_tc as Color if raw_tc is Color else SkinDB.DEFAULT_TRACER_COLOR
+	var swatch := PanelContainer.new()
+	var sw_sb := StyleBoxFlat.new()
+	sw_sb.bg_color = tracer_col
+	sw_sb.set_corner_radius_all(3)
+	sw_sb.set_content_margin_all(2)
+	swatch.add_theme_stylebox_override("panel", sw_sb)
+	swatch.custom_minimum_size = Vector2(16, 16)
+	swatch.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tag_row.add_child(swatch)
+
+	var tracer_lbl := Label.new()
+	tracer_lbl.text = "曳光 %s" % tracer_col.to_html(false)
+	tracer_lbl.add_theme_font_size_override("font_size", 10)
+	tracer_lbl.add_theme_color_override("font_color", Color(0.34, 0.42, 0.52, 1.0))
+	tracer_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tag_row.add_child(tracer_lbl)
+
+	var src_lbl := Label.new()
+	src_lbl.text = "[%s]" % src_tag
+	src_lbl.add_theme_font_size_override("font_size", 10)
+	src_lbl.add_theme_color_override("font_color", SAKURA_PINK if src_tag == "本地 MOD" else Color(0.24, 0.52, 0.80, 1.0))
+	src_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	tag_row.add_child(src_lbl)
+
+	# ---- 皮肤简介 ----
+	var desc := Label.new()
+	desc.text = String(skin.get("description", ""))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.add_theme_font_size_override("font_size", 11)
+	desc.add_theme_color_override("font_color", Color(0.30, 0.37, 0.48, 1.0))
+	desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(desc)
+
+	# ---- 底部「已装备 / 装备」按钮 ----
+	var eq_btn := Button.new()
+	eq_btn.custom_minimum_size = Vector2(0, 34)
+	eq_btn.text = "已装备" if is_eq else "装备"
+	_style_action_btn(eq_btn, SAKURA_PINK if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
+	eq_btn.pressed.connect(func() -> void:
+		SkinDB.equip_skin(wid, sid)
+		# 立刻刷新右侧 3D 预览（人物手里的枪同步换成新皮肤）
+		if _menu_stage != null and _menu_stage.has_method("refresh_weapon_preview"):
+			_menu_stage.refresh_weapon_preview(wid)
+		_show_toast("已装备并预览：%s" % skin_name)
+		_rebuild_armory_cards()
+	)
+	col.add_child(eq_btn)
+
+	return card
+
+
+## 生成「敬请期待 · COMING SOON」空槽位卡片（某武器子分类暂时没有内容时占位）
+func _make_coming_soon_card(cat_label: String, index: int) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.custom_minimum_size = Vector2(0, 150)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.90, 0.94, 0.99, 0.62)
+	sb.border_color = Color(0.60, 0.72, 0.86, 0.75)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(12)
+	card.add_theme_stylebox_override("panel", sb)
+
+	var col := VBoxContainer.new()
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 4)
+	card.add_child(col)
+
+	# 大号占位条：深色圆角方框 + 槽位编号
+	var slot := PanelContainer.new()
+	slot.custom_minimum_size = Vector2(0, 56)
+	var slot_sb := StyleBoxFlat.new()
+	slot_sb.bg_color = Color(0.62, 0.72, 0.86, 0.30)
+	slot_sb.border_color = Color(0.55, 0.68, 0.84, 0.65)
+	slot_sb.set_border_width_all(1)
+	slot_sb.set_corner_radius_all(8)
+	slot_sb.set_content_margin_all(4)
+	slot.add_theme_stylebox_override("panel", slot_sb)
+	col.add_child(slot)
+
+	var slot_lbl := Label.new()
+	slot_lbl.text = "槽位 %02d" % (index + 1)
+	slot_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	slot_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	slot_lbl.add_theme_font_size_override("font_size", 12)
+	slot_lbl.add_theme_color_override("font_color", Color(0.40, 0.50, 0.64, 1.0))
+	slot.add_child(slot_lbl)
+
+	var cs_lbl := Label.new()
+	cs_lbl.text = "敬请期待"
+	cs_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cs_lbl.add_theme_font_size_override("font_size", 17)
+	cs_lbl.add_theme_color_override("font_color", Color(0.30, 0.38, 0.50, 1.0))
+	col.add_child(cs_lbl)
+
+	var en_lbl := Label.new()
+	en_lbl.text = "COMING SOON"
+	en_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	en_lbl.add_theme_font_size_override("font_size", 11)
+	en_lbl.add_theme_color_override("font_color", Color(0.24, 0.52, 0.80, 0.90))
+	col.add_child(en_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "%s · 待解锁槽位" % cat_label
+	sub_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub_lbl.add_theme_font_size_override("font_size", 11)
+	sub_lbl.add_theme_color_override("font_color", Color(0.48, 0.56, 0.68, 1.0))
+	col.add_child(sub_lbl)
+
+	return card
+
+
+## 动态构建「个人仓库 · 角色」2 列大号网格卡片（凌雪 / 桃奈 / 青岚）
+## 装备后立即切换右侧 3D 预览人物与左下角名片立绘
 func _rebuild_character_cards() -> void:
+	# 先摘出再释放，避免旧卡片在网格里多占一帧格子
 	for c in character_list_box.get_children():
+		character_list_box.remove_child(c)
 		c.queue_free()
 	if SkinDB == null:
 		return
@@ -598,83 +755,89 @@ func _rebuild_character_cards() -> void:
 		var cid: String = String(cfg.get("id", ""))
 		if cid.is_empty():
 			continue
-		var accent: Color = SkinDB.get_character_accent_color(cid)
-		var is_eq: bool = (SkinDB.get_equipped_character_id() == cid)
-		var cname: String = String(cfg.get("display_name", cid))
+		character_list_box.add_child(_make_character_card(cfg))
 
-		var card := PanelContainer.new()
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.97, 0.99, 1.0, 0.95) if is_eq else Color(0.94, 0.97, 1.0, 0.82)
-		sb.border_width_left = 5
-		sb.border_color = accent if is_eq else Color(0.62, 0.74, 0.88, 0.9)
-		sb.set_corner_radius_all(8)
-		sb.set_content_margin_all(10)
-		card.add_theme_stylebox_override("panel", sb)
 
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		card.add_child(row)
+## 构建单张角色大卡片（大立绘 + 姓名定位 + 简介 + 阵营偏好 + 装备按钮）
+func _make_character_card(cfg: Dictionary) -> PanelContainer:
+	var cid: String = String(cfg.get("id", ""))
+	var accent: Color = SkinDB.get_character_accent_color(cid)
+	var is_eq: bool = (SkinDB.get_equipped_character_id() == cid)
+	var cname: String = String(cfg.get("display_name", cid))
 
-		# 立绘 / 海报缩略图（居中裁切，缺失时用程序化剪影占位）
-		var frame := PanelContainer.new()
-		var fsb := StyleBoxFlat.new()
-		fsb.bg_color = Color(0.12, 0.18, 0.30, 1.0)
-		fsb.border_color = accent
-		fsb.set_border_width_all(2)
-		fsb.set_corner_radius_all(6)
-		fsb.set_content_margin_all(2)
-		frame.add_theme_stylebox_override("panel", fsb)
-		frame.custom_minimum_size = Vector2(84, 104)
-		row.add_child(frame)
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.97, 0.99, 1.0, 0.95) if is_eq else Color(0.94, 0.97, 1.0, 0.82)
+	sb.border_width_left = 5
+	sb.border_color = accent if is_eq else Color(0.62, 0.74, 0.88, 0.9)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(12)
+	card.add_theme_stylebox_override("panel", sb)
 
-		var portrait := TextureRect.new()
-		portrait.texture = SkinDB.get_character_portrait_texture(cid)
-		if portrait.texture == null:
-			portrait.texture = _make_placeholder_portrait(cid)
-		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-		portrait.custom_minimum_size = Vector2(80, 100)
-		frame.add_child(portrait)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 6)
+	card.add_child(col)
 
-		var info_v := VBoxContainer.new()
-		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info_v)
+	# ---- 立绘 / 海报缩略图（居中裁切，缺失时用程序化剪影占位）----
+	var frame := PanelContainer.new()
+	var fsb := StyleBoxFlat.new()
+	fsb.bg_color = Color(0.12, 0.18, 0.30, 1.0)
+	fsb.border_color = accent
+	fsb.set_border_width_all(2)
+	fsb.set_corner_radius_all(8)
+	fsb.set_content_margin_all(2)
+	frame.add_theme_stylebox_override("panel", fsb)
+	frame.custom_minimum_size = Vector2(0, 150)
+	col.add_child(frame)
 
-		var title := Label.new()
-		title.text = "%s · %s" % [cname, String(cfg.get("title", ""))]
-		title.add_theme_font_size_override("font_size", 15)
-		title.add_theme_color_override("font_color", Color(0.08, 0.14, 0.24, 1.0))
-		info_v.add_child(title)
+	var portrait := TextureRect.new()
+	portrait.texture = SkinDB.get_character_portrait_texture(cid)
+	if portrait.texture == null:
+		portrait.texture = _make_placeholder_portrait(cid)
+	portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	frame.add_child(portrait)
 
-		var desc := Label.new()
-		desc.text = String(cfg.get("description", ""))
-		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.add_theme_font_size_override("font_size", 11)
-		desc.add_theme_color_override("font_color", Color(0.30, 0.37, 0.48, 1.0))
-		info_v.add_child(desc)
+	# ---- 姓名 · 定位 ----
+	var title := Label.new()
+	title.text = "%s · %s" % [cname, String(cfg.get("title", ""))]
+	title.add_theme_font_size_override("font_size", 16)
+	title.add_theme_color_override("font_color", Color(0.08, 0.14, 0.24, 1.0))
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(title)
 
-		# 阵营偏好标签
-		var pref_key: String = String(cfg.get("team_pref", "any"))
-		var pref_text: String = "两队通用"
-		if pref_key == "blue":
-			pref_text = "蔚蓝小队"
-		elif pref_key == "red":
-			pref_text = "樱花小队"
-		var pref_lbl := Label.new()
-		pref_lbl.text = "阵营偏好：%s" % pref_text
-		pref_lbl.add_theme_font_size_override("font_size", 10)
-		pref_lbl.add_theme_color_override("font_color", Color(0.24, 0.52, 0.80, 1.0))
-		info_v.add_child(pref_lbl)
+	# ---- 阵营偏好标签 ----
+	var pref_key: String = String(cfg.get("team_pref", "any"))
+	var pref_text: String = "两队通用"
+	if pref_key == "blue":
+		pref_text = "蔚蓝小队"
+	elif pref_key == "red":
+		pref_text = "樱花小队"
+	var pref_lbl := Label.new()
+	pref_lbl.text = "阵营偏好：%s" % pref_text
+	pref_lbl.add_theme_font_size_override("font_size", 10)
+	pref_lbl.add_theme_color_override("font_color", Color(0.24, 0.52, 0.80, 1.0))
+	col.add_child(pref_lbl)
 
-		var eq_btn := Button.new()
-		eq_btn.custom_minimum_size = Vector2(76, 34)
-		eq_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		eq_btn.text = "已装备" if is_eq else "装备"
-		_style_action_btn(eq_btn, accent if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
-		eq_btn.pressed.connect(func() -> void: _equip_character(cid, cname))
-		row.add_child(eq_btn)
+	# ---- 角色背景简介 ----
+	var desc := Label.new()
+	desc.text = String(cfg.get("description", ""))
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.add_theme_font_size_override("font_size", 11)
+	desc.add_theme_color_override("font_color", Color(0.30, 0.37, 0.48, 1.0))
+	desc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(desc)
 
-		character_list_box.add_child(card)
+	# ---- 底部「已装备 / 装备」按钮 ----
+	var eq_btn := Button.new()
+	eq_btn.custom_minimum_size = Vector2(0, 34)
+	eq_btn.text = "已装备" if is_eq else "装备"
+	_style_action_btn(eq_btn, accent if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
+	eq_btn.pressed.connect(func() -> void: _equip_character(cid, cname))
+	col.add_child(eq_btn)
+
+	return card
 
 
 ## 装备自选角色：同步刷新名片立绘、角色卡片与 3D 展示台预览
@@ -806,8 +969,8 @@ func _apply_concept_art_styles() -> void:
 	toast_sb.set_content_margin_all(6)
 	toast_pill.add_theme_stylebox_override("panel", toast_sb)
 
-	# 6. 右侧毛玻璃抽屉卡片
-	for drawer in [drawer_host, drawer_join, drawer_armory]:
+	# 6. 右侧毛玻璃抽屉卡片（建房 / 加入）
+	for drawer in [drawer_host, drawer_join]:
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.96, 0.98, 1.0, 0.88)
 		sb.border_color = Color(0.22, 0.76, 0.98, 0.92)
@@ -818,6 +981,23 @@ func _apply_concept_art_styles() -> void:
 		sb.shadow_size = 16
 		sb.set_content_margin_all(18)
 		drawer.add_theme_stylebox_override("panel", sb)
+
+	# 6-1. 全屏个人仓库：左侧 55% 的大气质感主面板（顶部亮天蓝压边 + 更深投影 + 更大内边距）
+	var armory_sb := StyleBoxFlat.new()
+	armory_sb.bg_color = Color(0.95, 0.975, 1.0, 0.94)
+	armory_sb.border_color = Color(0.22, 0.76, 0.98, 0.95)
+	armory_sb.set_border_width_all(1)
+	armory_sb.border_width_top = 6
+	armory_sb.set_corner_radius_all(14)
+	armory_sb.shadow_color = Color(0.03, 0.08, 0.18, 0.38)
+	armory_sb.shadow_size = 26
+	armory_sb.set_content_margin_all(20)
+	drawer_armory.add_theme_stylebox_override("panel", armory_sb)
+
+	# 6-2. 仓库右上角「返回大厅」按钮（磨砂白次级按钮 + 深色文字）
+	_style_action_btn(btn_close_warehouse, Color(0.96, 0.98, 1.0, 0.92), Color(1.0, 1.0, 1.0, 0.98))
+	btn_close_warehouse.add_theme_color_override("font_color", Color(0.09, 0.14, 0.24, 1.0))
+	btn_close_warehouse.add_theme_color_override("font_hover_color", Color(0.04, 0.44, 0.78, 1.0))
 
 	_style_action_btn(btn_host_blue, Color(0.05, 0.62, 0.90), SKY_CYAN)
 	_style_action_btn(btn_join_blue, Color(0.05, 0.62, 0.90), SKY_CYAN)

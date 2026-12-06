@@ -15,9 +15,13 @@ extends Node3D
 const CAM_HOME_POS := Vector3(0.0, 1.26, 2.52)
 const CAM_HOME_LOOK := Vector3(0.0, 1.04, 0.0)
 
-# 抽屉/武器仓库机位：镜头平滑右移并略微拉近，美少女稳居画面中左区域，完全避开右侧毛玻璃抽屉
+# 抽屉机位（建房/加入右侧抽屉）：镜头右移，美少女稳居画面中左区域
 const CAM_DRAWER_POS := Vector3(0.56, 1.24, 2.18)
 const CAM_DRAWER_LOOK := Vector3(0.54, 1.06, 0.04)
+
+# 全屏个人仓库机位（左侧 55% 为仓库网格，右侧 45% 留给 3D 人物与武器联动预览）
+const CAM_WAREHOUSE_POS := Vector3(-0.62, 1.18, 2.66)
+const CAM_WAREHOUSE_LOOK := Vector3(-0.62, 0.96, 0.0)
 
 const MAX_PARALLAX_YAW_DEG: float = 2.0     # 鼠标水平轻移最大 ±2° 丝滑镜头视差
 const MAX_PARALLAX_PITCH_DEG: float = 1.2   # 鼠标垂直轻移最大 ±1.2° 视差
@@ -83,8 +87,14 @@ func _process(delta: float) -> void:
 		target_px.y = clampf((mpos.y / vp_size.y - 0.5) * 2.0, -1.0, 1.0)
 	_parallax_offset = _parallax_offset.lerp(target_px, minf(1.0, delta * 4.5))
 
-	var dst_pos: Vector3 = CAM_DRAWER_POS if _camera_mode == "weapon" else CAM_HOME_POS
-	var dst_look: Vector3 = CAM_DRAWER_LOOK if _camera_mode == "weapon" else CAM_HOME_LOOK
+	var dst_pos: Vector3 = CAM_HOME_POS
+	var dst_look: Vector3 = CAM_HOME_LOOK
+	if _camera_mode == "warehouse":
+		dst_pos = CAM_WAREHOUSE_POS
+		dst_look = CAM_WAREHOUSE_LOOK
+	elif _camera_mode == "weapon":
+		dst_pos = CAM_DRAWER_POS
+		dst_look = CAM_DRAWER_LOOK
 	_cam_base_pos = _cam_base_pos.lerp(dst_pos, minf(1.0, delta * 6.0))
 	_cam_base_look = _cam_base_look.lerp(dst_look, minf(1.0, delta * 6.0))
 
@@ -118,10 +128,15 @@ func refresh_weapon_preview(weapon_id: String = "ak47") -> void:
 		vrm_avatar.equip_third_person_weapon(weapon_id, true)
 
 
-## 切换相机观察焦点："character"（大厅居中全景） / "weapon"（抽屉/仓库中左展示人+枪）
+## 切换相机观察焦点："character"（大厅居中全景） / "weapon"（右侧抽屉中左展示） / "warehouse"（全屏仓库右侧45%展示）
 func set_camera_mode(mode: String) -> void:
 	_camera_mode = mode
-	_target_char_yaw = 0.72 if mode == "weapon" else 0.66
+	if mode == "warehouse":
+		_target_char_yaw = 0.46    # 微向右斜侧身，枪口朝右方空旷区展开，绝不插进左侧仓库面板背后！
+	elif mode == "weapon":
+		_target_char_yaw = 0.72
+	else:
+		_target_char_yaw = 0.66
 
 
 ## 响应鼠标左右拖拽，360° 自由旋转天台上的端枪美少女

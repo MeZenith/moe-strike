@@ -254,15 +254,15 @@ func _build_weapon_table() -> void:
 	#     原创模型本身就是正放的水平枪身，所以统一 rot_deg = Vector3.ZERO、tilt_z = 0.0 即可 100% 贴合双展脚！
 	var table_items := [
 		{
-			"name": "AK-47 原创", "weapon_id": "ak47", "skin_id": "ak47_default",
+			"name": "AK-47", "weapon_id": "ak47", "skin_id": "ak47_default",
 			"x": -1.24, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.64, "custom": true, "procedural_knife": false,
 		},
 		{
-			"name": "M4A1 原创", "weapon_id": "m4a1", "skin_id": "m4a1_default",
+			"name": "M4A1-S", "weapon_id": "m4a1", "skin_id": "m4a1_default",
 			"x": -0.41, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.68, "custom": true, "procedural_knife": false,
 		},
 		{
-			"name": "AWP 原创", "weapon_id": "awp", "skin_id": "awp_default",
+			"name": "AWP", "weapon_id": "awp", "skin_id": "awp_default",
 			"x": 0.42, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.82, "custom": true, "procedural_knife": false,
 		},
 		{

@@ -19,6 +19,7 @@ grow_vertical = 2
 script = ExtResource("1_lobby")
 
 [node name="TopLeftLogo" type="TextureRect" parent="."]
+unique_name_in_owner = true
 layout_mode = 1
 offset_left = 26.0
 offset_top = 14.0
@@ -200,6 +201,7 @@ theme_override_font_sizes/font_size = 11
 text = "蔚蓝小队"
 
 [node name="BottomRightCTA" type="HBoxContainer" parent="."]
+unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 3
 anchor_left = 1.0
@@ -509,109 +511,134 @@ text = "立即连入战局"
 unique_name_in_owner = true
 visible = false
 layout_mode = 1
-anchors_preset = 6
-anchor_left = 1.0
-anchor_top = 0.5
-anchor_right = 1.0
-anchor_bottom = 0.5
-offset_left = -494.0
-offset_top = -262.0
-offset_right = -24.0
-offset_bottom = 228.0
-grow_horizontal = 0
+anchors_preset = 15
+anchor_left = 0.0
+anchor_top = 0.0
+anchor_right = 0.55
+anchor_bottom = 1.0
+offset_left = 22.0
+offset_top = 82.0
+offset_right = -10.0
+offset_bottom = -20.0
+grow_horizontal = 1
 grow_vertical = 2
 
 [node name="VBox" type="VBoxContainer" parent="DrawerArmory"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="Header" type="Label" parent="DrawerArmory/VBox"]
+[node name="HeaderRow" type="HBoxContainer" parent="DrawerArmory/VBox"]
 layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Header" type="Label" parent="DrawerArmory/VBox/HeaderRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
 theme_override_colors/font_color = Color(0.08, 0.14, 0.24, 1)
-theme_override_font_sizes/font_size = 20
-text = "个人仓库 // MY LOADOUT"
+theme_override_font_sizes/font_size = 22
+text = "个人仓库 // WAREHOUSE"
+
+[node name="BtnCloseWarehouse" type="Button" parent="DrawerArmory/VBox/HeaderRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(112, 34)
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_font_sizes/font_size = 13
+text = "返回大厅"
 
 [node name="Sub" type="Label" parent="DrawerArmory/VBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.30, 0.37, 0.48, 1)
 theme_override_font_sizes/font_size = 12
-text = "拖拽左侧画面可 360° 旋转观赏持枪美少女"
+text = "拖拽右侧 3D 预览区可 360° 旋转观赏人物与武器"
 
 [node name="TabRow" type="HBoxContainer" parent="DrawerArmory/VBox"]
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 8
 
 [node name="BtnTabWeapons" type="Button" parent="DrawerArmory/VBox/TabRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
-text = "武器皮肤"
+theme_override_font_sizes/font_size = 16
+text = "武器"
 
 [node name="BtnTabCharacters" type="Button" parent="DrawerArmory/VBox/TabRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 34)
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
-text = "角色装扮"
+theme_override_font_sizes/font_size = 16
+text = "角色"
 
 [node name="FilterRow" type="HBoxContainer" parent="DrawerArmory/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 4
 
-[node name="BtnFilterAll" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+[node name="BtnCatRifle" type="Button" parent="DrawerArmory/VBox/FilterRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 26)
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
-text = "全部"
+theme_override_font_sizes/font_size = 12
+text = "步枪"
 
-[node name="BtnFilterAk" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+[node name="BtnCatSniper" type="Button" parent="DrawerArmory/VBox/FilterRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 26)
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
-text = "AK-47"
+theme_override_font_sizes/font_size = 12
+text = "狙击枪"
 
-[node name="BtnFilterM4" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+[node name="BtnCatSmg" type="Button" parent="DrawerArmory/VBox/FilterRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 26)
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
-text = "M4A1"
+theme_override_font_sizes/font_size = 12
+text = "冲锋枪"
 
-[node name="BtnFilterAwp" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+[node name="BtnCatShotgun" type="Button" parent="DrawerArmory/VBox/FilterRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 26)
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
-text = "AWP"
+theme_override_font_sizes/font_size = 12
+text = "霰弹枪"
 
-[node name="BtnFilterKnife" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+[node name="BtnCatPistol" type="Button" parent="DrawerArmory/VBox/FilterRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 26)
+custom_minimum_size = Vector2(0, 30)
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 11
-text = "匕首"
+theme_override_font_sizes/font_size = 12
+text = "手枪"
+
+[node name="BtnCatMelee" type="Button" parent="DrawerArmory/VBox/FilterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 30)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 12
+text = "近战"
 
 [node name="Scroll" type="ScrollContainer" parent="DrawerArmory/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="ArmoryListBox" type="VBoxContainer" parent="DrawerArmory/VBox/Scroll"]
+[node name="ArmoryListBox" type="GridContainer" parent="DrawerArmory/VBox/Scroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 8
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
+columns = 2
 
 [node name="CharScroll" type="ScrollContainer" parent="DrawerArmory/VBox"]
 unique_name_in_owner = true
@@ -619,8 +646,10 @@ visible = false
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="CharacterListBox" type="VBoxContainer" parent="DrawerArmory/VBox/CharScroll"]
+[node name="CharacterListBox" type="GridContainer" parent="DrawerArmory/VBox/CharScroll"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 8
+theme_override_constants/h_separation = 12
+theme_override_constants/v_separation = 12
+columns = 2

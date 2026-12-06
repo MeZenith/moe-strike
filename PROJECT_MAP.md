@@ -28,6 +28,7 @@ res://
 │   ├── mods_local/                     # [.gitignore] 本地二创 Mod 武器包（如 miku_ak/ak47.glb，SkinDB 自动探测挂载）
 │   ├── ui/
 │   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
+│   │   ├── weapon_icons/               # 透明底武器侧视图图标 (ak47.png / m4a1.png / awp.png / knife.png)
 │   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
 │   │   └── kill_icons/miku_ak/         # 早期 10 张 Flood Fill 透明三玖连杀/爆头徽章 (备用)
 │   ├── audio/
@@ -55,7 +56,7 @@ res://
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
-│   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + CF 端游风「个人仓库」（武器皮肤 / 角色装扮双标签页）
+│   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + 全屏 CF 端游风「个人仓库」（左 55% 分类网格 + 右 45% 3D 联动预览）
 │   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（长椅/公告牌海报/自动贩卖机/铁丝网护栏/水塔/教学楼群/柔边樱花/VRM 端枪）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
 │   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 定稿海报挂点 + 红蓝 8v8 出生点 + Players容器

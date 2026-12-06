@@ -29,6 +29,7 @@ signal character_changed(character_id: String)
 
 const DEFAULT_TRACER_COLOR := Color(1.0, 0.94, 0.76, 0.92)   # 默认暖金淡白曳光
 const ORIGINAL_ICON_ROOT := "res://assets/ui/kill_icons/original/"
+const WEAPON_ICON_ROOT := "res://assets/ui/weapon_icons/"
 const V4_SFX_ROOT := "res://assets/audio/kill_sfx/v4/"
 
 ## 主线仓库内的原创分件枪模根目录（可提交仓库的 100% 原创资产）
@@ -162,18 +163,19 @@ func _ready() -> void:
 
 
 ## ------------------------------------------------------------------
-## 主线默认皮肤表（以后新增 M4 / AWP / 匕首痛枪直接往这里加条目即可）
+## 主线默认武器表（已清除所有 CS1.6 原版条目，只保留标准基础枪 + 战术匕首）
 ## ------------------------------------------------------------------
 func _build_base_skins() -> Dictionary:
 	return {
-		# ================= AK-47 · 原创分件枪模（默认装备）=================
-		# 主线 100% 原创资产，自带独立 Magazine 弹匣节点，可做真实弹匣抽插动画
+		# ================= AK-47（默认突击步枪）=================
 		"ak47_default": {
 			"skin_id": "ak47_default",
 			"weapon_id": "ak47",
-			"display_name": "AK-47 · 原创战术",
-			"description": "仓库原创分件 AK-47，含独立弹匣节点可做真实抽插动画，暖金彗星曳光 + 原创击杀徽章 / V4 破冰音效。",
+			"category": "rifle",
+			"display_name": "AK-47",
+			"description": "硬核点射突击步枪，高伤害爆头一击必杀，自带独立弹匣抽插动画与暖金彗星曳光。",
 			"model_path": ORIGINAL_WEAPON_ROOT + "ak47.glb",
+			"icon_path": WEAPON_ICON_ROOT + "ak47.png",
 			"is_custom": true,
 			"tracer_color": DEFAULT_TRACER_COLOR,
 			"kill_icons": ORIGINAL_KILL_ICONS,
@@ -181,54 +183,31 @@ func _build_base_skins() -> Dictionary:
 			"hs_sounds": V4_HS_SOUNDS,
 		},
 
-		# ================= AK-47 · CS1.6 原版回退（本地素材，不进仓库）=================
-		"ak47_legacy": {
-			"skin_id": "ak47_legacy",
-			"weapon_id": "ak47",
-			"display_name": "AK-47 · CS1.6 原版",
-			"description": "本地 CS1.6 提取原版 AK-47 回退占位（带骨骼动画），仅供本地玩家切换对比手感。",
-			"model_path": "res://assets/cs16_local/models/weapons/ak47/v_ak47.glb",
-			"is_custom": false,
-			"tracer_color": DEFAULT_TRACER_COLOR,
-			"kill_icons": ORIGINAL_KILL_ICONS,
-			"kill_sounds": V4_KILL_SOUNDS,
-			"hs_sounds": V4_HS_SOUNDS,
-		},
-
-		# ================= M4A1 · 原创分件枪模（默认装备，带独立消音器节点）=================
+		# ================= M4A1-S（默认消音步枪）=================
 		"m4a1_default": {
 			"skin_id": "m4a1_default",
 			"weapon_id": "m4a1",
-			"display_name": "M4A1 · 原创战术",
-			"description": "仓库原创分件 M4A1，自带独立 Suppressor 消音器节点，可做旋上 / 旋下拆装动画，冰蓝彗星曳光。",
+			"category": "rifle",
+			"display_name": "M4A1-S",
+			"description": "弹道柔和稳定的消音卡宾枪，支持右键旋上 / 卸下消音器与冰蓝彗星曳光。",
 			"model_path": ORIGINAL_WEAPON_ROOT + "m4a1.glb",
+			"icon_path": WEAPON_ICON_ROOT + "m4a1.png",
 			"is_custom": true,
-			"tracer_color": Color(0.32, 0.86, 1.0, 0.96),   # M4 冰蓝彗星弹道
-			"kill_icons": ORIGINAL_KILL_ICONS,
-			"kill_sounds": V4_KILL_SOUNDS,
-			"hs_sounds": V4_HS_SOUNDS,
-		},
-
-		"m4a1_legacy": {
-			"skin_id": "m4a1_legacy",
-			"weapon_id": "m4a1",
-			"display_name": "M4A1 · CS1.6 原版",
-			"description": "本地 CS1.6 提取原版 M4A1 回退占位（带骨骼拆装动画），仅供本地玩家切换对比手感。",
-			"model_path": "res://assets/cs16_local/models/weapons/m4a1/v_m4a1.glb",
-			"is_custom": false,
 			"tracer_color": Color(0.32, 0.86, 1.0, 0.96),
 			"kill_icons": ORIGINAL_KILL_ICONS,
 			"kill_sounds": V4_KILL_SOUNDS,
 			"hs_sounds": V4_HS_SOUNDS,
 		},
 
-		# ================= AWP · 原创分件枪模（默认装备）=================
+		# ================= AWP（默认重型狙击枪）=================
 		"awp_default": {
 			"skin_id": "awp_default",
 			"weapon_id": "awp",
-			"display_name": "AWP · 原创战术",
-			"description": "仓库原创分件 AWP 狙击枪，含独立弹匣节点，配正圆光学狙击镜与淡双色气浪尾迹。",
+			"category": "sniper",
+			"display_name": "AWP",
+			"description": "高威力栓动狙击步枪，支持右键两段光学变倍开镜与双色气浪尾迹。",
 			"model_path": ORIGINAL_WEAPON_ROOT + "awp.glb",
+			"icon_path": WEAPON_ICON_ROOT + "awp.png",
 			"is_custom": true,
 			"tracer_color": Color(0.84, 0.94, 1.0, 0.98),
 			"kill_icons": ORIGINAL_KILL_ICONS,
@@ -236,26 +215,15 @@ func _build_base_skins() -> Dictionary:
 			"hs_sounds": V4_HS_SOUNDS,
 		},
 
-		"awp_legacy": {
-			"skin_id": "awp_legacy",
-			"weapon_id": "awp",
-			"display_name": "AWP · CS1.6 原版",
-			"description": "本地 CS1.6 提取原版 AWP 回退占位（带骨骼动画），仅供本地玩家切换对比手感。",
-			"model_path": "res://assets/cs16_local/models/weapons/awp/v_awp.glb",
-			"is_custom": false,
-			"tracer_color": Color(0.84, 0.94, 1.0, 0.98),
-			"kill_icons": ORIGINAL_KILL_ICONS,
-			"kill_sounds": V4_KILL_SOUNDS,
-			"hs_sounds": V4_HS_SOUNDS,
-		},
-
-		# ================= 战术匕首 · 回退占位（暂无原创分件模型）=================
+		# ================= 战术匕首（近战武器）=================
 		"knife_default": {
 			"skin_id": "knife_default",
 			"weapon_id": "knife",
-			"display_name": "战术匕首 · 经典原版",
-			"description": "切刀最高移速 + 右键背刺秒杀，联动原创破冰击杀反馈。",
+			"category": "melee",
+			"display_name": "战术匕首",
+			"description": "切刀最高移速 + 右键背刺秒杀，联动破冰击杀反馈。",
 			"model_path": "res://assets/cs16_local/models/weapons/knife/v_knife.glb",
+			"icon_path": WEAPON_ICON_ROOT + "knife.png",
 			"is_custom": false,
 			"tracer_color": DEFAULT_TRACER_COLOR,
 			"kill_icons": ORIGINAL_KILL_ICONS,
@@ -301,17 +269,26 @@ func _register_mod_subfolder(folder_name: String) -> int:
 		if not _model_available(rel_path):
 			continue
 		var skin_id: String = "%s_%s" % [wid, folder_key]
+		var cat: String = "sniper" if wid == "awp" else "rifle"
+		var title: String = "%s · 本地 Mod（%s）" % [WeaponDB.get_weapon_label(wid), folder_name]
+		var desc: String = "本地二创 Mod 枪模（%s/%s.glb），仅本机可见可切换，不随仓库分发。" % [folder_name, wid]
+		var tracer: Color = DEFAULT_TRACER_COLOR
 		# 三玖 AK 保留历史沿用编号 ak47_miku，方便旧配置与仓库预设继续可用
 		if wid == "ak47" and folder_key == "miku_ak":
 			skin_id = "ak47_miku"
+			title = "AK-47 · 三玖痛枪 (Mod)"
+			desc = "本地 Mod 高精度二次元痛枪，附带樱花粉彗星曳光与独立弹匣抽插。"
+			tracer = Color(1.0, 0.45, 0.78, 0.96)
 		_register_skin({
 			"skin_id": skin_id,
 			"weapon_id": wid,
-			"display_name": "%s · 本地 Mod（%s）" % [WeaponDB.get_weapon_label(wid), folder_name],
-			"description": "本地二创 Mod 枪模（%s/%s.glb），仅本机可见可切换，不随仓库分发。" % [folder_name, wid],
+			"category": cat,
+			"display_name": title,
+			"description": desc,
 			"model_path": rel_path,
+			"icon_path": WEAPON_ICON_ROOT + wid + ".png",
 			"is_custom": true,
-			"tracer_color": DEFAULT_TRACER_COLOR,
+			"tracer_color": tracer,
 			"kill_icons": ORIGINAL_KILL_ICONS,
 			"kill_sounds": V4_KILL_SOUNDS,
 			"hs_sounds": V4_HS_SOUNDS,
@@ -378,6 +355,35 @@ func get_all_skins() -> Array[Dictionary]:
 	for sid in _skins.keys():
 		list.append(_skins[sid])
 	return list
+
+
+## 按武器大类获取皮肤列表（rifle / sniper / smg / shotgun / pistol / melee）
+func get_skins_by_category(category: String) -> Array[Dictionary]:
+	var list: Array[Dictionary] = []
+	for sid in _skins.keys():
+		var s: Dictionary = _skins[sid]
+		if String(s.get("category", "rifle")) == category:
+			list.append(s)
+	return list
+
+
+## 获取武器卡片透明侧视图 Texture2D（缓存避免重复读磁盘）
+func get_weapon_icon_texture(skin_or_weapon_id: String) -> Texture2D:
+	var path: String = ""
+	if _skins.has(skin_or_weapon_id):
+		path = String(_skins[skin_or_weapon_id].get("icon_path", ""))
+	if path.is_empty():
+		var wid: String = String(_skins.get(skin_or_weapon_id, {}).get("weapon_id", skin_or_weapon_id))
+		path = WEAPON_ICON_ROOT + wid + ".png"
+	if _icon_cache.has(path):
+		return _icon_cache[path]
+	if ResourceLoader.exists(path):
+		var tex: Resource = load(path)
+		if tex is Texture2D:
+			_icon_cache[path] = tex
+			return tex as Texture2D
+	_icon_cache[path] = null
+	return null
 
 
 ## 切换装备指定武器的皮肤，并发出通知让局内枪模与 3D 展示台实时刷新

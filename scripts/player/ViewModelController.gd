@@ -23,23 +23,23 @@ const LEGACY_WEAPON_SCALE: float = 0.85
 ## muzzle 坐标是「挂点坐标系」下的绝对位置：z = pos.z + scale * 模型枪口x，y 比枪身略高（枪管轴线）
 const CUSTOM_WEAPON_TRANSFORMS: Dictionary = {
 	"ak47": {
-		"pos": Vector3(0.18, -0.20, -0.42),
+		"pos": Vector3(0.22, -0.30, -0.50),
 		"rot_y": -90.0,
 		"scale": 0.75,
-		"muzzle": Vector3(0.18, -0.15, -0.86),
+		"muzzle": Vector3(0.22, -0.15, -0.94),
 	},
 	"m4a1": {
-		"pos": Vector3(0.18, -0.20, -0.40),
+		"pos": Vector3(0.22, -0.30, -0.49),
 		"rot_y": -90.0,
 		"scale": 0.77,
-		"muzzle": Vector3(0.18, -0.15, -0.76),          # 卸下消音器时的枪口
-		"muzzle_silenced": Vector3(0.18, -0.15, -0.97), # 装上消音器时的枪口（更靠前）
+		"muzzle": Vector3(0.22, -0.15, -0.85),          # 卸下消音器时的枪口
+		"muzzle_silenced": Vector3(0.22, -0.15, -1.06), # 装上消音器时的枪口（更靠前）
 	},
 	"awp": {
-		"pos": Vector3(0.18, -0.22, -0.44),
-		"rot_y": -90.0,
+		"pos": Vector3(0.24, -0.31, -0.53),
+		"rot_y": -91.5,
 		"scale": 0.875,
-		"muzzle": Vector3(0.18, -0.18, -1.17),
+		"muzzle": Vector3(0.24, -0.17, -1.25),
 	},
 }
 
