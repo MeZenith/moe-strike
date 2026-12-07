@@ -24,6 +24,8 @@ const AWP_FP_FPS: float = 30.0
 const AWP_BOLT_START_FRAME: float = 20.0
 const AWP_RELOAD_START_FRAME: float = 70.0
 const RIFLE_RELOAD_START_FRAME: float = 20.0
+const M4_DETACH_SUP_START_FRAME: float = 100.0
+const M4_ATTACH_SUP_START_FRAME: float = 165.0
 const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
 
 ## 微调含烘焙双臂 AWP 第一人称资产的屏幕上下露出比例
@@ -160,9 +162,9 @@ func _ensure_nodes() -> void:
 func _process(delta: float) -> void:
 	if _weapon_pivot == null:
 		return
-	# 开火后的瞬时后坐位移与枪口上扬平滑回弹（烘焙双臂版略加快回弹，方便衔接第29帧拉栓）
-	var rec_speed: float = 18.0 if _is_baked_fp_anim else 16.0
-	var rot_speed: float = 16.0 if _is_baked_fp_anim else 14.0
+	# 硬朗高刚性回弹（24.5）：做出「干脆顶肩 -> 利落复位」的大厂机械打击感，拒绝软绵绵飘荡
+	var rec_speed: float = 24.5 if _is_baked_fp_anim else 24.0
+	var rot_speed: float = 24.5 if _is_baked_fp_anim else 24.0
 	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, minf(1.0, delta * rec_speed))
 	_recoil_rot_deg = _recoil_rot_deg.lerp(Vector3.ZERO, minf(1.0, delta * rot_speed))
 
@@ -413,15 +415,22 @@ func play_fire(is_alt: bool = false) -> void:
 		if current_weapon_id == "m4a1" and not is_silenced:
 			sound_arr = sounds.get("fire_unsilenced", sound_arr)
 		_play_fire_sound(sound_arr)
+		# 【硬朗向后撞肩视觉后坐力】大幅压低枪口上翻 pitch，以干脆利落的 +Z 轴顶肩位移为主
 		if current_weapon_id == "awp":
-			# 保留开火瞬时干净的后坐踢枪感，但绝不歪斜或干扰枪栓/弹匣烘焙轨道
-			_recoil_offset = Vector3(randf_range(-0.004, 0.004), 0.008, 0.055)
-			_recoil_rot_deg = Vector3(4.2, randf_range(-0.5, 0.5), randf_range(-0.8, 0.8))
+			_recoil_offset = Vector3(randf_range(-0.002, 0.002), 0.002, 0.075)
+			_recoil_rot_deg = Vector3(1.5, randf_range(-0.2, 0.2), randf_range(-0.4, 0.4))
 			_play_baked_clip("fp_bolt")
+		elif current_weapon_id == "ak47":
+			var ak_kick_z: float = randf_range(0.055, 0.065)
+			var ak_z: float = minf(_recoil_offset.z * 0.25 + ak_kick_z, 0.075)
+			_recoil_offset = Vector3(randf_range(-0.0025, 0.0025), randf_range(0.0012, 0.0020), ak_z)
+			_recoil_rot_deg = Vector3(randf_range(0.9, 1.2), randf_range(-0.25, 0.25), randf_range(-0.4, 0.4))
 		else:
-			# 步枪（AK/M4）保留干净后坐踢枪感，双臂稳握不歪斜
-			_recoil_offset = Vector3(randf_range(-0.004, 0.004), 0.006, 0.042)
-			_recoil_rot_deg = Vector3(3.4, randf_range(-0.8, 0.8), randf_range(-1.2, 1.2))
+			# M4A1-S：装消音器更克制紧致，卸消音器略硬一点（全程稳控在 0.040~0.048m 与 0.6°~0.8°）
+			var m4_kick_z: float = randf_range(0.040, 0.045) if is_silenced else randf_range(0.044, 0.048)
+			var m4_z: float = minf(_recoil_offset.z * 0.25 + m4_kick_z, 0.056)
+			_recoil_offset = Vector3(randf_range(-0.0020, 0.0020), randf_range(0.0010, 0.0016), m4_z)
+			_recoil_rot_deg = Vector3(randf_range(0.6, 0.8), randf_range(-0.18, 0.18), randf_range(-0.35, 0.35))
 		return
 
 	if not _is_procedural:
@@ -433,11 +442,11 @@ func play_fire(is_alt: bool = false) -> void:
 		sound_arr = sounds.get("fire_unsilenced", sound_arr)
 	_play_fire_sound(sound_arr)
 
-	# 干脆的后坐踢枪感（自制痛枪略加重一点视觉回馈，让连发更有冲击力）
-	var kick_z: float = 0.085 if current_weapon_id == "awp" else (0.055 if _is_procedural else 0.042)
-	var kick_pitch: float = 8.5 if current_weapon_id == "awp" else (4.6 if _is_procedural else 3.2)
-	_recoil_offset = Vector3(randf_range(-0.006, 0.006), 0.012, kick_z)
-	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-1.2, 1.2), randf_range(-2.2, 2.2))
+	# 同步普通/痛枪模型为硬朗向后撞肩手感（压低上仰角、强化 +Z 顶肩）
+	var kick_z: float = 0.075 if current_weapon_id == "awp" else (randf_range(0.055, 0.065) if current_weapon_id == "ak47" else randf_range(0.040, 0.048))
+	var kick_pitch: float = 1.5 if current_weapon_id == "awp" else (randf_range(0.9, 1.2) if current_weapon_id == "ak47" else randf_range(0.6, 0.8))
+	_recoil_offset = Vector3(randf_range(-0.0025, 0.0025), randf_range(0.001, 0.002), kick_z)
+	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-0.25, 0.25), randf_range(-0.4, 0.4))
 
 
 ## 换弹动作（烘焙双臂 AWP 直接播放 70~140 帧换弹；其余武器走原有程序化或原版换弹）
@@ -532,34 +541,53 @@ func cancel_inspect() -> void:
 
 func play_silencer_toggle(now_silenced: bool) -> void:
 	cancel_inspect()
-	# 先打断进行中的抽枪 / 换弹动作并把弹匣、消音器复位到静息位姿（避免半拆状态残留）
-	# 注意：要在改 is_silenced 之前复位，这样消音器的显隐过渡完全由下面的拆装动画接管
+	# 先打断进行中的抽枪 / 换弹动作并复位节点，避免半拆状态残留
 	_stop_procedural_tweens()
 	is_silenced = now_silenced
 	var w := WeaponDB.get_weapon("m4a1")
 	var anims: Dictionary = w.get("anims", {})
 	var sounds: Dictionary = w.get("sounds", {})
-	if now_silenced:
-		if not _is_procedural and not _is_baked_fp_anim:
-			_play_anim(String(anims.get("add_silencer", "add_silencer")))
-		_play_foley_sound(String(sounds.get("silencer_on", "")))
-	else:
-		if not _is_procedural and not _is_baked_fp_anim:
-			_play_anim(String(anims.get("detach_silencer", "detach_silencer")))
-		_play_foley_sound(String(sounds.get("silencer_off", "")))
 
-	# 烘焙双臂 M4A1-S：更新枪口坐标并单独旋动 Suppressor 节点（双手保持第 0 帧稳握不歪枪）
+	# 烘焙双臂 M4A1-S：优先播放 30 FPS 真手拧消音器烘焙动画（fp_attach_suppressor / fp_detach_suppressor）
 	if _is_baked_fp_anim and current_weapon_id == "m4a1":
-		var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get("m4a1", {})
-		var mkey: String = "muzzle_silenced" if now_silenced else "muzzle"
-		_muzzle_local_pos = cfg.get(mkey, Vector3(0.22, -0.15, -0.94)) + fp_rifle_offset
+		var clip_name: String = "fp_attach_suppressor" if now_silenced else "fp_detach_suppressor"
+		if _anim_player != null and _anim_player.has_animation(clip_name):
+			# 拆装过程中先保持消音器可见（卸下时在枪口、装上时起手在屏底下方待左手托起），对帧事件会在收出屏外时精准隐藏
+			if _suppressor_node != null and is_instance_valid(_suppressor_node):
+				_suppressor_node.visible = true
+			_update_m4_muzzle_pos(now_silenced)
+			_play_baked_clip(clip_name)
+			return
+		# 兜底：若旧 GLB 尚未包含拆装片段，退回原程序化旋转
+		_update_m4_muzzle_pos(now_silenced)
+		_play_foley_sound(String(sounds.get("silencer_on" if now_silenced else "silencer_off", "")))
 		_play_baked_clip("fp_idle")
 		_play_procedural_silencer_toggle(now_silenced)
 		return
 
-	# 原创分件模型没有内置骨骼动画：用程序化 Tween 表现「旋上 / 旋下」消音器的干脆手感
+	if now_silenced:
+		if not _is_procedural:
+			_play_anim(String(anims.get("add_silencer", "add_silencer")))
+		_play_foley_sound(String(sounds.get("silencer_on", "")))
+	else:
+		if not _is_procedural:
+			_play_anim(String(anims.get("detach_silencer", "detach_silencer")))
+		_play_foley_sound(String(sounds.get("silencer_off", "")))
+
+	# 原创分件模型（无烘焙骨骼动画时）：用程序化 Tween 表现「旋上 / 旋下」消音器
 	if _is_procedural:
+		_update_m4_muzzle_pos(now_silenced)
 		_play_procedural_silencer_toggle(now_silenced)
+
+
+## 按当前消音状态同步 M4A1-S 第一人称枪口 muzzle 局部坐标
+func _update_m4_muzzle_pos(silenced: bool) -> void:
+	if current_weapon_id != "m4a1":
+		return
+	var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get("m4a1", {})
+	var mkey: String = "muzzle_silenced" if (silenced and cfg.has("muzzle_silenced")) else "muzzle"
+	var base_off: Vector3 = fp_rifle_offset if _is_baked_fp_anim else Vector3.ZERO
+	_muzzle_local_pos = cfg.get(mkey, Vector3(0.22, -0.15, -0.94)) + base_off
 
 
 ## 程序化消音器拆装：枪身微倾露出枪口一侧 + 消音器沿枪管轴(-X)旋转一整圈旋上 / 旋下
@@ -643,6 +671,11 @@ func is_playing_bolt() -> bool:
 	return _is_baked_fp_anim and _active_baked_clip == "fp_bolt" and _anim_player != null and _anim_player.is_playing()
 
 
+## 供 PlayerController 查询当前是否正在拆装 M4 消音器（避免动画未播完就重复右键打断）
+func is_toggling_silencer() -> bool:
+	return _is_baked_fp_anim and (_active_baked_clip == "fp_detach_suppressor" or _active_baked_clip == "fp_attach_suppressor") and _anim_player != null and _anim_player.is_playing()
+
+
 func _play_baked_clip(clip_name: String) -> void:
 	if _anim_player == null or not _anim_player.has_animation(clip_name):
 		return
@@ -654,6 +687,9 @@ func _play_baked_clip(clip_name: String) -> void:
 		# 待机精准定格在第 0 帧，严禁循环播放带贝塞尔微颤或越界帧
 		_anim_player.seek(0.0, true)
 		_anim_player.pause()
+		# 待机态按当前消音状态锁定 Suppressor 显隐，避免切回第 0 帧时把已卸消音器重新显示出来
+		if current_weapon_id == "m4a1" and _suppressor_node != null and is_instance_valid(_suppressor_node):
+			_suppressor_node.visible = is_silenced
 
 
 func _get_current_baked_frame() -> float:
@@ -664,6 +700,10 @@ func _get_current_baked_frame() -> float:
 		base_f = AWP_BOLT_START_FRAME
 	elif _active_baked_clip == "fp_reload":
 		base_f = AWP_RELOAD_START_FRAME if current_weapon_id == "awp" else RIFLE_RELOAD_START_FRAME
+	elif _active_baked_clip == "fp_detach_suppressor":
+		base_f = M4_DETACH_SUP_START_FRAME
+	elif _active_baked_clip == "fp_attach_suppressor":
+		base_f = M4_ATTACH_SUP_START_FRAME
 	return base_f + _anim_player.current_animation_position * AWP_FP_FPS
 
 
@@ -701,6 +741,36 @@ func _step_baked_frame_cues(cur_frame: float) -> void:
 				_triggered_cues["r78"] = true
 				_play_foley_sound(String(sounds.get("reload_in", "")))
 				camera_punch_requested.emit(0.5, 0.0)
+	elif _active_baked_clip == "fp_detach_suppressor":
+		# M4A1-S 卸下消音器（100~155 帧）：113 帧拧第 1 圈、125 帧拧第 2 圈、136 帧拔离咔哒、144 帧收出屏外隐藏
+		if cur_frame >= 113.0 and not _triggered_cues.has("ds113"):
+			_triggered_cues["ds113"] = true
+			_play_foley_sound(String(sounds.get("silencer_off", "")), 1.06, 0.0)
+		if cur_frame >= 125.0 and not _triggered_cues.has("ds125"):
+			_triggered_cues["ds125"] = true
+			_play_foley_sound(String(sounds.get("silencer_off", "")), 1.24, -3.0)
+		if cur_frame >= 136.0 and not _triggered_cues.has("ds136"):
+			_triggered_cues["ds136"] = true
+			_play_foley_sound(String(sounds.get("reload_out", "")), 1.38, -4.5)
+			camera_punch_requested.emit(0.18, 0.22)
+		if cur_frame >= 144.0 and not _triggered_cues.has("ds144"):
+			_triggered_cues["ds144"] = true
+			if _suppressor_node != null and is_instance_valid(_suppressor_node):
+				_suppressor_node.visible = false
+			_update_m4_muzzle_pos(false)
+	elif _active_baked_clip == "fp_attach_suppressor":
+		# M4A1-S 装上消音器（165~220 帧）：183 帧套上拧第 1 圈、196 帧拧第 2 圈、204 帧咔哒锁紧
+		if cur_frame >= 183.0 and not _triggered_cues.has("as183"):
+			_triggered_cues["as183"] = true
+			_play_foley_sound(String(sounds.get("silencer_on", "")), 1.04, 0.0)
+		if cur_frame >= 196.0 and not _triggered_cues.has("as196"):
+			_triggered_cues["as196"] = true
+			_play_foley_sound(String(sounds.get("silencer_on", "")), 1.22, -3.0)
+		if cur_frame >= 204.0 and not _triggered_cues.has("as204"):
+			_triggered_cues["as204"] = true
+			_play_foley_sound(String(sounds.get("reload_in", "")), 1.36, -3.5)
+			camera_punch_requested.emit(0.28, -0.22)
+			_update_m4_muzzle_pos(true)
 
 
 func _eject_awp_brass_casing() -> void:
@@ -724,9 +794,17 @@ func _eject_awp_brass_casing() -> void:
 func _on_anim_finished(anim_name: StringName) -> void:
 	if _is_baked_fp_anim:
 		var done_name: String = String(anim_name)
-		if done_name == "fp_bolt" or done_name == "fp_reload":
+		if done_name in ["fp_bolt", "fp_reload", "fp_detach_suppressor", "fp_attach_suppressor"]:
 			# 补检当段尾帧事件（防极端卡帧跳过最后一格）
-			var end_f: float = 58.0 if done_name == "fp_bolt" else (140.0 if current_weapon_id == "awp" else 90.0)
+			var end_f: float = 90.0
+			if done_name == "fp_bolt":
+				end_f = 58.0
+			elif done_name == "fp_reload":
+				end_f = 140.0 if current_weapon_id == "awp" else 90.0
+			elif done_name == "fp_detach_suppressor":
+				end_f = 155.0
+			elif done_name == "fp_attach_suppressor":
+				end_f = 220.0
 			_active_baked_clip = done_name
 			_step_baked_frame_cues(end_f)
 			_play_baked_clip("fp_idle")
@@ -759,14 +837,17 @@ func _play_fire_sound(paths: Array) -> void:
 		_audio_fire.play()
 
 
-func _play_foley_sound(path: String) -> void:
+func _play_foley_sound(path: String, pitch_scale: float = 1.0, db_offset: float = 0.0) -> void:
 	var s := WeaponDB.safe_load_audio(path)
 	if s == null or _audio_foley_pool.is_empty():
 		return
 	var player: AudioStreamPlayer = _audio_foley_pool[_foley_cursor % _audio_foley_pool.size()]
 	_foley_cursor += 1
 	if SettingsManager != null:
-		player.volume_db = SettingsManager.get_sfx_db(-7.0)   # 基础 -7 dB，多通道轮询不互砍
+		player.volume_db = SettingsManager.get_sfx_db(-7.0 + db_offset)   # 基础 -7 dB，多通道轮询不互砍
+	else:
+		player.volume_db = -7.0 + db_offset
+	player.pitch_scale = clampf(pitch_scale, 0.5, 2.0)
 	player.stream = s
 	player.play()
 

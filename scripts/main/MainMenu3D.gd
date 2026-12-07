@@ -11,9 +11,9 @@ extends Node3D
 ## 4. 打开右侧「武器仓库 / 建房 / 加入」抽屉时，镜头平滑右移，让持枪美少女稳居画面中左黄金区
 ## 对外主要方法：set_preview_team(), refresh_weapon_preview(), set_camera_mode(), rotate_preview_by_drag()
 
-# 大厅主视图机位：无左侧导航栏遮挡，美少女居中端枪亮相天台（复刻概念图黄金居中构图！）
-const CAM_HOME_POS := Vector3(0.0, 1.26, 2.52)
-const CAM_HOME_LOOK := Vector3(0.0, 1.04, 0.0)
+# 大厅主视图机位：无左侧导航栏遮挡，美少女全身（含双鞋与脚下光环）完整居中亮相天台
+const CAM_HOME_POS := Vector3(0.0, 1.24, 2.74)
+const CAM_HOME_LOOK := Vector3(0.0, 0.99, 0.0)
 
 # 抽屉机位（建房/加入右侧抽屉）：镜头右移，美少女稳居画面中左区域
 const CAM_DRAWER_POS := Vector3(0.56, 1.24, 2.18)
@@ -39,7 +39,7 @@ var _current_team: int = 0
 var _current_weapon_id: String = "ak47"
 var _current_character_id: String = "lingxue"   # 大厅自选角色（个人仓库「角色装扮」）
 var _camera_mode: String = "character"   # "character"（大厅居中） | "weapon"（仓库/抽屉中左特写）
-var _target_char_yaw: float = 0.66       # 37° 黄金三七侧身端枪角：既完整露出少女脸庞，又正面展示三玖痛枪枪身立绘！
+var _target_char_yaw: float = 0.14       # 大厅挺拔斜端低持枪站姿：自然微偏 8° 正面迎接玩家，清晰展示人物与胸前步枪！
 var _cam_base_pos: Vector3 = CAM_HOME_POS
 var _cam_base_look: Vector3 = CAM_HOME_LOOK
 var _parallax_offset: Vector2 = Vector2.ZERO
@@ -114,9 +114,9 @@ func _process(delta: float) -> void:
 func set_preview_team(team: int) -> void:
 	_current_team = clampi(team, 0, 1)
 	if vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
-		# 大厅端枪待机：把右手枪械挂点沿局部 -X（世界下方）下移约 9.5cm 并前推 2.5cm、微压枪口，完整露脸且不蹭衣领！
+		# 大厅已升级为专属「挺拔轻松斜端低持枪」站姿，挂点由 VrmAvatarController 精准逆算，清零旧 VRM 偏移
 		if vrm_avatar.has_method("set_showcase_weapon_offset"):
-			vrm_avatar.set_showcase_weapon_offset(Vector3(-0.095, 0.015, 0.018), Vector3(0.0, 0.0, -13.0))
+			vrm_avatar.set_showcase_weapon_offset(Vector3.ZERO, Vector3.ZERO)
 		# 1. 优先加载当前自选角色的专属模型（原创 CC_Base 角色 GLB），没有才走阵营默认模型
 		var char_model_path: String = ""
 		if SkinDB != null:
@@ -141,11 +141,11 @@ func refresh_weapon_preview(weapon_id: String = "ak47") -> void:
 func set_camera_mode(mode: String) -> void:
 	_camera_mode = mode
 	if mode == "warehouse":
-		_target_char_yaw = 0.46    # 微向右斜侧身，枪口朝右方空旷区展开，绝不插进左侧仓库面板背后！
+		_target_char_yaw = 0.10    # 仓库右侧展示：人物正面挺拔站立，胸前斜端步枪完整展开绝不遮挡左侧仓库网格
 	elif mode == "weapon":
-		_target_char_yaw = 0.72
+		_target_char_yaw = 0.22
 	else:
-		_target_char_yaw = 0.66
+		_target_char_yaw = 0.14
 
 
 ## 响应鼠标左右拖拽，360° 自由旋转天台上的端枪美少女
@@ -173,7 +173,7 @@ func set_preview_character(character_id: String) -> void:
 	vrm_avatar.setup_avatar(_current_team, false, true, true, model_path)
 	vrm_avatar.rotation.y = PI
 	if vrm_avatar.has_method("set_showcase_weapon_offset"):
-		vrm_avatar.set_showcase_weapon_offset(Vector3(-0.095, 0.015, 0.018), Vector3(0.0, 0.0, -13.0))
+		vrm_avatar.set_showcase_weapon_offset(Vector3.ZERO, Vector3.ZERO)
 	if vrm_avatar.has_method("equip_third_person_weapon"):
 		vrm_avatar.equip_third_person_weapon(_current_weapon_id, true)
 

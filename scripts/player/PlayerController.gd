@@ -639,9 +639,11 @@ func _handle_alt_fire() -> void:
 		scope_level = (scope_level + 1) % 3
 		_emit_hud_state()
 	elif current_weapon_id == "m4a1":
-		# M4A1 右键装/卸消音器
+		# M4A1 右键装/卸消音器（若正在播放拆装动画则忽略重复按键，冷却对齐 55 帧 / 30 FPS 真实时长）
+		if view_model != null and view_model.has_method("is_toggling_silencer") and view_model.is_toggling_silencer():
+			return
 		is_silenced = not is_silenced
-		_fire_cd = 0.85
+		_fire_cd = 1.85
 		if view_model.has_method("play_silencer_toggle"):
 			view_model.play_silencer_toggle(is_silenced)
 		_emit_hud_state()

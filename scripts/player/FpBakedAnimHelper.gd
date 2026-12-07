@@ -22,6 +22,12 @@ const RIFLE_FRAME_IDLE_END: int = 10
 const RIFLE_FRAME_RELOAD_START: int = 20
 const RIFLE_FRAME_RELOAD_END: int = 90
 
+# M4A1-S 同一 Scene 合并轨道中的真手消音器拆装帧段（30 FPS）
+const M4_FRAME_DETACH_SUP_START: int = 100
+const M4_FRAME_DETACH_SUP_END: int = 155
+const M4_FRAME_ATTACH_SUP_START: int = 165
+const M4_FRAME_ATTACH_SUP_END: int = 220
+
 
 ## 查找场景内 FP_Camera，用其逆变换将 ViewModel 与玩家 Camera3D 1:1 对齐，并删除导入相机
 static func align_scene_to_fp_camera(root: Node3D) -> bool:
@@ -94,14 +100,20 @@ static func setup_baked_clips(anim_player: AnimationPlayer, weapon_id: String, f
 		var clip_reload: Animation = _slice_animation(merged, RIFLE_FRAME_RELOAD_START, RIFLE_FRAME_RELOAD_END, fps, Animation.LOOP_NONE)
 		_register_clip(lib, "fp_idle", clip_idle)
 		_register_clip(lib, "fp_reload", clip_reload)
+		# M4A1-S 含 100~220 帧真手拆装消音器轨道时，自动切出 fp_detach_suppressor 与 fp_attach_suppressor
+		if weapon_id == "m4a1" and merged.length >= float(M4_FRAME_ATTACH_SUP_END - 2) / fps:
+			var clip_detach: Animation = _slice_animation(merged, M4_FRAME_DETACH_SUP_START, M4_FRAME_DETACH_SUP_END, fps, Animation.LOOP_NONE)
+			var clip_attach: Animation = _slice_animation(merged, M4_FRAME_ATTACH_SUP_START, M4_FRAME_ATTACH_SUP_END, fps, Animation.LOOP_NONE)
+			_register_clip(lib, "fp_detach_suppressor", clip_detach)
+			_register_clip(lib, "fp_attach_suppressor", clip_attach)
 	return true
 
 
-## 将同一时间轴上被拆开的对象动画（Armature / Bolt / Magazine / CharacterMesh 等）合并成一条完整总轨
+## 将同一时间轴上被拆开的对象动画（Armature / Bolt / Magazine / Suppressor / Gun_Root 等）合并成一条完整总轨
 static func _merge_source_animations(anim_player: AnimationPlayer, anim_names: PackedStringArray) -> Animation:
-	# 优先顺序：Armature 排最前（承担双臂与手指静态姿态底轨），其后 Bolt/Magazine 自动覆盖各自关键帧更多的真动作轨
+	# 优先顺序：Armature 排最前（承担双臂与手指底轨），其后 Bolt/Magazine/Suppressor/Gun_Root 自动覆盖各自关键帧更多的真动作轨
 	var ordered: Array[String] = []
-	for priority_name in ["Armature", "Bolt", "Magazine", "CharacterMesh"]:
+	for priority_name in ["Armature", "Bolt", "Magazine", "Suppressor", "Gun_Root", "CharacterMesh"]:
 		if anim_names.has(priority_name):
 			ordered.append(priority_name)
 	for raw_name in anim_names:

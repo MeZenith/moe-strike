@@ -59,36 +59,55 @@ FINGER_CHAINS_R = [
 
 # 步枪第一人称配置（Gun_Root 在 Blender 世界坐标，对齐游戏 CUSTOM_WEAPON_TRANSFORMS）
 # 以及在各自枪械局部坐标下的：右手握把腕位、左手护木腕位、左手抓弹匣腕位、拔匣局部偏移
+# 注意：Blender 世界坐标系中 FP_Camera 位于 (0, -0.05, 1.62) 朝向 -Y，+X 为屏幕左、-X 为屏幕右、+Z 为上
 RIFLE_CONFIGS = {
     "ak47": {
         "glb": os.path.join(ORIG_WEAPONS_DIR, "ak47.glb"),
-        # 枪身微调到 (-0.21, -0.51, 1.38)：换弹时弹匣全程留在画面可见区，右袖口不贴镜头
-        "gun_loc": Vector((-0.21, -0.51, 1.38)),
-        "gun_rot_z": math.radians(90.0),
-        "gun_scale": 0.75,
-        "r_hand_local": Vector((0.305, 0.046, 0.145)),
-        # 左腕放在护木底部偏左下 2cm 处，让黑色露指手套完整露在护木下方不被护木挡住
-        "l_hand_guard_local": Vector((-0.185, -0.006, 0.192)),
-        "l_hand_mag_local": Vector((0.042, 0.016, 0.115)),
-        # 第 37 帧停在 -0.085m（整条弯弹匣完整留在屏内），45~57 帧落出屏外换新匣，74~81 帧 2cm 拍紧
+        # 对齐 AWP 黄金眼高差（Z=1.25, Y=-0.40），让护木自然落在 Z≈1.40/Y≈-0.51，肩部彻底留在画外零黑块！
+        "gun_loc": Vector((-0.20, -0.40, 1.25)),
+        "gun_rot_z": math.radians(91.5),
+        "gun_scale": 0.76,
+        # 右手虎口顶紧 AK 握把最上端弧槽（食指贴扳机、其余三指扣实握把、大拇指包紧）
+        "r_hand_local": Vector((0.340, 0.026, 0.106)),
+        # 左手沿护木自然 65°~70° 斜托护木下沿
+        "l_hand_guard_local": Vector((-0.155, -0.015, 0.212)),
+        "l_hand_mag_local": Vector((0.042, 0.014, 0.115)),
         "mag_mid_pull_local": Vector((-0.012, -0.004, -0.085)),
         "mag_pull_out_local": Vector((-0.055, -0.018, -0.320)),
         "mag_pre_slap_local": Vector((-0.008, -0.002, -0.022)),
     },
     "m4a1": {
         "glb": os.path.join(ORIG_WEAPONS_DIR, "m4a1.glb"),
-        "gun_loc": Vector((-0.21, -0.50, 1.38)),
-        "gun_rot_z": math.radians(90.0),
-        "gun_scale": 0.77,
-        "r_hand_local": Vector((0.205, 0.048, 0.118)),
-        "l_hand_guard_local": Vector((-0.205, -0.006, 0.168)),
-        "l_hand_mag_local": Vector((-0.014, 0.018, 0.085)),
-        # M4 弹匣较短(15.4cm)，第 37 帧仅下抽 5.5cm + 换弹期间枪身上抬 4cm，保证整枚直弹匣稳稳入镜！
+        "gun_loc": Vector((-0.20, -0.39, 1.26)),
+        "gun_rot_z": math.radians(91.5),
+        "gun_scale": 0.78,
+        # 右手向右拉回贴实握把右侧，消除手指穿入机匣/握把左侧
+        "r_hand_local": Vector((0.256, 0.039, 0.084)),
+        # 左手自然斜托 M4 护木中后段下沿
+        "l_hand_guard_local": Vector((-0.170, -0.016, 0.186)),
+        "l_hand_mag_local": Vector((-0.014, 0.016, 0.085)),
         "mag_mid_pull_local": Vector((0.002, -0.004, -0.055)),
         "mag_pull_out_local": Vector((0.005, -0.015, -0.295)),
         "mag_pre_slap_local": Vector((0.0, -0.002, -0.022)),
+        # 消音器几何中心（沿枪管轴线 -X，重定 Origin 后绕局部 X 旋转 100% 沿枪管同轴自转不偏心）
+        "suppressor_pivot_local": Vector((-0.600, 0.0, 0.2577)),
+        # 左手精准抓握在消音器中段圆柱上（掌心正好包死消音器中段）
+        "l_hand_sup_local": Vector((-0.565, -0.016, 0.242)),
+        # 拆装消音器时将枪身拉近并向左微倾展开，把消音器主动送到画面中左黄金前景区
+        "sup_tilt_loc_delta": Vector((0.065, 0.200, 0.055)),
+        "sup_tilt_rot_deg": (18.0, 7.0, 14.0),  # (roll左倾, pitch微仰, yaw微内收)
     },
 }
+
+# 步枪左/右肘极向量世界坐标：
+# 左肘自然落在屏幕偏左下且偏低（65°~70° 舒展斜托），右肘压低后撤留在画面右下外侧
+RIFLE_POLE_ELBOW_L_WORLD = Vector((0.18, -0.15, 0.50))
+RIFLE_POLE_ELBOW_R_WORLD = Vector((-0.54, 0.12, 0.45))
+RIFLE_POLE_ANGLE_L_DEG = 75.0
+RIFLE_POLE_ANGLE_R_DEG = -90.0
+# AWP 保留母版极向量方向，确保桃奈/青岚的 AWP 动作与母版完全一致
+AWP_POLE_ELBOW_L_WORLD = Vector((0.5817, 0.4398, 1.089))
+AWP_POLE_ELBOW_R_WORLD = Vector((-0.5226, 0.4158, 1.0516))
 
 
 def parse_only_arg():
@@ -249,12 +268,17 @@ def replace_arms_with_character(char_id, spine02_target_world):
             o.name = "CharacterMesh"
         clear_all_keyframes(o)
 
-    # 在 EDIT 模式下新增 IK_Hand_L 与 IK_Hand_R 控制骨（非变形骨，导出时自动剔除）
+    # 在 EDIT 模式下新增 IK_Hand_L/R 与 Pole_Elbow_L/R 控制骨（非变形骨，导出时自动剔除）
     bpy.ops.object.select_all(action="DESELECT")
     new_arm.select_set(True)
     bpy.context.view_layer.objects.active = new_arm
     bpy.ops.object.mode_set(mode="EDIT")
     eb = new_arm.data.edit_bones
+    arm_inv = new_arm.matrix_world.inverted()
+    pole_defaults = {
+        "L": arm_inv @ AWP_POLE_ELBOW_L_WORLD,
+        "R": arm_inv @ AWP_POLE_ELBOW_R_WORLD,
+    }
     for side in ("L", "R"):
         hand_eb = eb[f"CC_Base_{side}_Hand"]
         ik_eb = eb.new(f"IK_Hand_{side}")
@@ -263,15 +287,24 @@ def replace_arms_with_character(char_id, spine02_target_world):
         ik_eb.roll = hand_eb.roll
         ik_eb.use_deform = False
         ik_eb.parent = None
+
+        pole_eb = eb.new(f"Pole_Elbow_{side}")
+        pole_eb.head = pole_defaults[side]
+        pole_eb.tail = pole_defaults[side] + Vector((0.0, 0.08, 0.0))
+        pole_eb.use_deform = False
+        pole_eb.parent = None
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # 配置与母版相同的 2-Bone IK（Forearm -> IK_Hand_*）与手腕旋转跟随（Hand -> IK_Hand_*）
-    for side in ("L", "R"):
+    # 配置与母版相同的 2-Bone IK（Forearm -> IK_Hand_* + Pole_Elbow_*）与手腕旋转跟随
+    for side, pole_deg in (("L", 90.0), ("R", -90.0)):
         fore_pb = new_arm.pose.bones[f"CC_Base_{side}_Forearm"]
         ik_c = fore_pb.constraints.new("IK")
         ik_c.name = f"FP_IK_{side}"
         ik_c.target = new_arm
         ik_c.subtarget = f"IK_Hand_{side}"
+        ik_c.pole_target = new_arm
+        ik_c.pole_subtarget = f"Pole_Elbow_{side}"
+        ik_c.pole_angle = math.radians(pole_deg)
         ik_c.chain_count = 2
         ik_c.use_tail = True
 
@@ -283,13 +316,104 @@ def replace_arms_with_character(char_id, spine02_target_world):
         rot_c.target_space = "WORLD"
         rot_c.owner_space = "WORLD"
 
-    # 把上臂略向前顺一下，避免肘部贴近相机或朝外翻折（仅微调 Rest 姿态前倾）
-    for side, x_off in (("L", 0.03), ("R", -0.02)):
-        up_pb = new_arm.pose.bones.get(f"CC_Base_{side}_Upperarm")
-        if up_pb:
-            up_pb.location = Vector((x_off, -0.03, 0.0))
-
     return new_arm
+
+
+def set_pole_bone_world(arm, bone_name, world_pos):
+    """将 Pole_Elbow_L / Pole_Elbow_R 精准摆放到目标世界坐标（控制肘部弯曲方向）。"""
+    pb = arm.pose.bones.get(bone_name)
+    if pb is None:
+        return
+    arm_inv = arm.matrix_world.inverted()
+    desired_head_arm = arm_inv @ world_pos
+    # 无父骨，平移量 = bone.matrix_local.inv @ desired_head_arm
+    pb.location = pb.bone.matrix_local.inverted() @ desired_head_arm
+
+
+def recenter_mesh_origin(obj, pivot_local):
+    """
+    将网格对象在父节点坐标下的几何原点（Origin）移动到 pivot_local：
+    顶点全部减去 pivot_local，对象自身 location 设为 pivot_local。
+    用途：让 M4A1-S 的 Suppressor 绕自身 X 轴旋转时 100% 沿枪管中心轴自转，绝不偏心甩飞！
+    """
+    mesh = obj.data
+    for v in mesh.vertices:
+        v.co -= pivot_local
+    mesh.update()
+    obj.location = pivot_local.copy()
+
+
+def apply_tight_rifle_finger_pose(arm, f0_fingers_l, f0_fingers_r, grip_mode="guard"):
+    """
+    写入步枪紧致五指握姿：
+    - 右手：食指微搭扳机，中指/无名指/小指绕局部 +Z 扎实扣紧手枪握把，大拇指内扣包实虎口（消除松垮与穿模）
+    - 左手：根据当前阶段（guard 托护木 / mag 抓弹匣 / sup 握消音器）自然贴实包覆
+    """
+    actual_lh_w = arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix
+    actual_rh_w = arm.matrix_world @ arm.pose.bones["CC_Base_R_Hand"].matrix
+    apply_finger_poses_from_hand_rel(arm, "CC_Base_L_Hand", FINGER_CHAINS_L, f0_fingers_l, actual_lh_w)
+    apply_finger_poses_from_hand_rel(arm, "CC_Base_R_Hand", FINGER_CHAINS_R, f0_fingers_r, actual_rh_w)
+
+    # === 右手五指紧扣（CC_Base_R_* 绕局部 +Z 正角向掌心内扣）===
+    # 大拇指内收包紧握把虎口
+    r_thumb_curls = (
+        Quaternion(Vector((1.0, 0.0, 0.0)), math.radians(14.0)) @ Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(18.0)),
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(24.0)),
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(18.0)),
+    )
+    for j_idx, bname in enumerate(FINGER_CHAINS_R[0]):
+        pb = arm.pose.bones.get(bname)
+        if pb:
+            pb.rotation_quaternion = (pb.rotation_quaternion @ r_thumb_curls[j_idx]).normalized()
+
+    # 食指微收贴实扳机（母版已有约 20° 弯曲，再轻收保证贴近扳机不悬空）
+    r_index_curls = (
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(10.0)),
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(16.0)),
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(12.0)),
+    )
+    for j_idx, bname in enumerate(FINGER_CHAINS_R[1]):
+        pb = arm.pose.bones.get(bname)
+        if pb:
+            pb.rotation_quaternion = (pb.rotation_quaternion @ r_index_curls[j_idx]).normalized()
+
+    # 中指 / 无名指 / 小指：母版为完全伸直(0°)，此处扎实扣紧握把（避免过度深折穿出握把左侧）
+    r_grip_curls = (
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(46.0)),
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(64.0)),
+        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(40.0)),
+    )
+    for chain in FINGER_CHAINS_R[2:]:
+        for j_idx, bname in enumerate(chain):
+            pb = arm.pose.bones.get(bname)
+            if pb:
+                pb.rotation_quaternion = (pb.rotation_quaternion @ r_grip_curls[j_idx]).normalized()
+
+    # === 左手五指包覆（按护木/弹匣/消音器微调紧度）===
+    if grip_mode == "sup":
+        # 握圆筒形消音器：五指收紧成圆环包覆
+        curl_l_thumb = Quaternion(Vector((1.0, 0.0, 0.0)), math.radians(-18.0)) @ Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-20.0))
+        curl_l_joint = (
+            Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-26.0)),
+            Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-38.0)),
+            Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-24.0)),
+        )
+    else:
+        # 托护木 / 抓弹匣：拇指压低贴侧，四指自然内扣托实
+        curl_l_thumb = Quaternion(Vector((1.0, 0.0, 0.0)), math.radians(-22.0)) @ Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-12.0))
+        curl_l_joint = (
+            Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-10.0)),
+            Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-18.0)),
+            Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-12.0)),
+        )
+    pb_t1 = arm.pose.bones.get(FINGER_CHAINS_L[0][0])
+    if pb_t1:
+        pb_t1.rotation_quaternion = (pb_t1.rotation_quaternion @ curl_l_thumb).normalized()
+    for chain in FINGER_CHAINS_L[1:]:
+        for j_idx, bname in enumerate(chain):
+            pb = arm.pose.bones.get(bname)
+            if pb:
+                pb.rotation_quaternion = (pb.rotation_quaternion @ curl_l_joint[j_idx]).normalized()
 
 
 def set_ik_bone_world(arm, bone_name, world_mat):
@@ -401,11 +525,18 @@ def build_awp_for_sister(char_id, master_data):
 
 def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     """
-    基于 FP_AWP_Anim.blend 第 0 帧双手五指握姿，替换 AK-47 / M4A1-S 武器，
-    用 Child Of 将左手 IK_Hand_L 绑定到 Magazine 制作「0~10 帧待机定格 + 20~90 帧真手换弹」，
-    并替换对应角色双臂烘焙导出。
+    基于 FP_AWP_Anim.blend 第 0 帧双手五指握姿，替换 AK-47 / M4A1-S 武器：
+    - 优化紧致握枪构图（Pole_Elbow_L 下压内收 + 右手五指紧扣贴实握把）；
+    - 用 Child Of 将左手 IK_Hand_L 绑定到 Magazine 制作「0~10 帧待机定格 + 20~90 帧真手换弹」；
+    - 对 M4A1-S 额外在同一条 Scene 合并轨道上用 Child Of 绑定 Suppressor 制作：
+      * 100~155 帧：fp_detach_suppressor（枪身微左倾展示枪口 -> 左手拧转 2 圈 -> 拔下收出屏外 -> 回正）
+      * 165~220 帧：fp_attach_suppressor（左手持消音器对齐枪口 -> 套上拧转 2 圈咔哒锁紧 -> 回护木回正）
+    - 烘焙为纯变形骨骼动画并按 30 FPS / Scene 合并轨道导出 GLB。
     """
     cfg = RIFLE_CONFIGS[weapon_id]
+    has_suppressor_anim = (weapon_id == "m4a1")
+    end_frame = 220 if has_suppressor_anim else 90
+
     bpy.ops.wm.open_mainfile(filepath=BLEND_TEMPLATE)
     scene = bpy.context.scene
     scene.render.fps = FPS
@@ -419,9 +550,11 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     # 2. 对齐 Gun_Root 到该步枪的实机第一人称坐标与缩放
     gun_root = bpy.data.objects["Gun_Root"]
     clear_all_keyframes(gun_root)
-    gun_root.location = cfg["gun_loc"]
+    gun_base_loc = cfg["gun_loc"].copy()
+    gun_base_rot = Vector((0.0, 0.0, cfg["gun_rot_z"]))
+    gun_root.location = gun_base_loc
     gun_root.rotation_mode = "XYZ"
-    gun_root.rotation_euler = (0.0, 0.0, cfg["gun_rot_z"])
+    gun_root.rotation_euler = tuple(gun_base_rot)
     gun_root.scale = Vector((cfg["gun_scale"], cfg["gun_scale"], cfg["gun_scale"]))
     bpy.context.view_layer.update()
 
@@ -430,29 +563,46 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     bpy.ops.import_scene.gltf(filepath=cfg["glb"])
     imported_gun = [o for o in bpy.data.objects if o not in before]
     mag_obj = None
+    sup_obj = None
     for obj in imported_gun:
         if obj.type == "MESH":
             obj.parent = gun_root
             obj.location = Vector((0.0, 0.0, 0.0))
+            obj.rotation_mode = "XYZ"
             obj.rotation_euler = (0.0, 0.0, 0.0)
             obj.scale = Vector((1.0, 1.0, 1.0))
             clear_all_keyframes(obj)
-            if "magazine" in obj.name.lower():
+            low_name = obj.name.lower()
+            if "magazine" in low_name:
                 mag_obj = obj
+            elif "suppressor" in low_name:
+                sup_obj = obj
         elif obj.parent is None:
-            # 清理空根节点
             for ch in list(obj.children):
                 ch.parent = gun_root
                 ch.location = Vector((0.0, 0.0, 0.0))
+                ch.rotation_mode = "XYZ"
                 ch.rotation_euler = (0.0, 0.0, 0.0)
                 ch.scale = Vector((1.0, 1.0, 1.0))
+                clear_all_keyframes(ch)
+                low_ch = ch.name.lower()
+                if "magazine" in low_ch:
+                    mag_obj = ch
+                elif "suppressor" in low_ch:
+                    sup_obj = ch
             bpy.data.objects.remove(obj, do_unlink=True)
 
     if mag_obj is None:
         raise RuntimeError(f"{cfg['glb']} 中未找到 Magazine 弹匣节点")
+    if has_suppressor_anim:
+        if sup_obj is None:
+            raise RuntimeError(f"{cfg['glb']} 中未找到 Suppressor 消音器节点")
+        # 重定 Suppressor 原点到枪管中心轴，保证拧转 720° 时严格同轴自转不偏心
+        sup_pivot = cfg["suppressor_pivot_local"]
+        recenter_mesh_origin(sup_obj, sup_pivot)
     bpy.context.view_layer.update()
 
-    # 符合人体工学的侧身持枪肩位：左肩向前探向护木、右肩微收托住枪托，保证手臂不用拉直就能抓紧护木与弹匣
+    # 4. 准备对应姐妹骨架并下压内收 Pole_Elbow_L / Pole_Elbow_R（消除左臂斜穿屏幕左下角）
     if char_id == "lingxue":
         arm = bpy.data.objects["Armature"]
         clear_all_keyframes(arm)
@@ -467,6 +617,21 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     else:
         arm = replace_arms_with_character(char_id, master_data["spine02_world"])
 
+    set_pole_bone_world(arm, "Pole_Elbow_L", RIFLE_POLE_ELBOW_L_WORLD)
+    set_pole_bone_world(arm, "Pole_Elbow_R", RIFLE_POLE_ELBOW_R_WORLD)
+    # 同步设置左右肘 IK 极角，保证肘部真正下压内收到屏幕中下方
+    for side, p_deg in (("L", RIFLE_POLE_ANGLE_L_DEG), ("R", RIFLE_POLE_ANGLE_R_DEG)):
+        fore_pb = arm.pose.bones.get(f"CC_Base_{side}_Forearm")
+        if fore_pb:
+            for c in fore_pb.constraints:
+                if c.type == "IK":
+                    c.pole_angle = math.radians(p_deg)
+    for pole_name in ("Pole_Elbow_L", "Pole_Elbow_R"):
+        p_pb = arm.pose.bones.get(pole_name)
+        if p_pb:
+            p_pb.keyframe_insert(data_path="location", frame=0)
+            p_pb.keyframe_insert(data_path="location", frame=end_frame)
+
     def nudge_bone_world(bone_name, world_delta):
         pb = arm.pose.bones.get(bone_name)
         if pb is None:
@@ -476,35 +641,130 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         local_delta = (parent_w @ bone_rest_rel).to_3x3().inverted() @ world_delta
         pb.location = local_delta
 
-    # 先按枪械坐标计算手腕目标矩阵（Step 5 提前），再按每位姐妹真实臂长自动推近左肩到 84% 臂长距离，保证 IK 误差 = 0.0mm
-    g_world = gun_root.matrix_world
-    g_rot_world = g_world.to_3x3()
-    l_world_rot = (g_rot_world @ master_data["l_rot_in_gun"].to_matrix()).to_4x4()
-    r_world_rot = (g_rot_world @ master_data["r_rot_in_gun"].to_matrix()).to_4x4()
+    # 辅助函数：根据当前 Gun_Root 的实时世界矩阵，求枪械局部某点对应的左手/右手腕世界变换
+    l_rot_in_gun_m = master_data["l_rot_in_gun"].to_matrix()
+    r_rot_in_gun_m = master_data["r_rot_in_gun"].to_matrix()
 
-    def gun_pt_mat(local_pt, rot_mat4):
-        m = rot_mat4.copy()
-        m.translation = g_world @ local_pt
-        return m
+    def gun_pt_world_mat(local_pt, is_right, extra_gun_axis_rot_deg=0.0):
+        gw = gun_root.matrix_world
+        g_rot = gw.to_3x3()
+        base_m = r_rot_in_gun_m if is_right else l_rot_in_gun_m
+        if abs(extra_gun_axis_rot_deg) > 1e-4:
+            # 绕枪械局部 X 轴（枪管轴线）附加手腕拧转角（用于左手真拧消音器）
+            twist_m = Quaternion(Vector((1.0, 0.0, 0.0)), math.radians(extra_gun_axis_rot_deg)).to_matrix()
+            w_rot = (g_rot @ twist_m @ base_m).to_4x4()
+        else:
+            w_rot = (g_rot @ base_m).to_4x4()
+        w_rot.translation = gw @ local_pt
+        return w_rot
 
-    r_hold_mat = gun_pt_mat(cfg["r_hand_local"], r_world_rot)
-    l_guard_mat = gun_pt_mat(cfg["l_hand_guard_local"], l_world_rot)
-    l_mag_mat = gun_pt_mat(cfg["l_hand_mag_local"], l_world_rot)
+    r_hold_mat = gun_pt_world_mat(cfg["r_hand_local"], is_right=True)
+    l_guard_mat = gun_pt_world_mat(cfg["l_hand_guard_local"], is_right=False)
 
+    # 将左/右肩稳稳沉在相机下方偏外画外（参考 AWP 母版肩位，彻底杜绝黑色肩袖鼓入屏幕底部黑块！）
+    # 并沿 3D 方向自动约束肩→护木距离 <= 86% 真实臂长，确保三姐妹全员 f0_err_L = 0.0mm！
     up_l_pb = arm.pose.bones["CC_Base_L_Upperarm"]
     fore_l_pb = arm.pose.bones["CC_Base_L_Forearm"]
     arm_len_l = up_l_pb.bone.length + fore_l_pb.bone.length
     bpy.context.view_layer.update()
     cur_sh_w = (arm.matrix_world @ up_l_pb.matrix).translation
-    to_guard = l_guard_mat.translation - cur_sh_w
-    desired_dist = arm_len_l * 0.84
-    if to_guard.length > desired_dist:
-        # 主要沿前向(-Y)推左肩并保持小臂从左下方斜向托枪，避免左肩缩到枪底导致袖口挡住黑色手套
-        y_push = -(to_guard.length - desired_dist) - 0.04
-        nudge_bone_world("CC_Base_L_Upperarm", Vector((0.02, y_push, -0.01)))
+    # 基准左肩落在相机下方偏左画外 (+0.075, -0.14, 1.24)，距护木超出 86% 臂长时沿连线贴近到 85%
+    desired_l_sh = Vector((0.075, -0.145, 1.240))
+    vec_to_sh = desired_l_sh - l_guard_mat.translation
+    max_reach = arm_len_l * 0.85
+    if vec_to_sh.length > max_reach:
+        desired_l_sh = l_guard_mat.translation + vec_to_sh.normalized() * max_reach
+    l_sh_base_delta = desired_l_sh - cur_sh_w
+    nudge_bone_world("CC_Base_L_Upperarm", l_sh_base_delta)
+    # 右肩沉在相机右后下方画外（距右握把自然 80% 臂长），绝不拱入屏幕底边
+    up_r_pb = arm.pose.bones["CC_Base_R_Upperarm"]
+    fore_r_pb = arm.pose.bones["CC_Base_R_Forearm"]
+    arm_len_r = up_r_pb.bone.length + fore_r_pb.bone.length
+    cur_r_sh_w = (arm.matrix_world @ up_r_pb.matrix).translation
+    desired_r_sh = Vector((-0.24, 0.05, 1.20))
+    vec_r_sh = desired_r_sh - r_hold_mat.translation
+    if vec_r_sh.length > arm_len_r * 0.88:
+        desired_r_sh = r_hold_mat.translation + vec_r_sh.normalized() * (arm_len_r * 0.86)
+    nudge_bone_world("CC_Base_R_Upperarm", desired_r_sh - cur_r_sh_w)
+    for sh_name in ("CC_Base_L_Upperarm", "CC_Base_R_Upperarm"):
+        spb = arm.pose.bones.get(sh_name)
+        if spb:
+            spb.keyframe_insert(data_path="location", frame=0)
+            spb.keyframe_insert(data_path="location", frame=end_frame)
+    # M4A1 拆装消音器期间，左肩沿 3D 方向自动靠向消音器拧动区（<= 85% 臂长），保证三姐妹全员 f120_err = 0.0mm！
+    if has_suppressor_anim:
+        l_sh_pb = arm.pose.bones["CC_Base_L_Upperarm"]
+        # 估算第 120 帧倾斜后消音器中段世界位置
+        td = cfg["sup_tilt_loc_delta"]
+        tr_x, tr_y, tr_z = cfg["sup_tilt_rot_deg"]
+        gun_root.location = gun_base_loc + td
+        gun_root.rotation_euler = (math.radians(tr_x), math.radians(tr_y), cfg["gun_rot_z"] + math.radians(tr_z))
+        bpy.context.view_layer.update()
+        sup_reach_pt = gun_root.matrix_world @ (cfg["l_hand_sup_local"] + Vector((-0.048, 0.0, 0.0)))
+        gun_root.location = gun_base_loc
+        gun_root.rotation_euler = tuple(gun_base_rot)
+        bpy.context.view_layer.update()
+        desired_l_reach = desired_l_sh + Vector((-0.02, -0.05, 0.01))
+        vec_reach = desired_l_reach - sup_reach_pt
+        if vec_reach.length > arm_len_l * 0.86:
+            desired_l_reach = sup_reach_pt + vec_reach.normalized() * (arm_len_l * 0.84)
+        l_sh_reach_delta = desired_l_reach - cur_sh_w
+        for sf, sdelta in [
+            (100, l_sh_base_delta),
+            (108, l_sh_reach_delta),
+            (144, l_sh_reach_delta),
+            (155, l_sh_base_delta),
+            (165, l_sh_base_delta),
+            (173, l_sh_reach_delta),
+            (208, l_sh_reach_delta),
+            (220, l_sh_base_delta),
+        ]:
+            nudge_bone_world("CC_Base_L_Upperarm", sdelta)
+            l_sh_pb.keyframe_insert(data_path="location", frame=sf)
+        nudge_bone_world("CC_Base_L_Upperarm", l_sh_base_delta)
     bpy.context.view_layer.update()
 
-    # 6. 为 Magazine K 帧：「0~28 归零 -> 37 拔出半截入镜 -> 45~57 屏外停顿 -> 74 升回 2cm 处 -> 77~81 拍紧 -> 90」
+    # 5. 为 Gun_Root K 完整时间轴关键帧（0~20 待机 / 28~77 换弹微抬 / 81~100 归位；M4 附加 100~155 卸消音器与 165~220 装消音器）
+    gun_keys = [
+        (0, gun_base_loc, gun_base_rot),
+        (10, gun_base_loc, gun_base_rot),
+        (20, gun_base_loc, gun_base_rot),
+        (28, gun_base_loc + Vector((0.0, 0.0, 0.045)), gun_base_rot),
+        (77, gun_base_loc + Vector((0.0, 0.0, 0.045)), gun_base_rot),
+        (81, gun_base_loc, gun_base_rot),
+        (90, gun_base_loc, gun_base_rot),
+    ]
+    if has_suppressor_anim:
+        td = cfg["sup_tilt_loc_delta"]
+        tr_x, tr_y, tr_z = cfg["sup_tilt_rot_deg"]
+        # 枪身向左略倾并微向内转，展示枪口与消音器（回正帧 155 / 165 / 220 严丝合缝对齐第 0 帧）
+        gun_tilt_loc = gun_base_loc + td
+        gun_tilt_rot = Vector((
+            math.radians(tr_x),
+            math.radians(tr_y),
+            cfg["gun_rot_z"] + math.radians(tr_z),
+        ))
+        gun_keys.extend([
+            # 卸下消音器段：100 起手 -> 108 倾斜展示枪口 -> 144 拔完保持 -> 155 回正
+            (100, gun_base_loc, gun_base_rot),
+            (108, gun_tilt_loc, gun_tilt_rot),
+            (144, gun_tilt_loc, gun_tilt_rot),
+            (155, gun_base_loc, gun_base_rot),
+            # 装上消音器段：165 起手 -> 173 倾斜展示枪口 -> 206 锁紧咔哒微震 -> 220 回正
+            (165, gun_base_loc, gun_base_rot),
+            (173, gun_tilt_loc, gun_tilt_rot),
+            (203, gun_tilt_loc, gun_tilt_rot),
+            (205, gun_tilt_loc + Vector((0.0, 0.008, 0.004)), gun_tilt_rot + Vector((math.radians(-2.5), 0.0, 0.0))),
+            (208, gun_tilt_loc, gun_tilt_rot),
+            (220, gun_base_loc, gun_base_rot),
+        ])
+    for gf, gloc, grot in gun_keys:
+        gun_root.location = gloc
+        gun_root.rotation_euler = tuple(grot)
+        gun_root.keyframe_insert(data_path="location", frame=gf)
+        gun_root.keyframe_insert(data_path="rotation_euler", frame=gf)
+
+    # 6. 为 Magazine K 帧：「0~28 归零 -> 37 拔出半截入镜 -> 45~57 屏外停顿 -> 74 升回 2cm 处 -> 77~81 拍紧 -> 90..end」
     mag_obj.rotation_mode = "XYZ"
     mag_keys = [
         (0, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
@@ -519,133 +779,270 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         (81, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
         (90, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
     ]
+    if end_frame > 90:
+        mag_keys.append((end_frame, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)))
     for f, loc, rot in mag_keys:
         mag_obj.location = loc
         mag_obj.rotation_euler = rot
         mag_obj.keyframe_insert(data_path="location", frame=f)
         mag_obj.keyframe_insert(data_path="rotation_euler", frame=f)
 
-    # 换弹期间让 Gun_Root 顺势轻抬 4.5cm（0..20 不动，28..77 微抬露出弹匣井，81..90 拍紧回位）
-    gun_lift_keys = [
-        (0, cfg["gun_loc"]),
-        (10, cfg["gun_loc"]),
-        (20, cfg["gun_loc"]),
-        (28, cfg["gun_loc"] + Vector((0.0, 0.0, 0.045))),
-        (77, cfg["gun_loc"] + Vector((0.0, 0.0, 0.045))),
-        (81, cfg["gun_loc"]),
-        (90, cfg["gun_loc"]),
-    ]
-    for gf, gloc in gun_lift_keys:
-        gun_root.location = gloc
-        gun_root.keyframe_insert(data_path="location", frame=gf)
+    # 7. 若为 M4A1-S，为 Suppressor K 拆装关键帧（绕局部 X 轴 = 枪管正中心轴丝滑旋拧 2 圈 ±720°）
+    if has_suppressor_anim:
+        sup_rest = cfg["suppressor_pivot_local"].copy()
+        sup_half = sup_rest + Vector((-0.022, 0.0, 0.0))       # 拧完第 1 圈
+        sup_loose = sup_rest + Vector((-0.048, 0.0, 0.0))      # 拧完第 2 圈脱离螺纹
+        sup_pull_fwd = sup_rest + Vector((-0.140, 0.0, -0.015)) # 向前完全拔出枪口
+        sup_offscreen = sup_rest + Vector((-0.160, 0.020, -0.360)) # 向下收出屏幕
+        sup_keys = [
+            # 0~112：稳装在枪口原位
+            (0, sup_rest, (0.0, 0.0, 0.0)),
+            (90, sup_rest, (0.0, 0.0, 0.0)),
+            (100, sup_rest, (0.0, 0.0, 0.0)),
+            (112, sup_rest, (0.0, 0.0, 0.0)),
+            # 112~134：卸下——左手拧转 2 圈 (-720°) 并沿枪管前移
+            (122, sup_half, (math.radians(-360.0), 0.0, 0.0)),
+            (124, sup_half, (math.radians(-360.0), 0.0, 0.0)),  # 极短回腕停顿，拧感更真
+            (134, sup_loose, (math.radians(-720.0), 0.0, 0.0)),
+            # 134~144：向前拔下并向下收出屏幕
+            (138, sup_pull_fwd, (math.radians(-720.0), 0.0, 0.0)),
+            (144, sup_offscreen, (math.radians(-720.0), math.radians(-12.0), 0.0)),
+            (155, sup_offscreen, (math.radians(-720.0), math.radians(-12.0), 0.0)),
+            # 165~172：装上起手——消音器位于屏底下方，左手去接
+            (165, sup_offscreen, (math.radians(-720.0), math.radians(-12.0), 0.0)),
+            (172, sup_offscreen, (math.radians(-720.0), math.radians(-12.0), 0.0)),
+            # 172~183：左手持消音器从下方对齐枪口并套上螺纹
+            (179, sup_pull_fwd, (math.radians(-720.0), 0.0, 0.0)),
+            (183, sup_loose, (math.radians(-720.0), 0.0, 0.0)),
+            # 183~205：套上拧转 2 圈 (+720° 回到 0°) 咔哒锁紧
+            (193, sup_half, (math.radians(-360.0), 0.0, 0.0)),
+            (195, sup_half, (math.radians(-360.0), 0.0, 0.0)),
+            (204, sup_rest, (0.0, 0.0, 0.0)),
+            (206, sup_rest, (0.0, 0.0, 0.0)),
+            (220, sup_rest, (0.0, 0.0, 0.0)),
+        ]
+        for f, sloc, srot in sup_keys:
+            sup_obj.location = sloc
+            sup_obj.rotation_euler = srot
+            sup_obj.keyframe_insert(data_path="location", frame=f)
+            sup_obj.keyframe_insert(data_path="rotation_euler", frame=f)
     bpy.context.view_layer.update()
 
-    r_hold_lifted = r_hold_mat.copy()
-    r_hold_lifted.translation = r_hold_mat.translation + Vector((0.0, 0.0, 0.045))
-    l_mag_lifted = l_mag_mat.copy()
-    l_mag_lifted.translation = l_mag_mat.translation + Vector((0.0, 0.0, 0.045))
+    # 8. 为 IK_Hand_R 逐帧 K 关键帧（全程贴合 Gun_Root 握把坐标，随枪抬升/倾斜绝对不松手不分离）
+    r_key_frames = [0, 10, 20, 28, 77, 81, 90]
+    if has_suppressor_anim:
+        # 倾斜/回正过渡期间每 2 帧采样一次，防止欧拉角插值时手腕脱离握把
+        r_key_frames.extend(list(range(100, 156, 2)) + [155] + list(range(165, 221, 2)) + [220])
+        r_key_frames = sorted(set(r_key_frames))
+    for f in r_key_frames:
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        rmat = gun_pt_world_mat(cfg["r_hand_local"], is_right=True)
+        set_ik_bone_world(arm, "IK_Hand_R", rmat)
+        arm.pose.bones["IK_Hand_R"].keyframe_insert(data_path="location", frame=f)
+        arm.pose.bones["IK_Hand_R"].keyframe_insert(data_path="rotation_quaternion", frame=f)
 
-    # 7. 配置 IK_Hand_L 的 Child Of -> Magazine 约束，并在第 28 帧定格抓取位反算 inverse_matrix
+    # 9. 配置 IK_Hand_L 的 Child Of -> Magazine（换弹）以及 M4 专属 Child Of -> Suppressor（拆装消音器）
+    ik_l_pb = arm.pose.bones["IK_Hand_L"]
+
+    # 9.1 绑定 Magazine（在第 28 帧定格抓匣位反算 inverse_matrix）
     scene.frame_set(28)
     bpy.context.view_layer.update()
-    set_ik_bone_world(arm, "IK_Hand_R", r_hold_lifted)
-    set_ik_bone_world(arm, "IK_Hand_L", l_mag_lifted)
+    l_mag_f28 = gun_pt_world_mat(cfg["l_hand_mag_local"], is_right=False)
+    set_ik_bone_world(arm, "IK_Hand_L", l_mag_f28)
     bpy.context.view_layer.update()
 
-    ik_l_pb = arm.pose.bones["IK_Hand_L"]
-    child_of = ik_l_pb.constraints.new("CHILD_OF")
-    child_of.name = "MagGrip_ChildOf"
-    child_of.target = mag_obj
+    child_of_mag = ik_l_pb.constraints.new("CHILD_OF")
+    child_of_mag.name = "MagGrip_ChildOf"
+    child_of_mag.target = mag_obj
     bpy.ops.object.select_all(action="DESELECT")
     arm.select_set(True)
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="POSE")
     arm.data.bones.active = ik_l_pb.bone
-    bpy.ops.constraint.childof_set_inverse(constraint=child_of.name, owner="BONE")
+    bpy.ops.constraint.childof_set_inverse(constraint=child_of_mag.name, owner="BONE")
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # 8. 为 IK_Hand_R / IK_Hand_L / Child Of K 关键帧（右手稳握随枪轻抬，保证握把与袖口绝对不分离）
-    r_keys = [
-        (0, r_hold_mat),
-        (10, r_hold_mat),
-        (20, r_hold_mat),
-        (28, r_hold_lifted),
-        (77, r_hold_lifted),
-        (81, r_hold_mat),
-        (90, r_hold_mat),
-    ]
-    for f, mat in r_keys:
-        scene.frame_set(f)
-        set_ik_bone_world(arm, "IK_Hand_R", mat)
-        arm.pose.bones["IK_Hand_R"].keyframe_insert(data_path="location", frame=f)
-        arm.pose.bones["IK_Hand_R"].keyframe_insert(data_path="rotation_quaternion", frame=f)
+    # 9.2 若为 M4A1-S，绑定 Suppressor（只吸附位置、关闭旋转跟随，防止转 720° 拧断手腕；手腕用自身旋拧关键帧）
+    child_of_sup = None
+    if has_suppressor_anim:
+        child_of_mag.influence = 0.0
+        scene.frame_set(112)
+        bpy.context.view_layer.update()
+        l_sup_f112 = gun_pt_world_mat(cfg["l_hand_sup_local"], is_right=False)
+        set_ik_bone_world(arm, "IK_Hand_L", l_sup_f112)
+        bpy.context.view_layer.update()
 
-    # 左手在 0~20 待机/起手、28 摸到抬起后的弹匣（28..81 由 Child Of 绑定 Magazine 自动随弹匣抽插运动）、90 回护木
-    l_keys = [
-        (0, l_guard_mat, 0.0),
-        (10, l_guard_mat, 0.0),
-        (20, l_guard_mat, 0.0),
-        (27, l_mag_lifted, 0.0),
-        (28, l_mag_lifted, 1.0),
-        (81, l_mag_mat, 1.0),
-        (82, l_mag_mat, 0.0),
-        (90, l_guard_mat, 0.0),
-    ]
-    for f, mat, inf in l_keys:
-        scene.frame_set(f)
-        child_of.influence = inf
-        child_of.keyframe_insert(data_path="influence", frame=f)
-        if inf < 0.5 or f in (28, 81):
+        child_of_sup = ik_l_pb.constraints.new("CHILD_OF")
+        child_of_sup.name = "SupGrip_ChildOf"
+        child_of_sup.target = sup_obj
+        child_of_sup.use_location_x = True
+        child_of_sup.use_location_y = True
+        child_of_sup.use_location_z = True
+        child_of_sup.use_rotation_x = False
+        child_of_sup.use_rotation_y = False
+        child_of_sup.use_rotation_z = False
+        child_of_sup.use_scale_x = False
+        child_of_sup.use_scale_y = False
+        child_of_sup.use_scale_z = False
+
+        bpy.ops.object.select_all(action="DESELECT")
+        arm.select_set(True)
+        bpy.context.view_layer.objects.active = arm
+        bpy.ops.object.mode_set(mode="POSE")
+        arm.data.bones.active = ik_l_pb.bone
+        bpy.ops.constraint.childof_set_inverse(constraint=child_of_sup.name, owner="BONE")
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    # 10. 为 IK_Hand_L 与两个 Child Of 约束写入关键帧
+    # 先写换弹段 (0~90)
+    def key_l_constraints(frame, mag_inf, sup_inf=0.0):
+        child_of_mag.influence = mag_inf
+        child_of_mag.keyframe_insert(data_path="influence", frame=frame)
+        if child_of_sup is not None:
+            child_of_sup.influence = sup_inf
+            child_of_sup.keyframe_insert(data_path="influence", frame=frame)
+
+    def key_l_hand(frame, local_pt, mag_inf, sup_inf=0.0, twist_deg=0.0, key_loc=True):
+        scene.frame_set(frame)
+        # 设骨位时先临时清零约束，避免双重叠加
+        child_of_mag.influence = 0.0
+        if child_of_sup is not None:
+            child_of_sup.influence = 0.0
+        bpy.context.view_layer.update()
+        mat = gun_pt_world_mat(local_pt, is_right=False, extra_gun_axis_rot_deg=twist_deg)
+        set_ik_bone_world(arm, "IK_Hand_L", mat)
+        if key_loc:
+            ik_l_pb.keyframe_insert(data_path="location", frame=frame)
+        ik_l_pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+        key_l_constraints(frame, mag_inf, sup_inf)
+
+    key_l_hand(0, cfg["l_hand_guard_local"], 0.0)
+    key_l_hand(10, cfg["l_hand_guard_local"], 0.0)
+    key_l_hand(20, cfg["l_hand_guard_local"], 0.0)
+    key_l_hand(27, cfg["l_hand_mag_local"], 0.0)
+    key_l_hand(28, cfg["l_hand_mag_local"], 1.0)
+    # 换弹完成第 81 帧交接回自由控制
+    key_l_hand(81, cfg["l_hand_mag_local"], 1.0)
+    key_l_hand(82, cfg["l_hand_mag_local"], 0.0)
+    key_l_hand(90, cfg["l_hand_guard_local"], 0.0)
+
+    # 若为 M4A1-S，再写拆装消音器段（100~155 卸下、165~220 装上）
+    # 【关键防双重位移】SupGrip_ChildOf.influence == 1.0 期间（112..144 与 172..206），
+    # IK_Hand_L.location 必须恒定锁定在 f112 反算时的基准值（即始终传 sup_pt @ f112 坐标，绝不插 offscreen 坐标），
+    # 这样 SupGrip_ChildOf 100% 独占位置驱动，左手掌死死攥住消音器中段不漂移半毫米！
+    if has_suppressor_anim:
+        sup_pt = cfg["l_hand_sup_local"]
+        guard_pt = cfg["l_hand_guard_local"]
+        mid_slide_pt = Vector((-0.36, -0.022, 0.210))
+        offscreen_hand_pt = sup_pt + Vector((-0.160, 0.020, -0.360))
+
+        # 记录第 112 帧（SupGrip_ChildOf 反算帧）IK_Hand_L 的精确局部基准 location
+        scene.frame_set(112)
+        child_of_mag.influence = 0.0
+        child_of_sup.influence = 0.0
+        bpy.context.view_layer.update()
+        set_ik_bone_world(arm, "IK_Hand_L", gun_pt_world_mat(sup_pt, is_right=False, extra_gun_axis_rot_deg=15.0))
+        sup_locked_ik_loc = ik_l_pb.location.copy()
+
+        def key_l_hand_sup_locked(frame, twist_deg):
+            """在 SupGrip_ChildOf=1.0 吸附期间，锁定 location 为 f112 基准，仅 K 手腕拧转角与约束权重。"""
+            scene.frame_set(frame)
+            child_of_mag.influence = 0.0
+            child_of_sup.influence = 0.0
+            bpy.context.view_layer.update()
+            mat = gun_pt_world_mat(sup_pt, is_right=False, extra_gun_axis_rot_deg=twist_deg)
             set_ik_bone_world(arm, "IK_Hand_L", mat)
-            ik_l_pb.keyframe_insert(data_path="location", frame=f)
-            ik_l_pb.keyframe_insert(data_path="rotation_quaternion", frame=f)
+            ik_l_pb.location = sup_locked_ik_loc
+            ik_l_pb.keyframe_insert(data_path="location", frame=frame)
+            ik_l_pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
+            key_l_constraints(frame, 0.0, 1.0)
 
-    # 9. 应用母版第 0 帧五指握姿并微调左手拇指下压 + 四指自然包覆护木与弹匣
+        # --- 卸下消音器（100 ~ 155 帧）---
+        key_l_hand(100, guard_pt, 0.0, 0.0, twist_deg=0.0)
+        key_l_hand(105, mid_slide_pt, 0.0, 0.0, twist_deg=-5.0)
+        key_l_hand(111, sup_pt, 0.0, 0.0, twist_deg=15.0)
+        # 112~144：SupGrip_ChildOf=1.0 牢牢锁死左手在消音器中段，手腕做两段真实旋拧动作
+        key_l_hand_sup_locked(112, twist_deg=15.0)
+        key_l_hand_sup_locked(122, twist_deg=-52.0)
+        key_l_hand_sup_locked(124, twist_deg=18.0)
+        key_l_hand_sup_locked(134, twist_deg=-52.0)
+        key_l_hand_sup_locked(138, twist_deg=-10.0)
+        key_l_hand_sup_locked(144, twist_deg=0.0)
+        # 145 帧在屏底释放 Child Of，155 帧左手利落回护木
+        key_l_hand(145, offscreen_hand_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+        key_l_hand(150, mid_slide_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+        key_l_hand(155, guard_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+
+        # --- 装上消音器（165 ~ 220 帧）---
+        key_l_hand(165, guard_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+        key_l_hand(171, offscreen_hand_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+        # 172~206：SupGrip_ChildOf=1.0 牢牢锁死左手举起消音器对齐枪口并顺时针拧紧 2 圈咔哒锁死
+        key_l_hand_sup_locked(172, twist_deg=-10.0)
+        key_l_hand_sup_locked(179, twist_deg=-20.0)
+        key_l_hand_sup_locked(183, twist_deg=-26.0)
+        key_l_hand_sup_locked(193, twist_deg=44.0)
+        key_l_hand_sup_locked(195, twist_deg=-22.0)
+        key_l_hand_sup_locked(204, twist_deg=46.0)
+        key_l_hand_sup_locked(206, twist_deg=24.0)
+        # 207 帧释放 Child Of，213 滑过护木下方，220 稳回护木原位
+        key_l_hand(207, sup_pt, 0.0, 0.0, twist_deg=15.0, key_loc=True)
+        key_l_hand(213, mid_slide_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+        key_l_hand(220, guard_pt, 0.0, 0.0, twist_deg=0.0, key_loc=True)
+
+    # 11. 逐帧写入紧致五指握姿（右手五指牢牢扣死握把，左手按护木/弹匣/消音器切换包覆紧度）
     f0_fingers_l = master_data["frames"][0]["fingers_l"]
     f0_fingers_r = master_data["frames"][0]["fingers_r"]
-    # 拇指绕局部 X 轴压低贴靠枪身/弹匣侧面，四指适度内扣（避免过度反折或直指外翘）
-    curl_l_thumb = Quaternion(Vector((1.0, 0.0, 0.0)), math.radians(-22.0)) @ Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-10.0))
-    curl_l_joint = (
-        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-6.0)),
-        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-14.0)),
-        Quaternion(Vector((0.0, 0.0, 1.0)), math.radians(-10.0)),
-    )
-    for f in range(0, 91):
+    finger_key_frames = {0, 10, 20, 28, 37, 45, 57, 74, 81, 90}
+    if has_suppressor_anim:
+        finger_key_frames.update({100, 108, 112, 122, 134, 144, 150, 155, 165, 172, 183, 193, 204, 213, 220})
+
+    for f in range(0, end_frame + 1):
         scene.frame_set(f)
         bpy.context.view_layer.update()
-        actual_lh_w = arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix
-        actual_rh_w = arm.matrix_world @ arm.pose.bones["CC_Base_R_Hand"].matrix
-        apply_finger_poses_from_hand_rel(arm, "CC_Base_L_Hand", FINGER_CHAINS_L, f0_fingers_l, actual_lh_w)
-        apply_finger_poses_from_hand_rel(arm, "CC_Base_R_Hand", FINGER_CHAINS_R, f0_fingers_r, actual_rh_w)
-        pb_t1 = arm.pose.bones.get(FINGER_CHAINS_L[0][0])
-        if pb_t1:
-            pb_t1.rotation_quaternion = (pb_t1.rotation_quaternion @ curl_l_thumb).normalized()
-        for chain in FINGER_CHAINS_L[1:]:
-            for j_idx, bname in enumerate(chain):
-                pb = arm.pose.bones.get(bname)
-                if pb:
-                    pb.rotation_quaternion = (pb.rotation_quaternion @ curl_l_joint[j_idx]).normalized()
-        if f in (0, 10, 20, 28, 37, 45, 57, 74, 81, 90):
+        mode = "sup" if (has_suppressor_anim and ((110 <= f <= 146) or (170 <= f <= 208))) else "guard"
+        apply_tight_rifle_finger_pose(arm, f0_fingers_l, f0_fingers_r, grip_mode=mode)
+        if f in finger_key_frames:
             for chain in FINGER_CHAINS_L + FINGER_CHAINS_R:
                 for bname in chain:
                     pb = arm.pose.bones.get(bname)
                     if pb:
                         pb.keyframe_insert(data_path="rotation_quaternion", frame=f)
 
-    # 10. 输出第 0 帧与第 37 帧 IK 实际贴合误差确认（必须 < 5mm，否则立刻报警）
+    # 12. 关键帧质量检查：输出第 0 帧肘位 + 左右手 IK 误差 + 右手手指贴合位置 + M4 拧消音器帧误差
     scene.frame_set(0)
     bpy.context.view_layer.update()
     err_l0 = ((arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix).translation - l_guard_mat.translation).length
     err_r0 = ((arm.matrix_world @ arm.pose.bones["CC_Base_R_Hand"].matrix).translation - r_hold_mat.translation).length
+    elbow_l0 = (arm.matrix_world @ arm.pose.bones["CC_Base_L_Forearm"].matrix).translation
+    g_inv0 = gun_root.matrix_world.inverted()
+    mid_tip_gun = g_inv0 @ (arm.matrix_world @ arm.pose.bones["CC_Base_R_Mid3"].tail)
+    idx_tip_gun = g_inv0 @ (arm.matrix_world @ arm.pose.bones["CC_Base_R_Index3"].tail)
     scene.frame_set(37)
     bpy.context.view_layer.update()
     err_l37 = ((arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix).translation - (arm.matrix_world @ arm.pose.bones["IK_Hand_L"].matrix).translation).length
-    print(f"[IK Check {weapon_id}/{char_id}] f0_err_L={err_l0*1000:.1f}mm f0_err_R={err_r0*1000:.1f}mm f37_err_L={err_l37*1000:.1f}mm")
+    extra_msg = ""
+    if has_suppressor_anim:
+        scene.frame_set(120)
+        bpy.context.view_layer.update()
+        lh120_w = (arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix).translation
+        ik120_w = (arm.matrix_world @ arm.pose.bones["IK_Hand_L"].matrix).translation
+        sup120_w = sup_obj.matrix_world.translation
+        err_l120 = (lh120_w - ik120_w).length
+        dist_sup120 = (lh120_w - sup120_w).length
+        extra_msg = f" f120_err={err_l120*1000:.1f}mm f120_hand_to_sup={dist_sup120*1000:.1f}mm"
+    print(
+        f"[IK Check {weapon_id}/{char_id}] f0_err_L={err_l0*1000:.1f}mm f0_err_R={err_r0*1000:.1f}mm "
+        f"f37_err_L={err_l37*1000:.1f}mm{extra_msg} "
+        f"elbow_L=({elbow_l0.x:.3f},{elbow_l0.y:.3f},{elbow_l0.z:.3f}) "
+        f"R_IdxTip=({idx_tip_gun.x:.3f},{idx_tip_gun.y:.3f},{idx_tip_gun.z:.3f}) "
+        f"R_MidTip=({mid_tip_gun.x:.3f},{mid_tip_gun.y:.3f},{mid_tip_gun.z:.3f})"
+    )
 
-    # 11. 烘焙 Pose 轨（视觉插值写入骨骼，彻底清除 IK / Child Of 约束）并导出 GLB
-    bake_armature_pose(arm, 0, 90)
+    # 13. 烘焙 Pose 轨（视觉插值写入骨骼，彻底清除 IK / Child Of 约束）并导出 GLB
+    bake_armature_pose(arm, 0, end_frame)
     out_path = os.path.join(OUT_DIR, f"{weapon_id}_fp_{char_id}.glb")
-    export_fp_glb(out_path, 0, 90)
+    export_fp_glb(out_path, 0, end_frame)
 
 
 def main():
