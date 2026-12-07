@@ -30,6 +30,7 @@ res://
 │   ├── mods_local/                     # [.gitignore] 本地二创 Mod 武器包（如 miku_ak/ak47.glb，SkinDB 自动探测挂载）
 │   ├── ui/
 │   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
+│   │   ├── char_portraits/             # 仓库与名片专用三姐妹高清半身头像卡片 (lingxue.jpg / taonai.jpg / qinglan.jpg, 720×480)
 │   │   ├── weapon_icons/               # 透明底武器侧视图图标 (ak47.png / m4a1.png / awp.png / knife.png)
 │   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
 │   │   └── kill_icons/miku_ak/         # 早期 10 张 Flood Fill 透明三玖连杀/爆头徽章 (备用)
@@ -54,16 +55,17 @@ res://
 │   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
-│   │       ├── materials/              # 38 个独立可编辑 .tres 材质（像 CSS 变量一样一键全图换皮）
-│   │       ├── textures/               # 16 张无缝基础 PNG 贴图（可在 Godot 编辑器直接替换）
-│   │       └── posters/                # 2 张学园祭二次元海报（配合 assets/decals/ 共 4 张轮展）
+│   │       ├── materials/              # 38 个独立可编辑 .tres 材质（核心 15 个已升级为风格化 Triplanar PBR + NormalGL + Roughness）
+│   │       ├── textures/               # 基础导视/窗格叠层 PNG + pbr/（7 套 1024px 轻量化 CC0 PBR：墙漆/铺路石/沥青/瓷砖/石灰华/洞石/波纹钢）
+│   │       └── posters/                # 学园海报与三姐妹竖版高清海报（含 poster_taonai.jpg / poster_qinglan.jpg，配合凌雪在升旗中庭与全图展示）
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/
 │   ├── slice_kill_icons.py             # 连杀/爆头徽章切图脚本
 │   ├── blender_prep_characters.py      # Blender 干净导出角色脚本（Z=0 脚底归零 + 1.80m + 内嵌贴图 FBX）
 │   ├── blender_merge_rigged_characters.py # Blender 贴图合体 + 1.80m 归一化 + 导出全身 GLB 与第一人称双臂 GLB
 │   ├── blender_build_fp_rifle_anims.py # Blender 基于 FP_AWP_Anim.blend 批产三姐妹 AWP/AK-47/M4A1-S 第一人称动画 GLB（含紧致握姿、90° FOV 藏手 CF/CS 拍弹匣爆发换弹与 M4 真手拆装消音器）
-│   └── blender_prep_slim_anims.py      # Slim Shooter Pack 纯骨架步枪动作与侧身切枪动作精选同步脚本
+│   ├── blender_prep_slim_anims.py      # Slim Shooter Pack 纯骨架步枪动作与侧身切枪动作精选同步脚本
+│   └── import_starview_pbr_and_posters.py # 星见学园 7 套 CC0 PBR 贴图提取压缩、三姐妹海报/半身头像生成与 15 个材质批量同步脚本
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）

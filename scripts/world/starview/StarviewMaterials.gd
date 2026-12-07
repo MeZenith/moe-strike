@@ -168,10 +168,13 @@ func _make_ba_mat(tex: Texture2D, tint: Color, gain: float, uv_scale: Vector2, u
 		smat.shader = _ba_shader
 		smat.set_shader_parameter("albedo_texture", tex)
 		smat.set_shader_parameter("tint_color", tint)
-		smat.set_shader_parameter("shadow_tint", Color(0.42, 0.62, 0.88, 1.0))
 		smat.set_shader_parameter("albedo_gain", gain)
-		smat.set_shader_parameter("shadow_energy", 0.42)
-		smat.set_shader_parameter("cel_steps", 3.0)
+		smat.set_shader_parameter("texture_saturation", 0.30)
+		smat.set_shader_parameter("detail_contrast", 0.78)
+		smat.set_shader_parameter("detail_midpoint", 0.87)
+		smat.set_shader_parameter("normal_strength", 0.0)
+		smat.set_shader_parameter("roughness_min", 0.50)
+		smat.set_shader_parameter("roughness_max", 0.84)
 		smat.set_shader_parameter("world_uv_scale", uv_scale)
 		smat.set_shader_parameter("use_mesh_uv", use_mesh_uv)
 		return smat
@@ -179,7 +182,7 @@ func _make_ba_mat(tex: Texture2D, tint: Color, gain: float, uv_scale: Vector2, u
 	var fallback := StandardMaterial3D.new()
 	fallback.albedo_texture = tex
 	fallback.albedo_color = tint
-	fallback.roughness = 0.86
+	fallback.roughness = 0.82
 	return fallback
 
 

@@ -46,6 +46,8 @@
 [ext_resource type="Texture2D" path="res://assets/decals/lingxue_mascot_3x4.png" id="43_k7ccv"]
 [ext_resource type="Texture2D" path="res://assets/maps/starview_academy/posters/starview_poster_2.png" id="44_xd8hb"]
 [ext_resource type="Texture2D" path="res://assets/decals/moe_strike_poster_16x9.png" id="45_4nnve"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/posters/poster_taonai.jpg" id="46_taonai"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/posters/poster_qinglan.jpg" id="47_qinglan"]
 
 [sub_resource type="ShaderMaterial" id="SkyMat_anime"]
 shader = ExtResource("2_sky_shader")
@@ -64,16 +66,24 @@ sky_material = SubResource("SkyMat_anime")
 background_mode = 2
 sky = SubResource("Sky_starview")
 ambient_light_source = 3
-ambient_light_color = Color(0.82, 0.9, 1, 1)
-ambient_light_energy = 0.34
-tonemap_mode = 3
-tonemap_exposure = 0.9
+ambient_light_color = Color(0.76, 0.88, 1, 1)
+ambient_light_sky_contribution = 0.9
+ambient_light_energy = 0.56
+tonemap_mode = 4
+tonemap_exposure = 1.06
+tonemap_white = 4.0
 ssao_enabled = true
-ssao_radius = 0.85
-ssao_intensity = 1.45
+ssao_radius = 0.82
+ssao_intensity = 1.4
+ssao_power = 1.45
+ssao_detail = 0.5
+glow_enabled = true
+glow_intensity = 0.24
+glow_bloom = 0.05
+glow_hdr_threshold = 1.18
 fog_enabled = true
-fog_light_color = Color(0.76, 0.89, 1, 1)
-fog_density = 0.0006
+fog_light_color = Color(0.78, 0.9, 1, 1)
+fog_density = 0.00055
 
 [sub_resource type="BoxMesh" id="BoxMesh_0jw7p"]
 size = Vector3(88, 0.8, 80)
@@ -3064,11 +3074,21 @@ size = Vector3(1.616, 0.07, 0.09)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_f2x5a"]
 specular_mode = 2
-albedo_texture = ExtResource("42_wjr1k")
+albedo_texture = ExtResource("43_k7ccv")
 roughness = 0.72
 
 [sub_resource type="QuadMesh" id="QuadMesh_27imq"]
-size = Vector2(1.456, 1.95)
+size = Vector2(1.4933333, 2)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_taonai_wall"]
+specular_mode = 2
+albedo_texture = ExtResource("46_taonai")
+roughness = 0.72
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_qinglan_wall"]
+specular_mode = 2
+albedo_texture = ExtResource("47_qinglan")
+roughness = 0.72
 
 [sub_resource type="BoxMesh" id="BoxMesh_vio8r"]
 size = Vector3(1.6906667, 2.21, 0.07)
@@ -3092,7 +3112,7 @@ size = Vector3(1.6906667, 0.07, 0.09)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_6fsn4"]
 specular_mode = 2
-albedo_texture = ExtResource("44_xd8hb")
+albedo_texture = ExtResource("46_taonai")
 roughness = 0.72
 
 [sub_resource type="QuadMesh" id="QuadMesh_5cl70"]
@@ -3120,7 +3140,7 @@ size = Vector3(1.6533333, 0.07, 0.09)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_nfs6e"]
 specular_mode = 2
-albedo_texture = ExtResource("42_wjr1k")
+albedo_texture = ExtResource("47_qinglan")
 roughness = 0.72
 
 [sub_resource type="QuadMesh" id="QuadMesh_exe26"]
@@ -3134,7 +3154,7 @@ size = Vector3(1.6906667, 0.07, 0.09)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_4dr1q"]
 specular_mode = 2
-albedo_texture = ExtResource("44_xd8hb")
+albedo_texture = ExtResource("46_taonai")
 roughness = 0.72
 
 [sub_resource type="QuadMesh" id="QuadMesh_ss78p"]
@@ -3148,11 +3168,11 @@ size = Vector3(1.4666667, 0.07, 0.09)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_8qyx1"]
 specular_mode = 2
-albedo_texture = ExtResource("42_wjr1k")
+albedo_texture = ExtResource("47_qinglan")
 roughness = 0.72
 emission_enabled = true
 emission_energy_multiplier = 0.45
-emission_texture = ExtResource("42_wjr1k")
+emission_texture = ExtResource("47_qinglan")
 
 [sub_resource type="QuadMesh" id="QuadMesh_klyr4"]
 size = Vector2(1.3066666, 1.75)
@@ -3165,11 +3185,11 @@ size = Vector3(1.4666667, 0.07, 0.09)
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_nleju"]
 specular_mode = 2
-albedo_texture = ExtResource("44_xd8hb")
+albedo_texture = ExtResource("46_taonai")
 roughness = 0.72
 emission_enabled = true
 emission_energy_multiplier = 0.45
-emission_texture = ExtResource("44_xd8hb")
+emission_texture = ExtResource("46_taonai")
 
 [sub_resource type="QuadMesh" id="QuadMesh_eixxt"]
 size = Vector2(1.3066666, 1.75)
@@ -3182,15 +3202,17 @@ environment = SubResource("Env_starview")
 
 [node name="SunLight" type="DirectionalLight3D" parent="." unique_id=780099882]
 transform = Transform3D(0.766044, -0.454519, 0.454519, 0, 0.707107, 0.707107, -0.642788, -0.541675, 0.541675, 0, 36, 0)
-light_color = Color(1, 0.96, 0.89, 1)
-light_energy = 0.92
+light_color = Color(1, 0.955, 0.87, 1)
+light_energy = 1.65
 shadow_enabled = true
-shadow_blur = 1.25
+shadow_blur = 1.3
+directional_shadow_mode = 2
+directional_shadow_max_distance = 110.0
 
 [node name="SkyFillLight" type="DirectionalLight3D" parent="." unique_id=2066587911]
 transform = Transform3D(-0.866025, 0.25, -0.433013, 0, 0.866025, 0.5, 0.5, 0.433013, -0.75, 0, 24, 0)
-light_color = Color(0.68, 0.86, 1, 1)
-light_energy = 0.22
+light_color = Color(0.62, 0.83, 1, 1)
+light_energy = 0.34
 
 [node name="MapGeometry" type="Node3D" parent="." unique_id=1242868293]
 
@@ -8094,23 +8116,65 @@ mesh = SubResource("BoxMesh_5jej6")
 [node name="DecalSpots" type="Node3D" parent="." unique_id=413764962]
 
 [node name="P1_CTPlazaPoster" type="Node3D" parent="DecalSpots" unique_id=727793745]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.8, 2, -31.85)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.7, 2.05, -31.85)
 
 [node name="@MeshInstance3D@755" type="MeshInstance3D" parent="DecalSpots/P1_CTPlazaPoster" unique_id=414158505]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.035)
 material_override = ExtResource("7_pxvai")
 cast_shadow = 0
-mesh = SubResource("BoxMesh_574lt")
+mesh = SubResource("BoxMesh_kmca6")
 
 [node name="@MeshInstance3D@756" type="MeshInstance3D" parent="DecalSpots/P1_CTPlazaPoster" unique_id=1202100591]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.055, -0.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, -0.02)
 material_override = ExtResource("13_dtrra")
 cast_shadow = 0
-mesh = SubResource("BoxMesh_ecgow")
+mesh = SubResource("BoxMesh_8tlkn")
 
 [node name="@MeshInstance3D@757" type="MeshInstance3D" parent="DecalSpots/P1_CTPlazaPoster" unique_id=1658293343]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.012)
 material_override = SubResource("StandardMaterial3D_f2x5a")
+cast_shadow = 0
+mesh = SubResource("QuadMesh_27imq")
+
+[node name="P1b_CTPlazaPoster_Taonai" type="Node3D" parent="DecalSpots" unique_id=1727793746]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.8, 2.05, -31.85)
+
+[node name="Frame" type="MeshInstance3D" parent="DecalSpots/P1b_CTPlazaPoster_Taonai" unique_id=1727793747]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.035)
+material_override = ExtResource("7_pxvai")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_kmca6")
+
+[node name="TopBar" type="MeshInstance3D" parent="DecalSpots/P1b_CTPlazaPoster_Taonai" unique_id=1727793748]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, -0.02)
+material_override = ExtResource("16_1a0wd")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_8tlkn")
+
+[node name="Poster" type="MeshInstance3D" parent="DecalSpots/P1b_CTPlazaPoster_Taonai" unique_id=1727793749]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.012)
+material_override = SubResource("StandardMaterial3D_taonai_wall")
+cast_shadow = 0
+mesh = SubResource("QuadMesh_27imq")
+
+[node name="P1c_CTPlazaPoster_Qinglan" type="Node3D" parent="DecalSpots" unique_id=1727793750]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.1, 2.05, -31.85)
+
+[node name="Frame" type="MeshInstance3D" parent="DecalSpots/P1c_CTPlazaPoster_Qinglan" unique_id=1727793751]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.035)
+material_override = ExtResource("7_pxvai")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_kmca6")
+
+[node name="TopBar" type="MeshInstance3D" parent="DecalSpots/P1c_CTPlazaPoster_Qinglan" unique_id=1727793752]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.08, -0.02)
+material_override = ExtResource("13_dtrra")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_8tlkn")
+
+[node name="Poster" type="MeshInstance3D" parent="DecalSpots/P1c_CTPlazaPoster_Qinglan" unique_id=1727793753]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.012)
+material_override = SubResource("StandardMaterial3D_qinglan_wall")
 cast_shadow = 0
 mesh = SubResource("QuadMesh_27imq")
 

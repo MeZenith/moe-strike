@@ -550,23 +550,26 @@ func _build_campus_props(root: Node3D, is_headless: bool) -> void:
 # ============================================================================
 func _build_posters(decal_root: Node3D) -> void:
 	var tex_orig_wide: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/decals/moe_strike_poster_16x9.png")
-	var tex_orig_tall: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/decals/lingxue_mascot_3x4.png")
-	var tex_new_1: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/maps/starview_academy/posters/starview_poster_1.png")
-	var tex_new_2: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/maps/starview_academy/posters/starview_poster_2.png")
+	var tex_lingxue: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/decals/lingxue_mascot_3x4.png")
+	var tex_taonai: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/maps/starview_academy/posters/poster_taonai.jpg")
+	var tex_qinglan: Texture2D = StarviewPropsScript.load_poster_safe("res://assets/maps/starview_academy/posters/poster_qinglan.jpg")
 
-	if tex_new_1 == null:
-		tex_new_1 = tex_orig_wide
-	if tex_new_2 == null:
-		tex_new_2 = tex_orig_tall
+	if tex_taonai == null:
+		tex_taonai = StarviewPropsScript.load_poster_safe("res://assets/maps/starview_academy/posters/starview_poster_2.png")
+	if tex_qinglan == null:
+		tex_qinglan = StarviewPropsScript.load_poster_safe("res://assets/maps/starview_academy/posters/starview_poster_1.png")
 
-	props.build_poster_board(decal_root, "P1_CTPlazaPoster", Vector3(2.8, 2.0, -31.85), 0.0, tex_new_1, 1.95, false)
-	props.build_poster_board(decal_root, "P2_MidGatePoster", Vector3(-6.28, 2.05, -4.5), 90.0, tex_orig_tall, 2.05, false)
-	props.build_poster_board(decal_root, "P3_ALongPoster", Vector3(34.85, 2.25, 1.5), -90.0, tex_new_2, 2.05, false)
+	# 升旗中庭北墙：星见三姐妹（01 凌雪 / 02 桃奈 / 03 青岚）并排校园公告栏
+	props.build_poster_board(decal_root, "P1_CTPlazaPoster", Vector3(-3.7, 2.05, -31.85), 0.0, tex_lingxue, 2.00, false)
+	props.build_poster_board(decal_root, "P1b_CTPlazaPoster_Taonai", Vector3(-1.8, 2.05, -31.85), 0.0, tex_taonai, 2.00, false)
+	props.build_poster_board(decal_root, "P1c_CTPlazaPoster_Qinglan", Vector3(0.1, 2.05, -31.85), 0.0, tex_qinglan, 2.00, false)
+	props.build_poster_board(decal_root, "P2_MidGatePoster", Vector3(-6.28, 2.05, -4.5), 90.0, tex_lingxue, 2.05, false)
+	props.build_poster_board(decal_root, "P3_ALongPoster", Vector3(34.85, 2.25, 1.5), -90.0, tex_taonai, 2.05, false)
 	props.build_poster_board(decal_root, "P4_ASitePoster", Vector3(21.0, 4.65, -31.85), 0.0, tex_orig_wide, 1.90, false)
-	props.build_poster_board(decal_root, "P5_BSitePoster", Vector3(-14.52, 2.55, -23.2), -90.0, tex_new_1, 2.00, false)
-	props.build_poster_board(decal_root, "P6_TSpawnPoster", Vector3(-1.0, 4.35, 33.35), 180.0, tex_new_2, 2.05, false)
-	props.build_poster_board(decal_root, "P7_UnderpassLightboxW", Vector3(-7.8, -1.05, 14.62), 180.0, tex_new_1, 1.75, true)
-	props.build_poster_board(decal_root, "P8_UnderpassLightboxE", Vector3(7.2, -1.05, 9.38), 0.0, tex_new_2, 1.75, true)
+	props.build_poster_board(decal_root, "P5_BSitePoster", Vector3(-14.52, 2.55, -23.2), -90.0, tex_qinglan, 2.00, false)
+	props.build_poster_board(decal_root, "P6_TSpawnPoster", Vector3(-1.0, 4.35, 33.35), 180.0, tex_taonai, 2.05, false)
+	props.build_poster_board(decal_root, "P7_UnderpassLightboxW", Vector3(-7.8, -1.05, 14.62), 180.0, tex_qinglan, 1.75, true)
+	props.build_poster_board(decal_root, "P8_UnderpassLightboxE", Vector3(7.2, -1.05, 9.38), 0.0, tex_taonai, 1.75, true)
 
 
 # ============================================================================

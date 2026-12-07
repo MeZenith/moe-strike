@@ -1,16 +1,27 @@
 [gd_resource type="ShaderMaterial" format=3]
 
-[ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_083sh"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/underpass_floor.png" id="2_lk4hv"]
+[ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_shader"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/paving_stones_color.jpg" id="2_color"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/paving_stones_normal.jpg" id="3_normal"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/paving_stones_roughness.jpg" id="4_rough"]
 
 [resource]
 render_priority = 0
-shader = ExtResource("1_083sh")
-shader_parameter/albedo_texture = ExtResource("2_lk4hv")
-shader_parameter/tint_color = Color(0.82, 0.85, 0.88, 1)
-shader_parameter/shadow_tint = Color(0.42, 0.62, 0.88, 1)
-shader_parameter/albedo_gain = 0.74
-shader_parameter/shadow_energy = 0.42
-shader_parameter/cel_steps = 3.0
-shader_parameter/world_uv_scale = Vector2(0.4, 0.4)
+shader = ExtResource("1_shader")
+shader_parameter/albedo_texture = ExtResource("2_color")
+shader_parameter/normal_texture = ExtResource("3_normal")
+shader_parameter/roughness_texture = ExtResource("4_rough")
+shader_parameter/overlay_strength = 0.0
+shader_parameter/overlay_uv_scale = Vector2(0.25, 0.25)
+shader_parameter/tint_color = Color(0.85, 0.89, 0.94, 1)
+shader_parameter/albedo_gain = 0.91
+shader_parameter/texture_saturation = 0.28
+shader_parameter/detail_contrast = 0.94
+shader_parameter/detail_midpoint = 0.86
+shader_parameter/normal_strength = 0.64
+shader_parameter/roughness_min = 0.38
+shader_parameter/roughness_max = 0.7
+shader_parameter/metallic_value = 0.0
+shader_parameter/specular_value = 0.48
+shader_parameter/world_uv_scale = Vector2(0.26, 0.26)
 shader_parameter/use_mesh_uv = false
