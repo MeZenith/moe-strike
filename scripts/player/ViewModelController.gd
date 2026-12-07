@@ -98,6 +98,7 @@ var _suppressor_tween: Tween = null
 var _base_offset: Vector3 = Vector3(0.22, -0.34, -0.36)
 var _muzzle_local_pos: Vector3 = Vector3(0.22, -0.14, -0.82)
 var _bob_time: float = 0.0
+var _bob_pos: Vector3 = Vector3.ZERO
 var _recoil_offset: Vector3 = Vector3.ZERO
 var _recoil_rot_deg: Vector3 = Vector3.ZERO
 var _proc_pos: Vector3 = Vector3.ZERO
@@ -158,27 +159,29 @@ func _process(delta: float) -> void:
 			_step_baked_frame_cues(_get_current_baked_frame())
 
 
-## 由 PlayerController 每帧驱动第一人称持枪呼吸/走动晃动，并与程序化 Tween 和后坐力叠加
+## 由 PlayerController 每帧驱动第一人称持枪走动晃动（站立静止时不晃，仅行走时叠加轻微 bob）
 func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> void:
 	if _weapon_pivot == null:
 		return
-	var bob_pos := Vector3.ZERO
-	# 检视武器时减小走路晃动；烘焙双臂 AWP 保持柔和呼吸/走动晃动，绝不歪斜枪身
+	var target_bob := Vector3.ZERO
+	# 检视武器时减小走路晃动；烘焙双臂 AWP 仅在行走时保留柔和 bob，站立静止彻底归零
 	var sway_mult: float = 0.65 if _is_baked_fp_anim else (0.25 if _is_inspecting else 1.0)
 	if is_on_floor and horizontal_speed > 0.35:
 		_bob_time += delta * clampf(horizontal_speed * 2.1, 4.0, 12.0)
-		bob_pos.x = sin(_bob_time) * 0.011 * sway_mult
-		bob_pos.y = absf(cos(_bob_time)) * -0.013 * sway_mult
+		target_bob.x = sin(_bob_time) * 0.011 * sway_mult
+		target_bob.y = absf(cos(_bob_time)) * -0.013 * sway_mult
+		_bob_pos = _bob_pos.lerp(target_bob, minf(1.0, delta * 18.0))
 	else:
-		_bob_time += delta * 1.4
-		bob_pos.y = sin(_bob_time) * 0.0022 * sway_mult
+		_bob_pos = _bob_pos.lerp(Vector3.ZERO, minf(1.0, delta * 18.0))
+		if _bob_pos.length_squared() < 1e-8:
+			_bob_pos = Vector3.ZERO
 
 	if _is_baked_fp_anim:
 		_base_offset = fp_awp_offset
-		_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset
+		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
 		_weapon_pivot.rotation_degrees = _recoil_rot_deg
 	else:
-		_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset + _proc_pos
+		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset + _proc_pos
 		_weapon_pivot.rotation_degrees = _recoil_rot_deg + _proc_rot_deg
 
 
@@ -569,6 +572,7 @@ func _stop_procedural_tweens() -> void:
 			_suppressor_node.visible = is_silenced
 	_proc_pos = Vector3.ZERO
 	_proc_rot_deg = Vector3.ZERO
+	_bob_pos = Vector3.ZERO
 	_active_baked_clip = ""
 	_triggered_cues.clear()
 
@@ -585,6 +589,10 @@ func _play_baked_clip(clip_name: String) -> void:
 	_triggered_cues.clear()
 	_anim_player.stop()
 	_anim_player.play(clip_name)
+	if clip_name == "fp_idle":
+		# 待机精准定格在第 0 帧，严禁循环播放带贝塞尔微颤或越界帧
+		_anim_player.seek(0.0, true)
+		_anim_player.pause()
 
 
 func _get_current_baked_frame() -> float:

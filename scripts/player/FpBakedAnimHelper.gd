@@ -72,7 +72,7 @@ static func setup_awp_baked_clips(anim_player: AnimationPlayer, fps: float = 30.
 		lib = AnimationLibrary.new()
 		anim_player.add_animation_library("", lib)
 
-	var clip_idle: Animation = _slice_animation(merged, AWP_FRAME_IDLE_START, AWP_FRAME_IDLE_END, fps, Animation.LOOP_LINEAR)
+	var clip_idle: Animation = _slice_animation(merged, AWP_FRAME_IDLE_START, AWP_FRAME_IDLE_END, fps, Animation.LOOP_NONE)
 	var clip_bolt: Animation = _slice_animation(merged, AWP_FRAME_BOLT_START, AWP_FRAME_BOLT_END, fps, Animation.LOOP_NONE)
 	var clip_reload: Animation = _slice_animation(merged, AWP_FRAME_RELOAD_START, AWP_FRAME_RELOAD_END, fps, Animation.LOOP_NONE)
 
