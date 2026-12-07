@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_nctkx"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/underpass_wall_orange.png" id="2_h5krl"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_nctkx")
+shader_parameter/albedo_texture = ExtResource("2_h5krl")
+shader_parameter/tint_color = Color(0.98, 0.97, 0.95, 1)
+shader_parameter/shadow_tint = Color(0.42, 0.62, 0.88, 1)
+shader_parameter/albedo_gain = 0.84
+shader_parameter/shadow_energy = 0.42
+shader_parameter/cel_steps = 3.0
+shader_parameter/world_uv_scale = Vector2(0.32, 0.32)
+shader_parameter/use_mesh_uv = false

@@ -273,6 +273,13 @@ func _execute_authoritative_fire(shooter_id: int, origin: Vector3, direction: Ve
 				_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), weapon_id, WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
 				return
 
+	# 命中可打碎地图玻璃（如星见学园二楼天蓝玻璃）：权威击碎并同步广播全端碎裂特效！
+	if collider != null and collider.has_method("shatter") and collider is Node:
+		var pane_path: String = String(world_root.get_path_to(collider as Node))
+		client_on_shatter_glass.rpc(pane_path, hit_pos, dir)
+		client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, "world")
+		return
+
 	# 命中地图墙面/地面
 	client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, "world")
 
@@ -483,6 +490,16 @@ func client_on_shot_fx(shooter_id: int, weapon_id: String, start_pos: Vector3, h
 		"hit_normal": hit_normal,
 		"hit_type": hit_type,
 	})
+
+
+## 权威广播：全端同步打碎二楼天蓝强化玻璃并触发飞溅碎片与音效
+@rpc("authority", "call_local", "reliable")
+func client_on_shatter_glass(pane_rel_path: String, hit_pos: Vector3, hit_dir: Vector3) -> void:
+	if world_root == null or not is_instance_valid(world_root):
+		return
+	var pane := world_root.get_node_or_null(pane_rel_path)
+	if pane != null and pane.has_method("shatter"):
+		pane.call("shatter", hit_pos, hit_dir)
 
 
 @rpc("authority", "call_local", "reliable")

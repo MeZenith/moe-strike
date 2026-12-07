@@ -1,0 +1,100 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/world/StarviewAcademy.tscn" id="1_map"]
+[ext_resource type="Script" path="res://scripts/world/starview/StarviewPreviewPlayer.gd" id="2_player"]
+[ext_resource type="FontFile" path="res://assets/fonts/SourceHanSansSC-Regular.otf" id="3_font"]
+
+[sub_resource type="CapsuleShape3D" id="Cap_preview"]
+radius = 0.36
+height = 1.8
+
+[sub_resource type="StyleBoxFlat" id="Style_panel"]
+bg_color = Color(0.08, 0.14, 0.24, 0.72)
+border_width_left = 3
+border_color = Color(0.24, 0.74, 0.98, 0.95)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+content_margin_left = 12.0
+content_margin_top = 8.0
+content_margin_right = 14.0
+content_margin_bottom = 8.0
+
+[node name="StarviewAcademyPreview" type="Node3D"]
+
+[node name="StarviewAcademy" parent="." instance=ExtResource("1_map")]
+
+[node name="PreviewPlayer" type="CharacterBody3D" parent="."]
+position = Vector3(-1.8, 2.5, 29.0)
+script = ExtResource("2_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PreviewPlayer"]
+position = Vector3(0, 0.9, 0)
+shape = SubResource("Cap_preview")
+
+[node name="Camera3D" type="Camera3D" parent="PreviewPlayer"]
+position = Vector3(0, 1.62, 0)
+fov = 85.0
+far = 320.0
+
+[node name="PreviewHUD" type="CanvasLayer" parent="PreviewPlayer"]
+
+[node name="InfoBox" type="PanelContainer" parent="PreviewPlayer/PreviewHUD"]
+offset_left = 16.0
+offset_top = 14.0
+offset_right = 760.0
+offset_bottom = 96.0
+theme_override_styles/panel = SubResource("Style_panel")
+
+[node name="VBox" type="VBoxContainer" parent="PreviewPlayer/PreviewHUD/InfoBox"]
+layout_mode = 2
+
+[node name="StatusLabel" type="Label" parent="PreviewPlayer/PreviewHUD/InfoBox/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.98, 1, 1)
+theme_override_fonts/font = ExtResource("3_font")
+theme_override_font_sizes/font_size = 14
+text = "星见学园 · 试跑预览模式"
+
+[node name="ToastLabel" type="Label" parent="PreviewPlayer/PreviewHUD"]
+visible = false
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -280.0
+offset_top = 108.0
+offset_right = 280.0
+offset_bottom = 140.0
+grow_horizontal = 2
+theme_override_colors/font_color = Color(0.98, 0.99, 1, 1)
+theme_override_colors/font_outline_color = Color(0.06, 0.14, 0.28, 0.9)
+theme_override_constants/outline_size = 4
+theme_override_fonts/font = ExtResource("3_font")
+theme_override_font_sizes/font_size = 16
+horizontal_alignment = 1
+text = "提示"
+
+[node name="Crosshair" type="Control" parent="PreviewPlayer/PreviewHUD"]
+layout_mode = 3
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -12.0
+offset_top = -12.0
+offset_right = 12.0
+offset_bottom = 12.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="CenterDot" type="ColorRect" parent="PreviewPlayer/PreviewHUD/Crosshair"]
+layout_mode = 0
+offset_left = 10.0
+offset_top = 10.0
+offset_right = 14.0
+offset_bottom = 14.0
+mouse_filter = 2
+color = Color(0.15, 0.96, 0.55, 0.95)

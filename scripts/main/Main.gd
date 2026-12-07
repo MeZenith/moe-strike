@@ -7,7 +7,7 @@ extends Node
 
 const LOBBY_SCENE_PATH: String = "res://scenes/main/LobbyUI.tscn"
 const MENU_3D_SCENE_PATH: String = "res://scenes/main/MainMenu3D.tscn"
-const WORLD_SCENE_PATH: String = "res://scenes/world/Dust2World.tscn"
+const WORLD_SCENE_PATH: String = "res://scenes/world/StarviewAcademy.tscn"
 const RANGE_SCENE_PATH: String = "res://scenes/world/RangeWorld.tscn"
 const HUD_SCENE_PATH: String = "res://scenes/ui/GameHUD.tscn"
 ## 全屏 Loading 遮罩使用的官方 16:9 主视觉海报
@@ -64,8 +64,8 @@ func _show_lobby() -> void:
 func _on_match_started() -> void:
 	# 进入战场前先盖上全屏官方海报 Loading 遮罩（无头模式自动跳过）
 	var is_range: bool = NetworkManager.is_training_range
-	var tip_main: String = "正在进入战术靶场" if is_range else "正在部署至战场 // 粉红沙漠灰"
-	var tip_sub: String = "TACTICAL RANGE // 蔚蓝档案风靶场" if is_range else "DEPLOY // 团队竞技 5v5 / 8v8"
+	var tip_main: String = "正在进入战术靶场" if is_range else "正在部署至战场 // 星见学园"
+	var tip_sub: String = "TACTICAL RANGE // 蔚蓝档案风靶场" if is_range else "STARVIEW ACADEMY // 团队竞技 5v5 / 8v8"
 	if not NetworkManager.is_headless_mode():
 		_show_loading_overlay(tip_main, tip_sub)
 		# 先让 GPU 绘出一帧完全不透明的海报遮罩，再开始同步实例化场景，杜绝底层画面穿透

@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_qt83g"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/stone_planter.png" id="2_3hyxf"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_qt83g")
+shader_parameter/albedo_texture = ExtResource("2_3hyxf")
+shader_parameter/tint_color = Color(0.96, 0.95, 0.93, 1)
+shader_parameter/shadow_tint = Color(0.42, 0.62, 0.88, 1)
+shader_parameter/albedo_gain = 0.8
+shader_parameter/shadow_energy = 0.42
+shader_parameter/cel_steps = 3.0
+shader_parameter/world_uv_scale = Vector2(0.45, 0.45)
+shader_parameter/use_mesh_uv = false

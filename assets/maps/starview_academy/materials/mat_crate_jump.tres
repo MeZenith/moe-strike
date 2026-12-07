@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_cwqsj"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/crate_jump.png" id="2_ikter"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_cwqsj")
+shader_parameter/albedo_texture = ExtResource("2_ikter")
+shader_parameter/tint_color = Color(1, 0.99, 0.97, 1)
+shader_parameter/shadow_tint = Color(0.42, 0.62, 0.88, 1)
+shader_parameter/albedo_gain = 0.86
+shader_parameter/shadow_energy = 0.42
+shader_parameter/cel_steps = 3.0
+shader_parameter/world_uv_scale = Vector2(1, 1)
+shader_parameter/use_mesh_uv = true

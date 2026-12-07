@@ -14,7 +14,7 @@
 ## 2. 物理碰撞层（Collision Layers）
 | Layer | Bit | 名称 | 用途 |
 |---|---|---|---|
-| 1 | `1` | `World` | `de_dust2` 地图静态碰撞体 |
+| 1 | `1` | `World` | 原创地图《星见学园》(StarviewAcademy) / `de_dust2` 静态地形与可碎玻璃碰撞体 |
 | 2 | `2` | `PlayerBody` | 玩家 `CharacterBody3D` 移动胶囊体 |
 | 3 | `4` | `Hitbox` | 玩家分区受击盒 `Area3D`（Head / Chest / Limb），射线与飞踢检测仅命中 Layer 1 + Layer 3（Mask = `5`） |
 
@@ -52,6 +52,11 @@ res://
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新三渲二地图着色器（去粉红遮罩 / 自然明暗 0.08~0.90）
 │   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
 │   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
+│   ├── maps/
+│   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
+│   │       ├── materials/              # 38 个独立可编辑 .tres 材质（像 CSS 变量一样一键全图换皮）
+│   │       ├── textures/               # 16 张无缝基础 PNG 贴图（可在 Godot 编辑器直接替换）
+│   │       └── posters/                # 2 张学园祭二次元海报（配合 assets/decals/ 共 4 张轮展）
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/
 │   ├── slice_kill_icons.py             # 连杀/爆头徽章切图脚本
@@ -65,7 +70,9 @@ res://
 │   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + 全屏 CF 端游风「个人仓库」（左 55% 分类网格 + 右 45% 3D 联动预览）
 │   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（长椅/公告牌海报/自动贩卖机/铁丝网护栏/水塔/教学楼群/柔边樱花/VRM 端枪）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
-│   ├── world/Dust2World.tscn           # Dust2 地图 + BA 天光 + 定稿海报挂点 + 红蓝 8v8 出生点 + Players容器
+│   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（含 1195 个实体节点 + 三向地下通道 + 3 块可碎玻璃 + L型挑檐 + SSAO + ImpactFx）
+│   ├── world/StarviewAcademyPreview.tscn # 独立 F6 跑图预览器（含 1~7 瞬移 / 跳蹲 / G 键复原玻璃）
+│   ├── world/Dust2World.tscn           # 旧版 Dust2 测试地图场景（保留备用）
 │   ├── world/RangeWorld.tscn           # 蔚蓝档案风高对比战术靶场（深蓝灰防滑地坪+深午夜蓝背墙+十环靶+4枪实景武器桌+压枪墙+B键控台）
 │   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
 │   └── ui/GameHUD.tscn                 # CF 布局 + 无黑框极简 HUD + FPS/Ping 实时指示 + CF A/B/C型自绘准星(自由配色+外线开关) + 底部原创连杀徽章
@@ -86,6 +93,7 @@ res://
     │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、大厅双手0mm闭环Low-Ready实心握枪站姿、局内 Slim 挺拔动作/防驼背蹲姿融合/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
+    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Materials / Props / BreakableGlassPane / PreviewPlayer / 天空与三平面三渲二着色器）
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台）
     │   ├── RangeTarget.gd              # 标准高对比十环人形靶（头红粉爆头圆/胸十环靶心/3D部位伤害浮字/倒靶复位与原创徽章+V4破冰音效联动）

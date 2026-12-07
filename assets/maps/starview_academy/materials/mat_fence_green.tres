@@ -1,0 +1,11 @@
+[gd_resource type="StandardMaterial3D" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/fence_green.png" id="1_nqdeu"]
+
+[resource]
+transparency = 1
+cull_mode = 2
+albedo_texture = ExtResource("1_nqdeu")
+roughness = 0.6
+uv1_scale = Vector3(0.55, 0.55, 0.55)
+uv1_triplanar = true
