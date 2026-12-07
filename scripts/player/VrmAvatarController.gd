@@ -94,6 +94,10 @@ var _expr_tween: Tween = null
 ## 受击闪烁状态（高亮覆盖材质 + 淡出 Tween）
 var _hit_flash_tween: Tween = null
 var _hit_flash_meshes: Array[MeshInstance3D] = []
+## 局内敌我可见度菲涅尔边缘高亮材质（敌方赤红/品红轮廓，队友极淡蔚蓝轮廓；严禁穿墙透视）
+const COMBAT_RIM_SHADER_PATH: String = "res://assets/shaders/char_fresnel_rim.gdshader"
+var _rim_overlay_mat: ShaderMaterial = null
+var _rim_mode: String = "none"   # "none" | "enemy" | "ally"
 
 ## 第三人称右手持枪挂点姿态表（基于 VRM 1.0 RightHand 骨骼在 rifle_aim_idle 下的实测局部轴）
 ## RightHand 局部坐标系：+Y ≈ 角色前方(枪口朝向)，+X ≈ 世界正上方，+Z ≈ 角色左侧
@@ -309,6 +313,10 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 			_setup_tactical_armbands(_skeleton, team)
 		if not _held_weapon_id.is_empty():
 			equip_third_person_weapon(_held_weapon_id)
+
+	# 5. 若此前已指定敌我高亮模式，模型重建后自动重新挂载边缘光
+	if not _is_showcase and not _is_local and _rim_mode != "none":
+		_apply_combat_rim_to_meshes()
 
 
 ## 局内第三人称阵营标识：在左右上臂骨骼挂载蓝/红战术袖标（全局去光环后的清晰敌我辨识）
@@ -1585,17 +1593,102 @@ func trigger_expression(expr_name: String, duration: float = 1.8) -> void:
 	)
 
 
+## 设置局内敌我轮廓高亮模式（"enemy" 敌方赤红/品红菲涅尔轮廓 | "ally" 队友极淡蔚蓝轮廓 | "none" 关闭）
+## 仅受正常深度遮挡，绝不穿墙透视；大厅看板与本机第一人称模型自动忽略
+func set_combat_rim_mode(mode: String) -> void:
+	_rim_mode = mode
+	if _is_showcase or _is_local or NetworkManager.is_headless_mode():
+		_rim_mode = "none"
+		_clear_combat_rim_from_meshes()
+		return
+	if _rim_mode == "none":
+		_clear_combat_rim_from_meshes()
+		return
+
+	if _rim_overlay_mat == null:
+		if not ResourceLoader.exists(COMBAT_RIM_SHADER_PATH):
+			return
+		var sh: Resource = load(COMBAT_RIM_SHADER_PATH)
+		if not (sh is Shader):
+			return
+		_rim_overlay_mat = ShaderMaterial.new()
+		_rim_overlay_mat.shader = sh as Shader
+
+	if _rim_mode == "enemy":
+		# 瓦罗兰特风鲜明赤红/品红边缘轮廓：明亮背景与阴影下均一眼锁定剪影，绝不穿墙
+		_rim_overlay_mat.set_shader_parameter("rim_color", Color(1.0, 0.08, 0.24, 1.0))
+		_rim_overlay_mat.set_shader_parameter("rim_energy", 2.05)
+		_rim_overlay_mat.set_shader_parameter("rim_power", 1.55)
+		_rim_overlay_mat.set_shader_parameter("rim_threshold", 0.28)
+		_rim_overlay_mat.set_shader_parameter("rim_max_alpha", 0.92)
+		_rim_overlay_mat.set_shader_parameter("silhouette_fill", 0.04)
+		_rim_overlay_mat.set_shader_parameter("distance_boost", 0.65)
+	else:
+		# 队友极淡天蓝轮廓：清爽辨识不抢眼
+		_rim_overlay_mat.set_shader_parameter("rim_color", Color(0.18, 0.78, 1.0, 1.0))
+		_rim_overlay_mat.set_shader_parameter("rim_energy", 1.15)
+		_rim_overlay_mat.set_shader_parameter("rim_power", 2.6)
+		_rim_overlay_mat.set_shader_parameter("rim_threshold", 0.48)
+		_rim_overlay_mat.set_shader_parameter("rim_max_alpha", 0.38)
+		_rim_overlay_mat.set_shader_parameter("silhouette_fill", 0.0)
+		_rim_overlay_mat.set_shader_parameter("distance_boost", 0.15)
+	_rim_overlay_mat.set_shader_parameter("flash_amount", 0.0)
+	_apply_combat_rim_to_meshes()
+
+
+## 把菲涅尔边缘高亮材质挂到角色身体网格（跳过手持枪模与仅阴影网格）
+func _apply_combat_rim_to_meshes() -> void:
+	if _avatar_root == null or not is_instance_valid(_avatar_root) or _rim_overlay_mat == null:
+		return
+	for node in _avatar_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or not mi.visible:
+			continue
+		if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+			continue
+		if _weapon_mount != null and _weapon_mount.is_ancestor_of(mi):
+			continue
+		mi.material_overlay = _rim_overlay_mat
+
+
+## 移除角色网格上的轮廓高亮材质
+func _clear_combat_rim_from_meshes() -> void:
+	if _avatar_root == null or not is_instance_valid(_avatar_root):
+		return
+	for node in _avatar_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi != null and mi.material_overlay == _rim_overlay_mat:
+			mi.material_overlay = null
+
+
 ## 第三人称受击闪烁：给角色所有可见网格临时叠加一层加法高亮
-## 普通受击是白闪，爆头是樱粉高亮；0.12 秒内淡出并清空 material_overlay，绝不残留覆盖材质
+## 普通受击是白闪，爆头是樱粉高亮；0.12 秒内淡出并自动恢复敌我菲涅尔边缘光，绝不残留覆盖材质
 ## 注意：本地第一人称角色的网格是「仅投射阴影」防穿模模式，叠加高亮会穿帮，所以直接跳过
 func trigger_hit_flash(is_headshot: bool = false) -> void:
 	if _avatar_root == null or not is_instance_valid(_avatar_root):
 		return
 
-	# 先清掉上一次的残留高亮，避免连击时留下半亮状态
+	var flash_col: Color = Color(1.0, 0.42, 0.72, 1.0) if is_headshot else Color(1.0, 1.0, 1.0, 1.0)
+
+	# 若角色已挂载敌我菲涅尔边缘光，直接复用其受击闪烁通道，闪完自动保持敌人红边不丢失！
+	if _rim_overlay_mat != null and _rim_mode != "none":
+		_apply_combat_rim_to_meshes()
+		_rim_overlay_mat.set_shader_parameter("flash_color", flash_col)
+		_rim_overlay_mat.set_shader_parameter("flash_amount", 0.95)
+		if _hit_flash_tween != null and _hit_flash_tween.is_valid():
+			_hit_flash_tween.kill()
+		_hit_flash_tween = create_tween()
+		_hit_flash_tween.tween_method(
+			func(v: float) -> void:
+				if _rim_overlay_mat != null:
+					_rim_overlay_mat.set_shader_parameter("flash_amount", v),
+			0.95, 0.0, 0.12
+		).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		return
+
+	# 无边缘光时的兼容旧逻辑
 	_clear_hit_flash()
 
-	var flash_col: Color = Color(1.0, 0.42, 0.72, 1.0) if is_headshot else Color(1.0, 1.0, 1.0, 1.0)
 	var overlay := StandardMaterial3D.new()
 	overlay.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	overlay.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -1606,7 +1699,6 @@ func trigger_hit_flash(is_headshot: bool = false) -> void:
 		var mi := node as MeshInstance3D
 		if mi == null or not mi.visible:
 			continue
-		# 仅投射阴影（本地第一人称防穿模模式）的网格不参与高亮
 		if mi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
 			continue
 		mi.material_overlay = overlay
@@ -1618,16 +1710,15 @@ func trigger_hit_flash(is_headshot: bool = false) -> void:
 	if _hit_flash_tween != null and _hit_flash_tween.is_valid():
 		_hit_flash_tween.kill()
 	_hit_flash_tween = create_tween()
-	# 高亮在 0.12 秒内快速淡出，随后清空覆盖材质恢复原本渲染
 	_hit_flash_tween.tween_property(overlay, "albedo_color", Color(flash_col.r, flash_col.g, flash_col.b, 0.0), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	_hit_flash_tween.tween_callback(func() -> void: _clear_hit_flash())
 
 
-## 清掉受击高亮覆盖材质（恢复角色原本的渲染表现）
+## 清掉受击高亮覆盖材质（恢复角色原本的渲染表现或敌我边缘光）
 func _clear_hit_flash() -> void:
 	for mi in _hit_flash_meshes:
 		if is_instance_valid(mi):
-			mi.material_overlay = null
+			mi.material_overlay = _rim_overlay_mat if (_rim_mode != "none" and _rim_overlay_mat != null) else null
 	_hit_flash_meshes.clear()
 
 

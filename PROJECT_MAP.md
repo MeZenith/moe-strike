@@ -52,7 +52,8 @@ res://
 │   ├── shaders/
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新三渲二地图着色器（去粉红遮罩 / 自然明暗 0.08~0.90）
 │   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
-│   │   └── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
+│   │   ├── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
+│   │   └── char_fresnel_rim.gdshader   # 局内敌我可见度《瓦罗兰特》风菲涅尔边缘高亮着色器（敌赤红 / 友淡蓝 / 兼容受击闪烁，严禁穿墙）
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
 │   │       ├── materials/              # 38 个独立可编辑 .tres 材质（核心 15 个已升级为风格化 Triplanar PBR + NormalGL + Roughness）
@@ -70,7 +71,7 @@ res://
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
 │   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + 全屏 CF 端游风「个人仓库」（左 55% 分类网格 + 右 45% 3D 联动预览）
-│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（长椅/公告牌海报/自动贩卖机/铁丝网护栏/水塔/教学楼群/柔边樱花/VRM 端枪）
+│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（复用 CC0 PBR 地砖/墙漆/瓷砖/波纹钢 + 电影浅景深 DOF Far + 动漫晴空蓝天白云 + SSAO + 远景高楼玻璃反光）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
 │   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（含 1195 个实体节点 + 三向地下通道 + 3 块可碎玻璃 + L型挑檐 + SSAO + ImpactFx）
 │   ├── world/StarviewAcademyPreview.tscn # 独立 F6 跑图预览器（含 1~7 瞬移 / 跳蹲 / G 键复原玻璃）
@@ -80,7 +81,7 @@ res://
 │   └── ui/GameHUD.tscn                 # CF 布局 + 无黑框极简 HUD + FPS/Ping 实时指示 + CF A/B/C型自绘准星(自由配色+外线开关) + 底部原创连杀徽章
 └── scripts/
     ├── autoload/
-    │   ├── WeaponDB.gd                 # 武器配置表（真实 CS1.6 首发精度 AK 0.16°/M4 0.12° + 经典压枪曲线）+ 奥特飞踢配置 + 资源路径
+    │   ├── WeaponDB.gd                 # 武器配置表（正统 CS 护甲穿透 armor_penetration：AK 0.775 / M4 0.70 / AWP 0.98 全身秒杀 + 真实首发精度与压枪曲线）+ 奥特飞踢配置
     │   ├── SkinDB.gd                   # 通用皮肤与角色系统（每款皮肤独立配置模型/弹道色/击杀图标/击杀音效 + 自动探测 mods_local + 角色列表）
     │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/默认显示 FPS + AudioBus 混音）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
@@ -110,7 +111,7 @@ res://
 
 ### 4.1 `WeaponDB` (`res://scripts/autoload/WeaponDB.gd`)
 - 武器 ID：`ak47`（槽1）、`m4a1`（槽2）、`awp`（槽3）、`knife`（槽4）
-- 核心字段：`id`, `display_name`, `slot`, `category` (`rifle`/`sniper`/`melee`), `damage`, `head_mult`, `limb_mult`, `fire_rate`（秒/发）, `auto`（是否连发）, `mag_size`, `reserve_max`, `reload_time`, `move_speed`（m/s）, `scoped_speed`, `recoil_pitch`, `recoil_yaw`, `spread_base`, `spread_move`, `spread_air`, `has_scope`, `has_silencer`, `v_model`, `p_model`, `anims`（动画名映射）, `sounds`（音频路径表）。
+- 核心字段：`id`, `display_name`, `slot`, `category` (`rifle`/`sniper`/`melee`), `damage`, `head_mult`, `limb_mult`, `armor_penetration`（护甲穿透率）, `fire_rate`（秒/发）, `auto`（是否连发）, `mag_size`, `reserve_max`, `reload_time`, `move_speed`（m/s）, `scoped_speed`, `recoil_pitch`, `recoil_yaw`, `spread_base`, `spread_move`, `spread_air`, `has_scope`, `has_silencer`, `v_model`, `p_model`, `anims`（动画名映射）, `sounds`（音频路径表）。
 - 已知 GLB 动画名（已由 Godot 4.7.2 验证）：
   - `v_ak47.glb` / `v_awp.glb`: `draw`, `idle1`, `reload`, `shoot1`, `shoot2`, `shoot3`
   - `v_m4a1.glb`: `draw`, `idle`, `reload`, `shoot1..3`, `add_silencer`, `detach_silencer`, `draw_unsil`, `idle_unsil`, `reload_unsil`, `shoot1_unsil..shoot3_unsil`

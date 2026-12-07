@@ -28,6 +28,9 @@ const MAX_PARALLAX_PITCH_DEG: float = 1.2   # 鼠标垂直轻移最大 ±1.2° �
 
 ## 官方 16:9 主视觉海报（校园公告牌贴图；资源缺失时自动降级为空白板面）
 const POSTER_PATH: String = "res://assets/decals/moe_strike_poster_16x9.png"
+## 复用星见学园已导入的真实 CC0 PBR 贴图与 Triplanar 风格化着色器（彻底告别纯色毛坯天台）
+const TRIPLANAR_PBR_SHADER_PATH: String = "res://scripts/world/starview/starview_toon_triplanar.gdshader"
+const PBR_TEX_ROOT: String = "res://assets/maps/starview_academy/textures/pbr/"
 
 @onready var camera: Camera3D = $StageCamera
 @onready var rooftop_root: Node3D = $RooftopScene
@@ -196,18 +199,19 @@ func _on_skin_changed(weapon_id: String, _skin_id: String) -> void:
 # ==============================================================================
 
 func _build_campus_rooftop() -> void:
-	# 1. 低饱和蓝灰天台防滑砖地坪（降低反射压制过曝，留出立体砖缝阴影感）
+	# 1. 天台石材防滑砖地坪（复用星见学园真实 CC0 paving_stones Triplanar + NormalGL + Roughness）
 	var floor_mi := MeshInstance3D.new()
 	var floor_plane := PlaneMesh.new()
 	floor_plane.size = Vector2(16.0, 14.0)
 	floor_mi.mesh = floor_plane
 	floor_mi.position = Vector3(0.0, 0.0, -1.2)
-	var fmat := StandardMaterial3D.new()
-	fmat.albedo_texture = _make_rooftop_tile_texture()
-	fmat.uv1_scale = Vector3(8.0, 7.0, 1.0)
-	fmat.roughness = 0.88
-	fmat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
-	floor_mi.material_override = fmat
+	floor_mi.material_override = _make_pbr_triplanar_mat(
+		"paving_stones",
+		Color(0.84, 0.88, 0.93, 1.0),
+		Vector2(0.30, 0.30),
+		0.66, 0.42, 0.78, 0.0, 0.28, 0.96, 0.87,
+		_make_rooftop_tile_texture()
+	)
 	rooftop_root.add_child(floor_mi)
 
 	# 角色脚下极简冷蓝钢圈地标（柔和压低亮度，起到稳重落脚点作用）
@@ -227,14 +231,27 @@ func _build_campus_rooftop() -> void:
 	rooftop_root.add_child(pad)
 
 	var concrete_tex := _make_concrete_wall_texture()
-	var parapet_mat := _make_tex_mat(concrete_tex, Color(0.62, 0.68, 0.76, 1.0), 0.88, Vector3(2.4, 1.2, 1.0))
-	var coping_mat := _make_mat(Color(0.68, 0.74, 0.82, 1.0), 0.72)
-	var steel_mat := _make_metal_mat(Color(0.28, 0.35, 0.45, 1.0), 0.46, 0.45)
+	# 女儿墙 / 围墙：复用真实 plaster_wall 建筑抹灰法线与粗糙度
+	var parapet_mat := _make_pbr_triplanar_mat(
+		"plaster_wall",
+		Color(0.84, 0.88, 0.93, 1.0),
+		Vector2(0.45, 0.45),
+		0.56, 0.60, 0.86, 0.0, 0.24, 0.74, 0.90,
+		concrete_tex
+	)
+	# 女儿墙压顶石板：复用真实 tiles_ceramic 瓷砖微凹凸
+	var coping_mat := _make_pbr_triplanar_mat(
+		"tiles_ceramic",
+		Color(0.88, 0.91, 0.96, 1.0),
+		Vector2(0.55, 0.55),
+		0.48, 0.40, 0.70, 0.0, 0.22, 0.68, 0.90
+	)
+	var steel_mat := _make_metal_mat(Color(0.24, 0.32, 0.44, 1.0), 0.38, 0.52)
 	var mesh_fence_mat := StandardMaterial3D.new()
 	mesh_fence_mat.albedo_texture = _make_chainlink_texture()
 	mesh_fence_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mesh_fence_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh_fence_mat.roughness = 0.55
+	mesh_fence_mat.roughness = 0.52
 	mesh_fence_mat.uv1_scale = Vector3(24.0, 3.8, 1.0)
 
 	# 2. 后方 & 左侧混凝土女儿墙 + 钢制立柱 + 半透铁丝网围栏（层次分明不发白）
@@ -270,20 +287,37 @@ func _build_campus_rooftop() -> void:
 	annex.position = Vector3(2.85, 0.0, -4.15)
 	annex.rotation_degrees = Vector3(0.0, -24.0, 0.0)
 	rooftop_root.add_child(annex)
-	var annex_wall_mat := _make_tex_mat(concrete_tex, Color(0.68, 0.72, 0.78, 1.0), 0.86, Vector3(3.0, 2.2, 1.0))
-	var trim_slate := _make_mat(Color(0.42, 0.49, 0.59, 1.0), 0.65)
+	var annex_wall_mat := _make_pbr_triplanar_mat(
+		"plaster_wall",
+		Color(0.94, 0.95, 0.96, 1.0),
+		Vector2(0.42, 0.42),
+		0.55, 0.62, 0.88, 0.0, 0.22, 0.74, 0.91,
+		concrete_tex
+	)
+	var trim_slate := _make_pbr_triplanar_mat(
+		"tiles_ceramic",
+		Color(0.42, 0.50, 0.62, 1.0),
+		Vector2(0.60, 0.60),
+		0.52, 0.42, 0.72, 0.08, 0.24, 0.72, 0.88
+	)
+	var corrugated_mat := _make_pbr_triplanar_mat(
+		"corrugated_steel",
+		Color(0.76, 0.82, 0.89, 1.0),
+		Vector2(0.95, 0.95),
+		0.68, 0.26, 0.54, 0.42, 0.24, 0.88, 0.86
+	)
 	_add_box_to(annex, "AnnexBody", Vector3(0.0, 0.96, 0.0), Vector3(2.45, 1.92, 3.10), annex_wall_mat)
 	_add_box_to(annex, "AnnexBaseSkirt", Vector3(0.0, 0.12, 0.0), Vector3(2.52, 0.24, 3.18), trim_slate)
 	_add_box_to(annex, "AnnexRoofLip", Vector3(-0.06, 1.98, 0.0), Vector3(2.68, 0.14, 3.34), trim_slate)
 
-	# 钢制检修门 + 观察玻璃窗 + 门框 + 把手
+	# 钢制检修门 + 观察玻璃窗 + 门框 + 把手（门板复用波纹钢金属质感）
 	_add_box_to(annex, "DoorFrame", Vector3(-1.24, 0.92, 0.45), Vector3(0.09, 1.80, 1.12), trim_slate)
-	_add_box_to(annex, "DoorLeaf", Vector3(-1.26, 0.90, 0.45), Vector3(0.05, 1.68, 0.98), _make_metal_mat(Color(0.46, 0.54, 0.65, 1.0), 0.52, 0.28))
-	_add_box_to(annex, "DoorWindow", Vector3(-1.28, 1.28, 0.45), Vector3(0.03, 0.36, 0.34), _make_mat(Color(0.16, 0.28, 0.42, 1.0), 0.18))
+	_add_box_to(annex, "DoorLeaf", Vector3(-1.26, 0.90, 0.45), Vector3(0.05, 1.68, 0.98), corrugated_mat)
+	_add_box_to(annex, "DoorWindow", Vector3(-1.28, 1.28, 0.45), Vector3(0.03, 0.36, 0.34), _make_mat(Color(0.16, 0.28, 0.42, 1.0), 0.12))
 	_add_box_to(annex, "DoorHandle", Vector3(-1.30, 0.84, 0.82), Vector3(0.05, 0.14, 0.04), steel_mat)
 
 	# 靠前侧外墙空调外机 + 风扇格栅 + 金属爬梯（镜头内清晰可见）
-	_add_box_to(annex, "ACUnitBox", Vector3(-1.42, 0.42, 1.24), Vector3(0.36, 0.58, 0.78), _make_mat(Color(0.58, 0.63, 0.70, 1.0), 0.58))
+	_add_box_to(annex, "ACUnitBox", Vector3(-1.42, 0.42, 1.24), Vector3(0.36, 0.58, 0.78), corrugated_mat)
 	_add_box_to(annex, "ACFanGrille", Vector3(-1.61, 0.42, 1.14), Vector3(0.03, 0.40, 0.40), _make_mat(Color(0.18, 0.23, 0.32, 1.0), 0.48))
 	_add_box_to(annex, "PipeLeft", Vector3(-1.28, 1.04, -0.32), Vector3(0.05, 1.9, 0.05), steel_mat)
 	for r_i in range(5):
@@ -305,7 +339,7 @@ func _build_campus_rooftop() -> void:
 	tcyl.height = 0.86
 	tank.mesh = tcyl
 	tank.position = Vector3(-0.42, 2.94, 0.0)
-	tank.material_override = _make_metal_mat(Color(0.56, 0.63, 0.72, 1.0), 0.46, 0.35)
+	tank.material_override = corrugated_mat
 	annex.add_child(tank)
 
 	for band_y in [2.68, 3.18]:
@@ -329,20 +363,30 @@ func _build_campus_rooftop() -> void:
 	tank_cap.material_override = trim_slate
 	annex.add_child(tank_cap)
 
-	# 4. 多层次远景教学楼群（带校园教室玻璃窗格纹理 + 顶楼女儿墙与水塔剪影，告别白方块）
+	# 4. 多层次远景教学楼群（玻璃窗微弱蓝天高光反射 + 真实墙漆法线 + 顶楼轮廓，彻底告别毛坯灰盒）
 	var facade_tex := _make_building_facade_texture()
+	var facade_rough_tex := _make_building_window_roughness_texture()
+	var facade_norm_tex: Texture2D = load(PBR_TEX_ROOT + "plaster_wall_normal.jpg") if ResourceLoader.exists(PBR_TEX_ROOT + "plaster_wall_normal.jpg") else null
 	var bldg_defs := [
-		{"pos": Vector3(-13.5, 1.2, -19.5), "sz": Vector3(6.8, 12.0, 4.2), "col": Color(0.66, 0.73, 0.84, 1.0), "uv": Vector3(3.0, 5.0, 1.0)},
-		{"pos": Vector3(-5.8,  2.4, -24.5), "sz": Vector3(7.4, 15.5, 4.5), "col": Color(0.62, 0.70, 0.82, 1.0), "uv": Vector3(3.5, 6.0, 1.0)},
-		{"pos": Vector3(1.6,   1.6, -29.5), "sz": Vector3(6.2, 13.5, 4.2), "col": Color(0.68, 0.75, 0.86, 1.0), "uv": Vector3(3.0, 5.5, 1.0)},
-		{"pos": Vector3(8.4,   2.8, -23.0), "sz": Vector3(6.6, 15.0, 4.4), "col": Color(0.60, 0.69, 0.82, 1.0), "uv": Vector3(3.2, 6.0, 1.0)},
-		{"pos": Vector3(14.5,  1.8, -20.5), "sz": Vector3(5.4, 11.5, 4.0), "col": Color(0.64, 0.72, 0.83, 1.0), "uv": Vector3(2.8, 4.5, 1.0)},
+		{"pos": Vector3(-13.5, 1.2, -19.5), "sz": Vector3(6.8, 12.0, 4.2), "col": Color(0.84, 0.89, 0.96, 1.0), "uv": Vector3(3.0, 5.0, 1.0)},
+		{"pos": Vector3(-5.8,  2.4, -24.5), "sz": Vector3(7.4, 15.5, 4.5), "col": Color(0.80, 0.87, 0.95, 1.0), "uv": Vector3(3.5, 6.0, 1.0)},
+		{"pos": Vector3(1.6,   1.6, -29.5), "sz": Vector3(6.2, 13.5, 4.2), "col": Color(0.86, 0.91, 0.98, 1.0), "uv": Vector3(3.0, 5.5, 1.0)},
+		{"pos": Vector3(8.4,   2.8, -23.0), "sz": Vector3(6.6, 15.0, 4.4), "col": Color(0.79, 0.86, 0.95, 1.0), "uv": Vector3(3.2, 6.0, 1.0)},
+		{"pos": Vector3(14.5,  1.8, -20.5), "sz": Vector3(5.4, 11.5, 4.0), "col": Color(0.82, 0.88, 0.96, 1.0), "uv": Vector3(2.8, 4.5, 1.0)},
 	]
 	for k in range(bldg_defs.size()):
 		var b: Dictionary = bldg_defs[k]
 		var b_pos: Vector3 = b["pos"]
 		var b_sz: Vector3 = b["sz"]
-		var b_mat := _make_tex_mat(facade_tex, b["col"], 0.78, b["uv"])
+		var b_mat := _make_tex_mat(facade_tex, b["col"], 0.82, b["uv"])
+		# 窗口区域低粗糙度 + 微弱蓝天高光反射，让远景高楼在柔和景深中透出精致城市感
+		b_mat.roughness_texture = facade_rough_tex
+		b_mat.metallic = 0.14
+		b_mat.metallic_specular = 0.65
+		if facade_norm_tex != null:
+			b_mat.normal_enabled = true
+			b_mat.normal_texture = facade_norm_tex
+			b_mat.normal_scale = 0.35
 		_add_box("SchoolBldg_%d" % k, b_pos, b_sz, b_mat)
 		# 教学楼顶女儿墙压顶与顶层机房轮廓，打破方盒子单调剪影
 		_add_box("SchoolCrown_%d" % k, b_pos + Vector3(0.0, b_sz.y * 0.5 + 0.25, 0.0), Vector3(b_sz.x + 0.25, 0.5, b_sz.z + 0.25), trim_slate)
@@ -607,14 +651,75 @@ func _make_building_facade_texture() -> ImageTexture:
 			var gy: int = y % 32
 			var is_win: bool = (gx >= 6 and gx <= 25 and gy >= 6 and gy <= 21)
 			if is_win:
-				# 冷蓝反光教室玻璃窗（带轻微上部高光渐变）
+				# 明亮晴空反光玻璃窗（上部透出清爽天蓝高光渐变）
 				var grad: float = 1.0 - float(gy - 6) / 16.0
-				img.set_pixel(x, y, Color(0.36 + grad * 0.14, 0.50 + grad * 0.16, 0.68 + grad * 0.14, 1.0))
+				img.set_pixel(x, y, Color(0.38 + grad * 0.26, 0.58 + grad * 0.24, 0.82 + grad * 0.16, 1.0))
 			elif gy == 23 or gy == 24:
-				img.set_pixel(x, y, Color(0.74, 0.78, 0.85, 1.0))
+				img.set_pixel(x, y, Color(0.76, 0.82, 0.90, 1.0))
 			else:
-				img.set_pixel(x, y, Color(0.88, 0.90, 0.94, 1.0))
+				img.set_pixel(x, y, Color(0.92, 0.93, 0.95, 1.0))
 	return ImageTexture.create_from_image(img)
+
+
+## 为远景教学楼玻璃窗生成配套粗糙度贴图：窗户区域极光滑（0.10）反射蓝天高光，墙面哑光（0.86）
+func _make_building_window_roughness_texture() -> ImageTexture:
+	var sz := 128
+	var img := Image.create(sz, sz, false, Image.FORMAT_L8)
+	for y in range(sz):
+		for x in range(sz):
+			var gx: int = x % 32
+			var gy: int = y % 32
+			var is_win: bool = (gx >= 6 and gx <= 25 and gy >= 6 and gy <= 21)
+			var r_val: float = 0.10 if is_win else 0.86
+			img.set_pixel(x, y, Color(r_val, r_val, r_val, 1.0))
+	return ImageTexture.create_from_image(img)
+
+
+## 复用星见学园已导入的 CC0 PBR 贴图（paving_stones / plaster_wall / tiles_ceramic / corrugated_steel）
+## 自动走世界坐标 Triplanar + NormalGL + Roughness，并做去脏提亮；贴图缺失时优雅降级为 StandardMaterial3D
+func _make_pbr_triplanar_mat(
+		prefix: String,
+		tint: Color,
+		uv_scale: Vector2,
+		norm_strength: float,
+		rough_min: float,
+		rough_max: float,
+		metal: float = 0.0,
+		sat: float = 0.28,
+		contrast: float = 0.82,
+		midpoint: float = 0.88,
+		fallback_tex: Texture2D = null
+) -> Material:
+	var col_path: String = PBR_TEX_ROOT + prefix + "_color.jpg"
+	var norm_path: String = PBR_TEX_ROOT + prefix + "_normal.jpg"
+	var rough_path: String = PBR_TEX_ROOT + prefix + "_roughness.jpg"
+	if ResourceLoader.exists(TRIPLANAR_PBR_SHADER_PATH) and ResourceLoader.exists(col_path):
+		var smat := ShaderMaterial.new()
+		smat.shader = load(TRIPLANAR_PBR_SHADER_PATH) as Shader
+		smat.set_shader_parameter("albedo_texture", load(col_path))
+		if ResourceLoader.exists(norm_path):
+			smat.set_shader_parameter("normal_texture", load(norm_path))
+		if ResourceLoader.exists(rough_path):
+			smat.set_shader_parameter("roughness_texture", load(rough_path))
+		smat.set_shader_parameter("tint_color", tint)
+		smat.set_shader_parameter("albedo_gain", 0.94)
+		smat.set_shader_parameter("texture_saturation", sat)
+		smat.set_shader_parameter("detail_contrast", contrast)
+		smat.set_shader_parameter("detail_midpoint", midpoint)
+		smat.set_shader_parameter("normal_strength", norm_strength)
+		smat.set_shader_parameter("roughness_min", rough_min)
+		smat.set_shader_parameter("roughness_max", rough_max)
+		smat.set_shader_parameter("metallic_value", metal)
+		smat.set_shader_parameter("specular_value", 0.46)
+		smat.set_shader_parameter("world_uv_scale", uv_scale)
+		smat.set_shader_parameter("use_mesh_uv", false)
+		return smat
+	var fb := StandardMaterial3D.new()
+	fb.albedo_color = tint
+	fb.albedo_texture = fallback_tex
+	fb.roughness = (rough_min + rough_max) * 0.5
+	fb.metallic = metal
+	return fb
 
 
 func _make_wood_texture() -> ImageTexture:

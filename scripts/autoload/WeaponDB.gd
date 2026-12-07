@@ -49,6 +49,7 @@ const WEAPONS := {
 		"damage": 36.0,          # 基础伤害（躯干）
 		"head_mult": 4.0,        # 爆头倍率
 		"limb_mult": 0.75,       # 四肢倍率
+		"armor_penetration": 0.775, # 护甲穿透率（有甲爆头约 112 一枪死，有甲打胸约 28 四枪死）
 		"fire_rate": 0.1,        # 秒/发（连发 600 RPM）
 		"auto": true,            # 按住左键连发
 		"mag_size": 30,
@@ -103,6 +104,7 @@ const WEAPONS := {
 		"damage": 32.0,
 		"head_mult": 4.0,
 		"limb_mult": 0.75,
+		"armor_penetration": 0.70,  # 护甲穿透率（有甲爆头约 90 不秒杀，无甲爆头 128 秒杀，有甲打胸约 22）
 		"fire_rate": 0.09,        # 666 RPM
 		"auto": true,
 		"mag_size": 30,
@@ -167,9 +169,10 @@ const WEAPONS := {
 		"display_name": "AWP",
 		"slot": 3,
 		"category": "sniper",
-		"damage": 115.0,          # 一枪打死躯干
+		"damage": 145.0,          # 重狙高额基础伤害（任意部位无论有无护甲均 > 115 一枪秒杀）
 		"head_mult": 4.0,
-		"limb_mult": 0.75,
+		"limb_mult": 1.0,         # 四肢不衰减，确保打腿也一枪带走
+		"armor_penetration": 0.98, # 极高护甲穿透率（有甲打胸约 142 一枪秒杀）
 		"fire_rate": 1.5,         # 拉栓节奏
 		"auto": false,
 		"mag_size": 10,
@@ -218,6 +221,7 @@ const WEAPONS := {
 		"damage": 42.0,           # 轻划（主键）
 		"head_mult": 4.0,
 		"limb_mult": 0.75,
+		"armor_penetration": 0.85, # 近战冷兵器高穿甲
 		"fire_rate": 0.42,        # 划击节奏
 		"auto": false,
 		"mag_size": 0,

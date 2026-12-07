@@ -1,34 +1,55 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://scripts/main/MainMenu3D.gd" id="1_menu3d"]
 [ext_resource type="Script" path="res://scripts/player/VrmAvatarController.gd" id="2_vrm"]
+[ext_resource type="Shader" path="res://scripts/world/starview/starview_anime_sky.gdshader" id="3_sky_shader"]
 
-[sub_resource type="ProceduralSkyMaterial" id="Sky_menu"]
-sky_top_color = Color(0.16, 0.48, 0.88, 1)
-sky_horizon_color = Color(0.76, 0.88, 0.98, 1)
-ground_bottom_color = Color(0.30, 0.39, 0.52, 1)
-ground_horizon_color = Color(0.62, 0.74, 0.88, 1)
-sun_angle_max = 24.0
-sun_curve = 0.08
+[sub_resource type="ShaderMaterial" id="SkyMat_menu_anime"]
+shader = ExtResource("3_sky_shader")
+shader_parameter/sky_zenith_color = Color(0.09, 0.40, 0.90, 1)
+shader_parameter/sky_mid_color = Color(0.26, 0.66, 0.98, 1)
+shader_parameter/sky_horizon_color = Color(0.78, 0.92, 1, 1)
+shader_parameter/ground_color = Color(0.62, 0.76, 0.92, 1)
+shader_parameter/cloud_lit_color = Color(1, 0.99, 0.96, 1)
+shader_parameter/cloud_shadow_color = Color(0.58, 0.76, 0.95, 1)
+shader_parameter/sun_glow_color = Color(1, 0.95, 0.84, 1)
 
 [sub_resource type="Sky" id="SkyRes_menu"]
-sky_material = SubResource("Sky_menu")
+sky_material = SubResource("SkyMat_menu_anime")
 
 [sub_resource type="Environment" id="Env_menu"]
 background_mode = 2
 sky = SubResource("SkyRes_menu")
 ambient_light_source = 3
-ambient_light_color = Color(0.78, 0.87, 0.98, 1)
-ambient_light_energy = 0.28
-tonemap_mode = 3
-tonemap_exposure = 0.86
+ambient_light_color = Color(0.74, 0.86, 1, 1)
+ambient_light_sky_contribution = 0.88
+ambient_light_energy = 0.56
+tonemap_mode = 4
+tonemap_exposure = 1.02
+tonemap_white = 4.0
+ssao_enabled = true
+ssao_radius = 0.72
+ssao_intensity = 1.25
+ssao_power = 1.4
+ssao_detail = 0.48
+glow_enabled = true
+glow_intensity = 0.22
+glow_bloom = 0.04
+glow_hdr_threshold = 1.18
 fog_enabled = true
-fog_mode = 0
-fog_light_color = Color(0.74, 0.86, 0.97, 1)
-fog_light_energy = 0.85
-fog_density = 0.011
-fog_sky_affect = 0.22
-glow_enabled = false
+fog_mode = 1
+fog_light_color = Color(0.72, 0.88, 1, 1)
+fog_light_energy = 1.0
+fog_density = 0.42
+fog_sky_affect = 0.0
+fog_depth_begin = 14.0
+fog_depth_end = 72.0
+
+[sub_resource type="CameraAttributesPractical" id="CamAttr_menu"]
+dof_blur_far_enabled = true
+dof_blur_far_distance = 7.8
+dof_blur_far_transition = 14.0
+dof_blur_amount = 0.085
 
 [node name="MainMenu3D" type="Node3D"]
 script = ExtResource("1_menu3d")
@@ -38,19 +59,20 @@ environment = SubResource("Env_menu")
 
 [node name="KeyLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(0.866025, -0.321394, 0.383022, 0, 0.766044, 0.642788, -0.5, -0.55667, 0.663414, 0, 6, 4)
-light_color = Color(1, 0.92, 0.82, 1)
-light_energy = 0.72
+light_color = Color(1, 0.95, 0.86, 1)
+light_energy = 1.38
 shadow_enabled = true
-shadow_blur = 1.8
+shadow_blur = 1.5
 
 [node name="RimLight" type="DirectionalLight3D" parent="."]
 transform = Transform3D(-0.866025, 0.25, -0.433013, 0, 0.866025, 0.5, 0.5, 0.433013, -0.75, 0, 4, -4)
-light_color = Color(0.54, 0.78, 1, 1)
-light_energy = 0.30
+light_color = Color(0.56, 0.82, 1, 1)
+light_energy = 0.42
 sky_mode = 1
 
 [node name="StageCamera" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.996, 0.087, 0, -0.087, 0.996, 0.0, 1.24, 2.52)
+attributes = SubResource("CamAttr_menu")
 current = true
 fov = 42.0
 

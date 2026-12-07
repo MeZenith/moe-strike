@@ -304,13 +304,27 @@ func _compute_weapon_damage(weapon: Dictionary, hit_zone: String, is_alt: bool, 
 			"limb":
 				base_dmg *= float(weapon.get("limb_mult", 0.75))
 
-	# 简易护甲减伤：有护甲时抵消约 25% 伤害，头部与重狙/背刺穿透更高
+	# 正统 CS 护甲穿透结算：
+	# - 仅在目标有护甲且命中头部或躯干时减伤（四肢不受护甲减免）
+	# - hp_dmg = base_dmg * armor_penetration，护甲损耗 = (base_dmg - hp_dmg) * 0.5
+	# - 若目标残甲不足以吸收全额损耗，剩余伤害自动折算回生命值
 	var hp_dmg: float = base_dmg
 	var armor_dmg: float = 0.0
 	if victim_armor > 0 and hit_zone != "limb":
-		var absorb_ratio: float = 0.15 if hit_zone == "head" else 0.28
-		armor_dmg = minf(float(victim_armor), base_dmg * absorb_ratio)
-		hp_dmg = maxf(1.0, base_dmg - armor_dmg * 0.7)
+		var pen: float = clampf(float(weapon.get("armor_penetration", 0.75)), 0.1, 1.0)
+		var raw_hp_dmg: float = base_dmg * pen
+		var needed_armor: float = (base_dmg - raw_hp_dmg) * 0.5
+		if float(victim_armor) >= needed_armor:
+			armor_dmg = needed_armor
+			hp_dmg = raw_hp_dmg
+		else:
+			armor_dmg = float(victim_armor)
+			hp_dmg = base_dmg - armor_dmg * 2.0
+		hp_dmg = maxf(1.0, hp_dmg)
+
+	# AWP 硬性兜底：无论打头/躯干/四肢、无论是否有甲，伤害均 > 115 一律一枪秒杀
+	if String(weapon.get("id", "")) == "awp":
+		hp_dmg = maxf(hp_dmg, 116.0)
 
 	return {"hp_dmg": int(round(hp_dmg)), "armor_dmg": int(round(armor_dmg))}
 

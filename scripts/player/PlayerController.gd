@@ -45,6 +45,8 @@ var team: int = NetworkManager.TEAM_BLUE
 var is_bot: bool = false
 var is_alive: bool = true
 var _bot_ai: Node = null
+## 队友头顶轻巧蔚蓝菱形战术标识（仅同队非本机可见，绝非头顶光环）
+var _ally_marker: Node3D = null
 
 var current_weapon_id: String = "ak47"
 var last_weapon_id: String = "knife"
@@ -175,6 +177,16 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		if not local_ctrl and vrm_avatar.has_method("equip_third_person_weapon"):
 			# BOT 使用轻量仓库原创枪模节省 8v8 显存，玩家本人保留高精度皮肤
 			vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
+
+	# 刷新敌我轮廓高亮与队友头顶轻巧蔚蓝标识（联机与人机房均自动对齐本机玩家阵营）
+	if not NetworkManager.is_headless_mode():
+		if local_ctrl:
+			# 本机玩家就绪后，顺手刷新场上已存在的全部角色，避免生成顺序导致的敌我误判
+			for other_node in GameManager.player_nodes.values():
+				if is_instance_valid(other_node) and other_node.has_method("refresh_team_highlight"):
+					other_node.call("refresh_team_highlight", team)
+		else:
+			refresh_team_highlight(_resolve_local_viewer_team())
 
 	# 仅在服务端为 BOT 挂载 BotAI 战术大脑
 	if is_bot and multiplayer.multiplayer_peer != null and multiplayer.is_server():
@@ -944,6 +956,8 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 		_emit_hud_state()
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("death")
+	if _ally_marker != null and is_instance_valid(_ally_marker):
+		_ally_marker.visible = false
 	if _bot_ai != null and _bot_ai.has_method("on_died"):
 		_bot_ai.on_died()
 
@@ -974,8 +988,78 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 		_emit_hud_state()
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("respawn")
+	if _ally_marker != null and is_instance_valid(_ally_marker):
+		_ally_marker.visible = true
 	if _bot_ai != null and _bot_ai.has_method("on_respawned"):
 		_bot_ai.on_respawned()
+
+
+## 查询当前本机观察者所属阵营（用于判定某个远端角色/BOT 属于敌方还是队友）
+func _resolve_local_viewer_team() -> int:
+	if multiplayer.multiplayer_peer != null:
+		var my_id: int = multiplayer.get_unique_id()
+		if NetworkManager.players.has(my_id):
+			return int(NetworkManager.players[my_id].get("team", NetworkManager.TEAM_BLUE))
+	if SettingsManager != null:
+		return int(SettingsManager.preferred_team)
+	return NetworkManager.TEAM_BLUE
+
+
+## 按本机观察者阵营刷新该角色的敌我可见度（敌人赤红边缘光 / 队友极淡蓝边 + 头顶轻巧蔚蓝标识）
+func refresh_team_highlight(local_team: int) -> void:
+	if NetworkManager.is_headless_mode() or is_local_player():
+		return
+	var is_enemy: bool = (team != local_team)
+	if vrm_avatar != null and vrm_avatar.has_method("set_combat_rim_mode"):
+		vrm_avatar.call("set_combat_rim_mode", "enemy" if is_enemy else "ally")
+
+	# 仅队友显示头顶轻巧蔚蓝战术菱标，敌方绝不显示头顶标签避免破坏真实对抗感
+	if is_enemy:
+		if _ally_marker != null and is_instance_valid(_ally_marker):
+			_ally_marker.queue_free()
+			_ally_marker = null
+	else:
+		_ensure_ally_overhead_marker()
+		if _ally_marker != null:
+			_ally_marker.visible = is_alive
+
+
+## 为队友构建轻巧蔚蓝头顶战术菱形标识与紧凑昵称（不透墙、清爽不挡视野）
+func _ensure_ally_overhead_marker() -> void:
+	if _ally_marker != null and is_instance_valid(_ally_marker):
+		return
+	var root_mark := Node3D.new()
+	root_mark.name = "AllyOverheadMarker"
+	root_mark.position = Vector3(0.0, 2.04, 0.0)
+	add_child(root_mark)
+
+	# 小巧蔚蓝战术菱标（非光环，采用竖向小菱形箭头，配深蓝描边在亮墙前也清晰易读）
+	var diamond := Label3D.new()
+	diamond.text = "▼"
+	diamond.font_size = 28
+	diamond.pixel_size = 0.0046
+	diamond.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	diamond.modulate = Color(0.14, 0.78, 1.0, 0.98)
+	diamond.outline_size = 7
+	diamond.outline_modulate = Color(0.03, 0.12, 0.26, 0.95)
+	diamond.no_depth_test = false
+	diamond.position = Vector3(0.0, 0.0, 0.0)
+	root_mark.add_child(diamond)
+
+	# 极简紧凑队友昵称
+	var name_lbl := Label3D.new()
+	name_lbl.text = player_name
+	name_lbl.font_size = 22
+	name_lbl.pixel_size = 0.0040
+	name_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name_lbl.modulate = Color(0.70, 0.94, 1.0, 0.96)
+	name_lbl.outline_size = 6
+	name_lbl.outline_modulate = Color(0.03, 0.12, 0.26, 0.92)
+	name_lbl.no_depth_test = false
+	name_lbl.position = Vector3(0.0, 0.13, 0.0)
+	root_mark.add_child(name_lbl)
+
+	_ally_marker = root_mark
 
 
 ## 接受服务端奥特飞踢身体命中后的击退脉冲
