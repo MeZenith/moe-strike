@@ -94,6 +94,8 @@ var _cam_fov_base: float = 75.0            # 相机 FOV 基准值（击杀微收
 var _kill_shake_timer: float = 0.0         # 击杀 0.04s 极微镜头顿挫剩余时间
 var _kill_shake_dur: float = 0.04          # 击杀微震总时长（固定 0.04s，绝不冻结联机时间缩放）
 var _kill_fov_offset: float = 0.0          # 击杀瞬间 FOV 微收量（-1.4° 起手，迅速回弹）
+var _view_punch_deg: Vector3 = Vector3.ZERO   # 拉栓 / 换弹拍弹匣微镜头顿挫（pitch_deg, 0, roll_deg）
+var _awp_rescope_level: int = 0               # AWP 开镜射击短暂退镜拉栓，结束后若仍按住右键则自动恢复倍镜
 
 
 func _ready() -> void:
@@ -116,6 +118,13 @@ func _ready() -> void:
 	if SettingsManager != null:
 		SettingsManager.assign_bus(_hit_audio, "HitFeedback")
 	add_child(_hit_audio)
+
+	# 连接第一人称武器帧事件：拉栓/换弹瞬间微镜头顿挫，以及 AWP 拉栓结束自动回镜
+	if view_model != null:
+		if view_model.has_signal("camera_punch_requested") and not view_model.camera_punch_requested.is_connected(add_camera_punch):
+			view_model.camera_punch_requested.connect(add_camera_punch)
+		if view_model.has_signal("bolt_cycle_finished") and not view_model.bolt_cycle_finished.is_connected(_on_awp_bolt_finished):
+			view_model.bolt_cycle_finished.connect(_on_awp_bolt_finished)
 
 
 ## 由 GameManager 生成玩家时调用，初始化身份、受击盒、VRM 角色与本地摄像机
@@ -273,6 +282,8 @@ func _enter_third_person_debug() -> void:
 	_tp_distance = TP_DEFAULT_DISTANCE
 	# 关掉第一人称枪模与开镜遮罩，避免和第三人称角色叠在一起穿模
 	scope_level = 0
+	_awp_rescope_level = 0
+	_view_punch_deg = Vector3.ZERO
 	view_model.visible = false
 	# 让第三人称角色本体恢复正常显示，并自动装配手中的武器
 	if vrm_avatar != null and vrm_avatar.has_method("set_third_person_debug_mode"):
@@ -464,6 +475,10 @@ func _process_local_player(delta: float) -> void:
 		camera.v_offset = 0.0
 
 	head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
+	# 拉栓/换弹轻微镜头顿挫（仅作用于第一人称 Camera3D 本地旋转并平滑回正）
+	_view_punch_deg = _view_punch_deg.lerp(Vector3.ZERO, minf(1.0, delta * 12.0))
+	if not _is_third_person and camera != null:
+		camera.rotation_degrees = Vector3(_view_punch_deg.x, 0.0, _view_punch_deg.z)
 
 	# 动态准星扩散像素估算（直观反映真实 CS1.6 精度：静止紧缩、蹲姿更紧、跑动与第 4 发后张开）
 	var base_sp: float = float(w.get("spread_base", 0.2))
@@ -531,6 +546,8 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	current_weapon_id = weapon_id
 	is_reloading = false
 	scope_level = 0
+	_awp_rescope_level = 0
+	_view_punch_deg = Vector3.ZERO
 	_spray_count = 0
 	_spray_decay_timer = 0.0
 	_fire_cd = 0.28   # 切枪出枪短暂硬直
@@ -572,7 +589,13 @@ func _execute_primary_fire() -> void:
 	_spray_count = mini(_spray_count + 1, 29)
 	_spray_decay_timer = fire_rate + 0.16
 
-	# 播放本地第一人称开火动画与声音
+	# AWP 开枪前记下倍镜并先短暂收镜拉栓，拉栓结束后若仍按住右键则自动重新开镜
+	if current_weapon_id == "awp":
+		_awp_rescope_level = scope_level
+		if scope_level > 0:
+			scope_level = 0
+
+	# 播放本地第一人称开火动画与声音（必须在 scope_level 清零之后，让第一人称拉栓立刻可见）
 	if view_model.has_method("play_fire"):
 		view_model.play_fire(false)
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
@@ -597,13 +620,9 @@ func _execute_primary_fire() -> void:
 	rotation.y = yaw
 
 	# 向权威服务端提交开火判定！
-	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, scope_level > 0)
+	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, _awp_rescope_level > 0 if current_weapon_id == "awp" else scope_level > 0)
 	if not is_melee:
 		weapon_fired.emit(current_weapon_id)
-
-	# AWP 开枪后自动拉栓退镜（经典 CS1.6 瞬镜/甩狙手感）
-	if current_weapon_id == "awp" and scope_level > 0:
-		scope_level = 0
 	_emit_hud_state()
 
 
@@ -611,6 +630,9 @@ func _handle_alt_fire() -> void:
 	if is_reloading or _kick_active_timer > 0.0:
 		return
 	if current_weapon_id == "awp":
+		# AWP 拉大栓中途禁止手动开镜，等拉栓结束自动接管
+		if view_model != null and view_model.has_method("is_playing_bolt") and view_model.is_playing_bolt():
+			return
 		# AWP 两段开镜循环：关 -> 1倍 -> 2倍 -> 关
 		if view_model.has_method("cancel_inspect"):
 			view_model.cancel_inspect()
@@ -706,6 +728,7 @@ func _try_start_reload() -> void:
 
 	is_reloading = true
 	scope_level = 0
+	_awp_rescope_level = 0
 	_reload_timer = float(w.get("reload_time", 2.3))
 	if view_model.has_method("play_reload"):
 		view_model.play_reload()
@@ -765,6 +788,8 @@ func _try_flying_kick() -> void:
 	kick_cooldown_left = float(cfg["cooldown"])
 	_kick_active_timer = float(cfg["duration"])
 	scope_level = 0
+	_awp_rescope_level = 0
+	_view_punch_deg = Vector3.ZERO
 	is_reloading = false
 
 	# 赋予向前上方飞扑初速度（第三人称观察时用角色自身朝向飞扑）
@@ -827,6 +852,27 @@ func _on_kill_feed_received(entry: Dictionary) -> void:
 	_trigger_kill_shake()
 
 
+## 接收第一人称武器触发的镜头微顿挫（pitch_deg 正=抬高/负=下压，roll_deg 正/负侧倾）
+func add_camera_punch(pitch_deg: float, roll_deg: float) -> void:
+	if not is_local_player() or _is_third_person:
+		return
+	_view_punch_deg.x = clampf(_view_punch_deg.x + pitch_deg, -4.0, 4.0)
+	_view_punch_deg.z = clampf(_view_punch_deg.z + roll_deg, -4.0, 4.0)
+
+
+## AWP 第 20~58 帧拉大栓结束后：若玩家仍按住右键则自动重新开镜
+func _on_awp_bolt_finished() -> void:
+	var prev_lv: int = _awp_rescope_level
+	_awp_rescope_level = 0
+	if not is_local_player() or not is_alive or _is_third_person or is_reloading:
+		return
+	if current_weapon_id != "awp":
+		return
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("alt_fire"):
+		scope_level = prev_lv if prev_lv > 0 else 1
+		_emit_hud_state()
+
+
 ## 触发击杀顿挫：0.04s 极微取景震动 + FOV 瞬时收 1.4° 后迅速回弹
 ## 注意：只做视觉微震，绝不使用 Engine.time_scale，绝不冻结联机时间缩放
 func _trigger_kill_shake() -> void:
@@ -875,6 +921,8 @@ func get_muzzle_world_position() -> Vector3:
 func on_authoritative_died(_is_headshot: bool) -> void:
 	is_alive = false
 	scope_level = 0
+	_awp_rescope_level = 0
+	_view_punch_deg = Vector3.ZERO
 	is_reloading = false
 	_respawn_left = GameManager.RESPAWN_DELAY
 	velocity = Vector3.ZERO

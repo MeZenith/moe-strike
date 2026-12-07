@@ -25,6 +25,7 @@ res://
 ├── assets/
 │   ├── weapons/
 │   │   ├── original/                   # 原创分件基础枪模 (ak47.glb / m4a1.glb / awp.glb，含 Magazine 与 Suppressor 子节点，约 2 万面)
+│   │   ├── fp_anims/                   # 含烘焙双臂/枪栓/弹匣与 FP_Camera 的第一人称完整动画资产 (awp_fp_lingxue.glb，30 FPS)
 │   │   └── fp_arms/                    # 从原创 AccuRIG 角色裁出的第一人称双肩/双臂/5指双手 GLB (fp_lingxue.glb / fp_taonai.glb / fp_qinglan.glb)
 │   ├── mods_local/                     # [.gitignore] 本地二创 Mod 武器包（如 miku_ak/ak47.glb，SkinDB 自动探测挂载）
 │   ├── ui/
@@ -78,7 +79,9 @@ res://
     │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/星型同步 + BOT驱动
     │   ├── BotAI.gd                    # 服务端权威 BOT AI（Dust2 17路点 BFS 巡逻、Layer 1 通视索敌、急停点射、三档难度）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
-    │   ├── ViewModelController.gd      # 第一人称枪模与美少女双臂（优先 SkinDB 原创/Mod 模型 + 角色双臂 + Magazine 弹匣与左手联动 + M4 Suppressor 拆装）
+    │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并按帧段切分 idle/bolt/reload）
+    │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + 轻落地金属声）
+    │   ├── ViewModelController.gd      # 第一人称枪模与美少女双臂（AWP 优先挂载 awp_fp_lingxue.glb 烘焙动画 + 精准对帧音效与镜头微顿挫）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、Mixamo 18 动作重定向、5指握枪姿态、CC_Base_R_Hand 端枪挂点、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图

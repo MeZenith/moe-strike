@@ -174,7 +174,7 @@ const WEAPONS := {
 		"auto": false,
 		"mag_size": 10,
 		"reserve_max": 30,
-		"reload_time": 3.5,
+		"reload_time": 2.33,
 		"move_speed": 5.33,      # 狙击枪移速（CS1.6 210 u/s）
 		"scoped_speed": 3.81,    # 开镜移速（CS1.6 150 u/s）
 		"recoil_pitch": 0.05,
@@ -199,6 +199,9 @@ const WEAPONS := {
 			"reload_in": AUDIO_WEAPON_ROOT + "awp/clipin.wav",
 			"reload_out": AUDIO_WEAPON_ROOT + "awp/clipout.wav",
 			"bolt": AUDIO_WEAPON_ROOT + "_shared/boltup.wav",
+			"bolt_up": AUDIO_WEAPON_ROOT + "_shared/boltup.wav",
+			"bolt_pull": AUDIO_WEAPON_ROOT + "_shared/boltpull1.wav",
+			"bolt_down": AUDIO_WEAPON_ROOT + "_shared/boltdown.wav",
 			"deploy": AUDIO_WEAPON_ROOT + "awp/deploy.wav",
 			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire_rifle.wav",
 			"zoom": AUDIO_WEAPON_ROOT + "_shared/zoom.wav",

@@ -1,9 +1,9 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene format=3 uid="uid://cg3udp4cvrlea"]
 
-[ext_resource type="Script" path="res://scripts/player/PlayerController.gd" id="1_player"]
-[ext_resource type="Script" path="res://scripts/player/ViewModelController.gd" id="2_vm"]
-[ext_resource type="Script" path="res://scripts/player/VrmAvatarController.gd" id="3_vrm"]
-[ext_resource type="Script" path="res://scripts/player/HitboxArea.gd" id="4_hitbox"]
+[ext_resource type="Script" uid="uid://odyuqni4ey5j" path="res://scripts/player/PlayerController.gd" id="1_player"]
+[ext_resource type="Script" uid="uid://b7l5vwh2n67lq" path="res://scripts/player/ViewModelController.gd" id="2_vm"]
+[ext_resource type="Script" uid="uid://bj2c72hqm1scx" path="res://scripts/player/VrmAvatarController.gd" id="3_vrm"]
+[ext_resource type="Script" uid="uid://cq1n1x7743mav" path="res://scripts/player/HitboxArea.gd" id="4_hitbox"]
 
 [sub_resource type="CapsuleShape3D" id="Cap_body"]
 radius = 0.36
@@ -18,32 +18,30 @@ size = Vector3(0.46, 0.62, 0.32)
 [sub_resource type="BoxShape3D" id="Box_limb"]
 size = Vector3(0.42, 0.72, 0.32)
 
-[node name="Player" type="CharacterBody3D"]
+[node name="Player" type="CharacterBody3D" unique_id=970108306]
 collision_layer = 2
-collision_mask = 1
 script = ExtResource("1_player")
 
-[node name="BodyCollider" type="CollisionShape3D" parent="."]
+[node name="BodyCollider" type="CollisionShape3D" parent="." unique_id=213786017]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 shape = SubResource("Cap_body")
 
-[node name="HeadPivot" type="Node3D" parent="."]
+[node name="HeadPivot" type="Node3D" parent="." unique_id=761019432]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 
-[node name="Camera3D" type="Camera3D" parent="HeadPivot"]
-fov = 75.0
+[node name="Camera3D" type="Camera3D" parent="HeadPivot" unique_id=1202442949]
 near = 0.04
 far = 350.0
 
-[node name="ViewModelRig" type="Node3D" parent="HeadPivot/Camera3D"]
+[node name="ViewModelRig" type="Node3D" parent="HeadPivot/Camera3D" unique_id=1661357010]
 script = ExtResource("2_vm")
 
-[node name="VrmAvatar" type="Node3D" parent="."]
+[node name="VrmAvatar" type="Node3D" parent="." unique_id=1811946210]
 script = ExtResource("3_vrm")
 
-[node name="Hitboxes" type="Node3D" parent="."]
+[node name="Hitboxes" type="Node3D" parent="." unique_id=90112358]
 
-[node name="HeadHitbox" type="Area3D" parent="Hitboxes"]
+[node name="HeadHitbox" type="Area3D" parent="Hitboxes" unique_id=1160044286]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.66, 0)
 collision_layer = 4
 collision_mask = 0
@@ -51,21 +49,20 @@ monitoring = false
 script = ExtResource("4_hitbox")
 hit_zone = "head"
 
-[node name="HeadCol" type="CollisionShape3D" parent="Hitboxes/HeadHitbox"]
+[node name="HeadCol" type="CollisionShape3D" parent="Hitboxes/HeadHitbox" unique_id=1503078968]
 shape = SubResource("Sphere_head")
 
-[node name="ChestHitbox" type="Area3D" parent="Hitboxes"]
+[node name="ChestHitbox" type="Area3D" parent="Hitboxes" unique_id=1174078584]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.1, 0)
 collision_layer = 4
 collision_mask = 0
 monitoring = false
 script = ExtResource("4_hitbox")
-hit_zone = "chest"
 
-[node name="ChestCol" type="CollisionShape3D" parent="Hitboxes/ChestHitbox"]
+[node name="ChestCol" type="CollisionShape3D" parent="Hitboxes/ChestHitbox" unique_id=1458762676]
 shape = SubResource("Box_chest")
 
-[node name="LimbHitbox" type="Area3D" parent="Hitboxes"]
+[node name="LimbHitbox" type="Area3D" parent="Hitboxes" unique_id=1257874738]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.38, 0)
 collision_layer = 4
 collision_mask = 0
@@ -73,9 +70,9 @@ monitoring = false
 script = ExtResource("4_hitbox")
 hit_zone = "limb"
 
-[node name="LimbCol" type="CollisionShape3D" parent="Hitboxes/LimbHitbox"]
+[node name="LimbCol" type="CollisionShape3D" parent="Hitboxes/LimbHitbox" unique_id=1660955204]
 shape = SubResource("Box_limb")
 
-[node name="FootstepAudio" type="AudioStreamPlayer3D" parent="."]
-max_distance = 28.0
+[node name="FootstepAudio" type="AudioStreamPlayer3D" parent="." unique_id=278993790]
 unit_size = 5.0
+max_distance = 28.0

@@ -11,7 +11,21 @@ extends Node3D
 ##    - 带 AnimationPlayer 的原版枪模：播放内置骨骼动画，同样支持按 F 检视展示
 ## 4. 对外提供 get_muzzle_world_position() 供 ImpactFx 从右下真实枪口射出高速细曳光弹
 
+signal camera_punch_requested(pitch_deg: float, roll_deg: float)
+signal bolt_cycle_finished()
+
+const FpBakedAnimHelper := preload("res://scripts/player/FpBakedAnimHelper.gd")
+const FpShellCasingFx := preload("res://scripts/player/FpShellCasingFx.gd")
+
 const LEGACY_WEAPON_SCALE: float = 0.85
+const AWP_FP_ANIM_PATH: String = "res://assets/weapons/fp_anims/awp_fp_lingxue.glb"
+const AWP_FP_FPS: float = 30.0
+const AWP_BOLT_START_FRAME: float = 20.0
+const AWP_RELOAD_START_FRAME: float = 70.0
+const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
+
+## 微调含烘焙双臂 AWP 第一人称资产的屏幕上下露出比例
+@export var fp_awp_offset := Vector3(0.0, 0.04, 0.0)
 
 ## 仓库原创分件枪模位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
 ##
@@ -59,6 +73,13 @@ var _weapon_instance: Node3D = null
 var _anim_player: AnimationPlayer = null
 var _audio_fire: AudioStreamPlayer = null
 var _audio_foley: AudioStreamPlayer = null
+var _audio_foley_pool: Array[AudioStreamPlayer] = []
+var _foley_cursor: int = 0
+
+# 原创烘焙第一人称动画状态（含双臂、枪栓、弹匣统一 30 FPS 轨道与对帧事件）
+var _is_baked_fp_anim: bool = false
+var _active_baked_clip: String = ""
+var _triggered_cues: Dictionary = {}
 
 # 自制高精度痛枪专用状态与弹匣节点引用
 var _is_custom_model: bool = false
@@ -110,21 +131,31 @@ func _ensure_nodes() -> void:
 		if SettingsManager != null:
 			SettingsManager.assign_bus(_audio_fire, "SFX")
 		add_child(_audio_fire)
-	if _audio_foley == null:
-		_audio_foley = AudioStreamPlayer.new()
-		_audio_foley.name = "FoleyAudio"
-		_audio_foley.volume_db = -7.0   # 换弹/检视等拟音更轻，避免抢枪声风头
-		if SettingsManager != null:
-			SettingsManager.assign_bus(_audio_foley, "SFX")
-		add_child(_audio_foley)
+	if _audio_foley_pool.is_empty():
+		for i in range(3):
+			var fp := AudioStreamPlayer.new()
+			fp.name = "FoleyAudio_%d" % i
+			fp.volume_db = -7.0   # 换弹/拉栓等拟音轻脆，避免抢枪声风头
+			if SettingsManager != null:
+				SettingsManager.assign_bus(fp, "SFX")
+			add_child(fp)
+			_audio_foley_pool.append(fp)
+		_audio_foley = _audio_foley_pool[0]
 
 
 func _process(delta: float) -> void:
 	if _weapon_pivot == null:
 		return
-	# 开火后的瞬时后坐位移与枪口上扬平滑回弹
-	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, minf(1.0, delta * 16.0))
-	_recoil_rot_deg = _recoil_rot_deg.lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
+	# 开火后的瞬时后坐位移与枪口上扬平滑回弹（烘焙双臂版略加快回弹，方便衔接第29帧拉栓）
+	var rec_speed: float = 18.0 if _is_baked_fp_anim else 16.0
+	var rot_speed: float = 16.0 if _is_baked_fp_anim else 14.0
+	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, minf(1.0, delta * rec_speed))
+	_recoil_rot_deg = _recoil_rot_deg.lerp(Vector3.ZERO, minf(1.0, delta * rot_speed))
+
+	# 实时轮询烘焙动画帧号，精确对齐声效、黄铜抛壳与镜头微顿挫
+	if _is_baked_fp_anim and _anim_player != null and _anim_player.is_playing() and not _active_baked_clip.is_empty():
+		if String(_anim_player.current_animation) == _active_baked_clip:
+			_step_baked_frame_cues(_get_current_baked_frame())
 
 
 ## 由 PlayerController 每帧驱动第一人称持枪呼吸/走动晃动，并与程序化 Tween 和后坐力叠加
@@ -132,8 +163,8 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 	if _weapon_pivot == null:
 		return
 	var bob_pos := Vector3.ZERO
-	# 检视武器时减小走路晃动，方便仔细欣赏三玖立绘
-	var sway_mult: float = 0.25 if _is_inspecting else 1.0
+	# 检视武器时减小走路晃动；烘焙双臂 AWP 保持柔和呼吸/走动晃动，绝不歪斜枪身
+	var sway_mult: float = 0.65 if _is_baked_fp_anim else (0.25 if _is_inspecting else 1.0)
 	if is_on_floor and horizontal_speed > 0.35:
 		_bob_time += delta * clampf(horizontal_speed * 2.1, 4.0, 12.0)
 		bob_pos.x = sin(_bob_time) * 0.011 * sway_mult
@@ -142,8 +173,13 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 		_bob_time += delta * 1.4
 		bob_pos.y = sin(_bob_time) * 0.0022 * sway_mult
 
-	_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset + _proc_pos
-	_weapon_pivot.rotation_degrees = _recoil_rot_deg + _proc_rot_deg
+	if _is_baked_fp_anim:
+		_base_offset = fp_awp_offset
+		_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset
+		_weapon_pivot.rotation_degrees = _recoil_rot_deg
+	else:
+		_weapon_pivot.position = _base_offset + bob_pos + _recoil_offset + _proc_pos
+		_weapon_pivot.rotation_degrees = _recoil_rot_deg + _proc_rot_deg
 
 
 ## 返回当前第一人称武器在世界空间中的真实枪口坐标（供 ImpactFx 射出极细高速曳光弹）
@@ -160,6 +196,9 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	current_weapon_id = weapon_id
 	is_silenced = silenced
 	_is_inspecting = false
+	_is_baked_fp_anim = false
+	_active_baked_clip = ""
+	_triggered_cues.clear()
 	_magazine_node = null
 	_suppressor_node = null
 
@@ -171,6 +210,13 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
 	if w.is_empty():
 		return
+
+	# AWP 优先加载含双臂/枪栓/弹匣与 FP_Camera 的完整烘焙第一人称资产
+	if weapon_id == "awp" and WeaponDB.model_file_exists(AWP_FP_ANIM_PATH):
+		var baked_scene: PackedScene = WeaponDB.safe_load_scene(AWP_FP_ANIM_PATH)
+		if baked_scene != null:
+			_equip_awp_baked_scene(baked_scene)
+			return
 
 	_is_custom_model = WeaponDB.has_custom_viewmodel(weapon_id)
 	var model_path: String = WeaponDB.resolve_viewmodel_path(weapon_id)
@@ -213,16 +259,44 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	play_draw()
 
 
+## 挂载原创烘焙 AWP 第一人称场景（FP_Camera 1:1 逆变换对齐 + 切分 30 FPS idle/bolt/reload 动画）
+func _equip_awp_baked_scene(baked_scene: PackedScene) -> void:
+	_weapon_instance = baked_scene.instantiate()
+	_weapon_pivot.add_child(_weapon_instance)
+	FpBakedAnimHelper.align_scene_to_fp_camera(_weapon_instance)
+	_apply_mesh_cull_and_shadow(_weapon_instance)
+
+	_anim_player = _find_animation_player(_weapon_instance)
+	if _anim_player != null:
+		FpBakedAnimHelper.setup_awp_baked_clips(_anim_player, AWP_FP_FPS)
+		if not _anim_player.animation_finished.is_connected(_on_anim_finished):
+			_anim_player.animation_finished.connect(_on_anim_finished)
+
+	_is_custom_model = true
+	_is_procedural = false
+	_is_baked_fp_anim = true
+	_base_offset = fp_awp_offset
+	_muzzle_local_pos = CUSTOM_WEAPON_TRANSFORMS["awp"]["muzzle"] + fp_awp_offset
+	_weapon_pivot.position = _base_offset
+	_weapon_pivot.rotation_degrees = Vector3.ZERO
+	play_draw()
+
+
 ## 配置武器朝向、比例、视锥剔除保护，完整保留自制痛枪原生高清贴图材质
 func _prepare_viewmodel_mesh(root: Node3D, rot_y_deg: float, model_scale: float) -> void:
 	root.position = Vector3.ZERO
 	root.rotation_degrees = Vector3(0.0, rot_y_deg, 0.0)
 	root.scale = Vector3.ONE * model_scale
+	_apply_mesh_cull_and_shadow(root)
+
+
+## 扩大视锥剔除保护并关闭近景自阴影，绝不篡改已对齐的根节点变换
+func _apply_mesh_cull_and_shadow(root: Node3D) -> void:
 	for node in root.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi == null:
 			continue
-		# 扩大剔除边界防骨骼/程序动画把枪带出静态包围盒导致隐身，并关闭自阴影免得镜头前发黑
+		# 扩大剔除边界防骨骼/动画把枪带出静态包围盒导致隐身，并关闭自阴影免得镜头前发黑
 		mi.extra_cull_margin = 2.5
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
@@ -250,13 +324,15 @@ func _locate_suppressor_node(root: Node3D) -> void:
 			return
 
 
-## 切枪抬起动作（自制痛枪走利落 Tween 上抬，原版枪走骨骼动画）
+## 切枪抬起动作（烘焙双臂 AWP 直接进入 0~10 帧呼吸待机；自制痛枪走 Tween；原版枪走骨骼动画）
 func play_draw() -> void:
 	_stop_procedural_tweens()
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	_play_foley_sound(String(w.get("sounds", {}).get("deploy", "")))
 
-	if _is_procedural:
+	if _is_baked_fp_anim:
+		_play_baked_clip("fp_idle")
+	elif _is_procedural:
 		_proc_pos = Vector3(0.0, -0.18, 0.08)
 		_proc_rot_deg = Vector3(-26.0, 0.0, 12.0)
 		_action_tween = create_tween()
@@ -269,7 +345,7 @@ func play_draw() -> void:
 		_play_anim(String(anims.get(key, "draw")))
 
 
-## 开火反馈（立刻打断检视，叠加干脆后坐上扬回弹与 CS1.6 枪声）
+## 开火反馈（烘焙双臂 AWP 触发 20~58 帧拉大栓；其余武器走原有程序化或原版射击动作）
 func play_fire(is_alt: bool = false) -> void:
 	if _is_inspecting:
 		cancel_inspect()
@@ -283,6 +359,14 @@ func play_fire(is_alt: bool = false) -> void:
 		_play_fire_sound(sounds.get("stab", []) if is_alt else sounds.get("fire", []))
 		_recoil_offset = Vector3(-0.03, -0.02, -0.09)
 		_recoil_rot_deg = Vector3(-12.0, 8.0, 0.0)
+		return
+
+	if _is_baked_fp_anim:
+		_play_fire_sound(sounds.get("fire", []))
+		# 保留开火瞬时干净的后坐踢枪感，但绝不歪斜或干扰枪栓/弹匣烘焙轨道
+		_recoil_offset = Vector3(randf_range(-0.004, 0.004), 0.008, 0.055)
+		_recoil_rot_deg = Vector3(4.2, randf_range(-0.5, 0.5), randf_range(-0.8, 0.8))
+		_play_baked_clip("fp_bolt")
 		return
 
 	if not _is_procedural:
@@ -301,12 +385,16 @@ func play_fire(is_alt: bool = false) -> void:
 	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-1.2, 1.2), randf_range(-2.2, 2.2))
 
 
-## 换弹动作（自制痛枪自动压枪 + 三段换弹音效 + 独立 Magazine 弹匣抽插！）
+## 换弹动作（烘焙双臂 AWP 直接播放 70~140 帧换弹；其余武器走原有程序化或原版换弹）
 func play_reload() -> void:
 	_stop_procedural_tweens()
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var sounds: Dictionary = w.get("sounds", {})
 	var reload_len: float = float(w.get("reload_time", 2.4))
+
+	if _is_baked_fp_anim:
+		_play_baked_clip("fp_reload")
+		return
 
 	if not _is_procedural:
 		var anims: Dictionary = w.get("anims", {})
@@ -353,9 +441,9 @@ func play_reload() -> void:
 		_mag_tween.parallel().tween_property(_magazine_node, "rotation_degrees", _magazine_rest_rot, 0.24)
 
 
-## 按 F 键武器检视：优雅拉近并两侧翻转枪身，360° 炫耀中野三玖高精度痛枪立绘！
+## 按 F 键武器检视：优雅拉近并两侧翻转枪身（烘焙双臂版严禁歪枪身，直接跳过）
 func play_inspect() -> void:
-	if _weapon_instance == null or _is_inspecting:
+	if _is_baked_fp_anim or _weapon_instance == null or _is_inspecting:
 		return
 	_stop_procedural_tweens()
 	_is_inspecting = true
@@ -481,9 +569,90 @@ func _stop_procedural_tweens() -> void:
 			_suppressor_node.visible = is_silenced
 	_proc_pos = Vector3.ZERO
 	_proc_rot_deg = Vector3.ZERO
+	_active_baked_clip = ""
+	_triggered_cues.clear()
+
+
+## 供 PlayerController 查询当前是否正在拉大栓（拉栓未完成时禁止中途开镜）
+func is_playing_bolt() -> bool:
+	return _is_baked_fp_anim and _active_baked_clip == "fp_bolt" and _anim_player != null and _anim_player.is_playing()
+
+
+func _play_baked_clip(clip_name: String) -> void:
+	if _anim_player == null or not _anim_player.has_animation(clip_name):
+		return
+	_active_baked_clip = clip_name
+	_triggered_cues.clear()
+	_anim_player.stop()
+	_anim_player.play(clip_name)
+
+
+func _get_current_baked_frame() -> float:
+	if _anim_player == null:
+		return 0.0
+	var base_f: float = AWP_BOLT_START_FRAME if _active_baked_clip == "fp_bolt" else (
+		AWP_RELOAD_START_FRAME if _active_baked_clip == "fp_reload" else 0.0
+	)
+	return base_f + _anim_player.current_animation_position * AWP_FP_FPS
+
+
+## 精确按烘焙 30 FPS 绝对帧号触发机械声效、黄铜抛壳与镜头微顿挫
+func _step_baked_frame_cues(cur_frame: float) -> void:
+	var sounds: Dictionary = WeaponDB.get_weapon(current_weapon_id).get("sounds", {})
+	if _active_baked_clip == "fp_bolt":
+		if cur_frame >= 29.0 and not _triggered_cues.has("f29"):
+			_triggered_cues["f29"] = true
+			_play_foley_sound(String(sounds.get("bolt_up", sounds.get("bolt", ""))))
+		if cur_frame >= 38.0 and not _triggered_cues.has("f38"):
+			_triggered_cues["f38"] = true
+			_play_foley_sound(String(sounds.get("bolt_pull", "")))
+			_eject_awp_brass_casing()
+			camera_punch_requested.emit(-0.6, 0.5)
+		if cur_frame >= 49.0 and not _triggered_cues.has("f49"):
+			_triggered_cues["f49"] = true
+			_play_foley_sound(String(sounds.get("bolt_down", "")))
+			camera_punch_requested.emit(0.0, -0.3)
+	elif _active_baked_clip == "fp_reload":
+		if cur_frame >= 80.0 and not _triggered_cues.has("f80"):
+			_triggered_cues["f80"] = true
+			_play_foley_sound(String(sounds.get("reload_out", "")))
+		if cur_frame >= 130.0 and not _triggered_cues.has("f130"):
+			_triggered_cues["f130"] = true
+			_play_foley_sound(String(sounds.get("reload_in", "")))
+			camera_punch_requested.emit(0.5, 0.0)
+
+
+func _eject_awp_brass_casing() -> void:
+	if not is_inside_tree():
+		return
+	var world_root: Node = get_tree().current_scene
+	if world_root == null:
+		world_root = get_tree().root
+	var local_port: Vector3 = AWP_EJECT_PORT_CAM_OFFSET + (_weapon_pivot.position if _weapon_pivot != null else fp_awp_offset)
+	var world_port: Vector3 = to_global(local_port)
+	var player_vel := Vector3.ZERO
+	var cur: Node = get_parent()
+	while cur != null:
+		if cur is CharacterBody3D:
+			player_vel = (cur as CharacterBody3D).velocity
+			break
+		cur = cur.get_parent()
+	FpShellCasingFx.spawn_casing(world_root, world_port, global_transform.basis, player_vel)
 
 
 func _on_anim_finished(anim_name: StringName) -> void:
+	if _is_baked_fp_anim:
+		var done_name: String = String(anim_name)
+		if done_name == "fp_bolt" or done_name == "fp_reload":
+			# 补检当段尾帧事件（防极端卡帧跳过最后一格）
+			var end_f: float = 58.0 if done_name == "fp_bolt" else 140.0
+			_active_baked_clip = done_name
+			_step_baked_frame_cues(end_f)
+			_play_baked_clip("fp_idle")
+			if done_name == "fp_bolt":
+				bolt_cycle_finished.emit()
+		return
+
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var anims: Dictionary = w.get("anims", {})
 	var idle_key := "idle_sil" if (current_weapon_id == "m4a1" and is_silenced and anims.has("idle_sil")) else "idle"
@@ -511,11 +680,14 @@ func _play_fire_sound(paths: Array) -> void:
 
 func _play_foley_sound(path: String) -> void:
 	var s := WeaponDB.safe_load_audio(path)
-	if s != null and _audio_foley != null:
-		if SettingsManager != null:
-			_audio_foley.volume_db = SettingsManager.get_sfx_db(-7.0)   # 基础 -7 dB，音量衰减交给 SFX 总线
-		_audio_foley.stream = s
-		_audio_foley.play()
+	if s == null or _audio_foley_pool.is_empty():
+		return
+	var player: AudioStreamPlayer = _audio_foley_pool[_foley_cursor % _audio_foley_pool.size()]
+	_foley_cursor += 1
+	if SettingsManager != null:
+		player.volume_db = SettingsManager.get_sfx_db(-7.0)   # 基础 -7 dB，多通道轮询不互砍
+	player.stream = s
+	player.play()
 
 
 func _find_animation_player(root: Node) -> AnimationPlayer:
