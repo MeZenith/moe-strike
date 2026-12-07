@@ -20,6 +20,8 @@ uniform sampler2D roughness_texture : hint_default_white, filter_linear_mipmap_a
 uniform sampler2D detail_overlay_texture : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float overlay_strength : hint_range(0.0, 1.0) = 0.0;
 uniform vec2 overlay_uv_scale = vec2(0.25, 0.25);
+// 教学楼立面玻璃窗格实时反射新海诚天空盒开关（自动识别叠层中的天蓝玻璃区赋予镜面低粗糙度）
+uniform bool glass_reflect_from_overlay = false;
 
 // --- 风格化去脏与学园调色参数 ---
 uniform vec4 tint_color : source_color = vec4(0.98, 0.97, 0.94, 1.0);
@@ -136,24 +138,41 @@ void fragment() {
 		}
 	}
 
-	// ---- 核心：风格化去脏处理（保留 25%~40% 原色与清晰砖缝肌理，叠加二次元学园色板）----
+	// ---- 核心：风格化调色（既兼容真实 PBR 去脏，也支持新海诚手绘贴图 100% 饱满还原）----
 	float luma = dot(raw_rgb, vec3(0.299, 0.587, 0.114));
 	vec3 desat = mix(vec3(luma), raw_rgb, texture_saturation);
-	vec3 clean_detail = clamp((desat - vec3(0.5)) * detail_contrast + vec3(detail_midpoint), vec3(0.26), vec3(1.05));
+	vec3 clean_detail = clamp((desat - vec3(0.5)) * detail_contrast + vec3(detail_midpoint), vec3(0.06), vec3(1.08));
 	vec3 stylized = clean_detail * tint_color.rgb * albedo_gain;
 
 	// 可选融合原有导视条/窗格/战术箱边框（保留 100% 竞技可读性）
+	float glass_mask = 0.0;
 	if (overlay_strength > 0.001) {
-		vec3 blended_overlay = overlay_rgb * mix(vec3(1.0), clean_detail, 0.58);
+		vec3 blended_overlay = overlay_rgb * mix(vec3(1.0), clean_detail, 0.45);
 		stylized = mix(stylized, blended_overlay, overlay_strength);
+		if (glass_reflect_from_overlay) {
+			// 自动检测窗格叠层中的蓝色玻璃区域（高蓝通道、明显蓝于红），转为 Godot 原生高反光天空盒反射玻璃
+			float blue_dom = overlay_rgb.b - overlay_rgb.r;
+			glass_mask = smoothstep(0.14, 0.28, blue_dom) * smoothstep(0.45, 0.65, overlay_rgb.b);
+		}
 	}
 
-	ALBEDO = clamp(stylized, vec3(0.06), vec3(0.94));
-	ROUGHNESS = clamp(mix(roughness_min, roughness_max, raw_rough), 0.08, 0.98);
-	METALLIC = metallic_value;
-	SPECULAR = specular_value;
+	float final_rough = clamp(mix(roughness_min, roughness_max, raw_rough), 0.06, 0.98);
+	float final_metal = metallic_value;
+	float final_spec = specular_value;
+	if (glass_mask > 0.01) {
+		// 窗户玻璃区压低粗糙度并提高反射，实时倒映新海诚蓝天白云全景天空盒
+		stylized = mix(stylized, vec3(0.56, 0.78, 0.96), glass_mask * 0.42);
+		final_rough = mix(final_rough, 0.045, glass_mask);
+		final_metal = mix(final_metal, 0.68, glass_mask);
+		final_spec = mix(final_spec, 1.0, glass_mask);
+	}
 
-	// 给砖缝凹陷处一点点克制的微环境光遮蔽，近看更有立体层次
-	AO = mix(1.0, clamp(luma * 1.15 + 0.15, 0.62, 1.0), 0.28);
-	AO_LIGHT_AFFECT = 0.22;
+	ALBEDO = clamp(stylized, vec3(0.05), vec3(0.96));
+	ROUGHNESS = final_rough;
+	METALLIC = final_metal;
+	SPECULAR = final_spec;
+
+	// 给砖缝凹陷处一点点克制的微环境光遮蔽，近看更有立体层次（玻璃区不加暗 AO）
+	AO = mix(1.0, clamp(luma * 1.15 + 0.15, 0.68, 1.0), 0.24 * (1.0 - glass_mask));
+	AO_LIGHT_AFFECT = 0.20;
 }

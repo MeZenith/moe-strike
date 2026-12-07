@@ -56,8 +56,9 @@ res://
 │   │   └── char_fresnel_rim.gdshader   # 局内敌我可见度《瓦罗兰特》风菲涅尔边缘高亮着色器（敌赤红 / 友淡蓝 / 兼容受击闪烁，严禁穿墙）
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
-│   │       ├── materials/              # 38 个独立可编辑 .tres 材质（核心 15 个已升级为风格化 Triplanar PBR + NormalGL + Roughness）
-│   │       ├── textures/               # 基础导视/窗格叠层 PNG + pbr/（7 套 1024px 轻量化 CC0 PBR：墙漆/铺路石/沥青/瓷砖/石灰华/洞石/波纹钢）
+│   │       ├── materials/              # 40 个独立可编辑 .tres 材质（核心 17 个已升级为新海诚手绘 Triplanar PBR + 3 个高反光天空盒反射玻璃）
+│   │       ├── textures/               # shinkai_sky_pano.jpg (4096×2048 无缝新海诚全景天空盒) + shinkai/ (14 张新海诚手绘贴图三通道与 A/B 透明导视标牌) + pbr/ (备用 CC0 PBR)
+│   │       ├── props/                  # 8 个 Blender 减面轻量化 3D 校园道具 GLB (sakura_tree_a/b, bench, street_lamp, locker_3, bush_3d, vending_machine, academy_bus)
 │   │       └── posters/                # 学园海报与三姐妹竖版高清海报（含 poster_taonai.jpg / poster_qinglan.jpg，配合凌雪在升旗中庭与全图展示）
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/
@@ -66,14 +67,18 @@ res://
 │   ├── blender_merge_rigged_characters.py # Blender 贴图合体 + 1.80m 归一化 + 导出全身 GLB 与第一人称双臂 GLB
 │   ├── blender_build_fp_rifle_anims.py # Blender 基于 FP_AWP_Anim.blend 批产三姐妹 AWP/AK-47/M4A1-S 第一人称动画 GLB（含紧致握姿、90° FOV 藏手 CF/CS 拍弹匣爆发换弹与 M4 真手拆装消音器）
 │   ├── blender_prep_slim_anims.py      # Slim Shooter Pack 纯骨架步枪动作与侧身切枪动作精选同步脚本
-│   └── import_starview_pbr_and_posters.py # 星见学园 7 套 CC0 PBR 贴图提取压缩、三姐妹海报/半身头像生成与 15 个材质批量同步脚本
+│   ├── import_starview_pbr_and_posters.py # 星见学园 7 套 CC0 PBR 贴图提取压缩与三姐妹海报/半身头像生成脚本
+│   ├── import_shinkai_sky_and_textures.py # 新海诚全景天空盒去水印无缝化 + 14 张手绘贴图边缘羽化/法线生成与 A/B 导视标牌裁切脚本
+│   ├── apply_shinkai_materials.py      # 星见学园 17 个手绘材质与 3 个高反光玻璃材质批量同步脚本
+│   ├── blender_decimate_props.py       # Blender 批量减面导出 7 套（8 个）校园 3D 道具 GLB 脚本
+│   └── upgrade_and_audit_starview.gd   # 星见学园场景资产总装（全景天空/去白柱/真 3D 道具替换/导视标牌）与全图空气墙自动体检脚本
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
 │   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + 全屏 CF 端游风「个人仓库」（左 55% 分类网格 + 右 45% 3D 联动预览）
-│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（复用 CC0 PBR 地砖/墙漆/瓷砖/波纹钢 + 电影浅景深 DOF Far + 动漫晴空蓝天白云 + SSAO + 远景高楼玻璃反光）
+│   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（新海诚全景天空盒 + 手绘 rooftop_tile/wall_white + 3D 贩卖机/长椅/栏杆外樱花树 + 电影浅景深 DOF Far + 远景高反光玻璃）
 │   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
-│   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（含 1195 个实体节点 + 三向地下通道 + 3 块可碎玻璃 + L型挑檐 + SSAO + ImpactFx）
+│   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（新海诚全景天空盒 + 14 张手绘材质 + 8 套 3D 校园道具 + 三向地下通道 + 3 块可碎玻璃 + 零幽灵空气墙）
 │   ├── world/StarviewAcademyPreview.tscn # 独立 F6 跑图预览器（含 1~7 瞬移 / 跳蹲 / G 键复原玻璃）
 │   ├── world/Dust2World.tscn           # 旧版 Dust2 测试地图场景（保留备用）
 │   ├── world/RangeWorld.tscn           # 蔚蓝档案风高对比战术靶场（深蓝灰防滑地坪+深午夜蓝背墙+十环靶+4枪实景武器桌+压枪墙+B键控台）

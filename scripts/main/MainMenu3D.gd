@@ -28,9 +28,15 @@ const MAX_PARALLAX_PITCH_DEG: float = 1.2   # 鼠标垂直轻移最大 ±1.2° �
 
 ## 官方 16:9 主视觉海报（校园公告牌贴图；资源缺失时自动降级为空白板面）
 const POSTER_PATH: String = "res://assets/decals/moe_strike_poster_16x9.png"
-## 复用星见学园已导入的真实 CC0 PBR 贴图与 Triplanar 风格化着色器（彻底告别纯色毛坯天台）
+## 复用星见学园新海诚手绘贴图与 Triplanar 风格化着色器（彻底告别纯色毛坯天台）
 const TRIPLANAR_PBR_SHADER_PATH: String = "res://scripts/world/starview/starview_toon_triplanar.gdshader"
+const SHINKAI_TEX_ROOT: String = "res://assets/maps/starview_academy/textures/shinkai/"
 const PBR_TEX_ROOT: String = "res://assets/maps/starview_academy/textures/pbr/"
+## 精致减面校园 3D 道具路径（贩卖机 / 长椅 / 栏杆外樱花树）
+const PROP_BENCH_PATH: String = "res://assets/maps/starview_academy/props/bench.glb"
+const PROP_VENDING_PATH: String = "res://assets/maps/starview_academy/props/vending_machine.glb"
+const PROP_SAKURA_A_PATH: String = "res://assets/maps/starview_academy/props/sakura_tree_a.glb"
+const PROP_SAKURA_B_PATH: String = "res://assets/maps/starview_academy/props/sakura_tree_b.glb"
 
 @onready var camera: Camera3D = $StageCamera
 @onready var rooftop_root: Node3D = $RooftopScene
@@ -199,17 +205,17 @@ func _on_skin_changed(weapon_id: String, _skin_id: String) -> void:
 # ==============================================================================
 
 func _build_campus_rooftop() -> void:
-	# 1. 天台石材防滑砖地坪（复用星见学园真实 CC0 paving_stones Triplanar + NormalGL + Roughness）
+	# 1. 天台地坪（接入新海诚手绘 rooftop_tile + 柔和法线 + Triplanar）
 	var floor_mi := MeshInstance3D.new()
 	var floor_plane := PlaneMesh.new()
 	floor_plane.size = Vector2(16.0, 14.0)
 	floor_mi.mesh = floor_plane
 	floor_mi.position = Vector3(0.0, 0.0, -1.2)
-	floor_mi.material_override = _make_pbr_triplanar_mat(
-		"paving_stones",
-		Color(0.84, 0.88, 0.93, 1.0),
-		Vector2(0.30, 0.30),
-		0.66, 0.42, 0.78, 0.0, 0.28, 0.96, 0.87,
+	floor_mi.material_override = _make_shinkai_triplanar_mat(
+		"rooftop_tile",
+		Color(0.95, 0.97, 1.0, 1.0),
+		Vector2(0.42, 0.42),
+		0.52, 0.42, 0.76, 0.0,
 		_make_rooftop_tile_texture()
 	)
 	rooftop_root.add_child(floor_mi)
@@ -231,20 +237,20 @@ func _build_campus_rooftop() -> void:
 	rooftop_root.add_child(pad)
 
 	var concrete_tex := _make_concrete_wall_texture()
-	# 女儿墙 / 围墙：复用真实 plaster_wall 建筑抹灰法线与粗糙度
-	var parapet_mat := _make_pbr_triplanar_mat(
-		"plaster_wall",
-		Color(0.84, 0.88, 0.93, 1.0),
+	# 女儿墙 / 围墙：接入新海诚手绘 wall_white 建筑白墙板
+	var parapet_mat := _make_shinkai_triplanar_mat(
+		"wall_white",
+		Color(0.95, 0.96, 0.98, 1.0),
 		Vector2(0.45, 0.45),
-		0.56, 0.60, 0.86, 0.0, 0.24, 0.74, 0.90,
+		0.45, 0.56, 0.84, 0.0,
 		concrete_tex
 	)
-	# 女儿墙压顶石板：复用真实 tiles_ceramic 瓷砖微凹凸
-	var coping_mat := _make_pbr_triplanar_mat(
-		"tiles_ceramic",
-		Color(0.88, 0.91, 0.96, 1.0),
+	# 女儿墙压顶石板：复用新海诚 rooftop_tile 细腻砖面
+	var coping_mat := _make_shinkai_triplanar_mat(
+		"rooftop_tile",
+		Color(0.88, 0.92, 0.98, 1.0),
 		Vector2(0.55, 0.55),
-		0.48, 0.40, 0.70, 0.0, 0.22, 0.68, 0.90
+		0.44, 0.38, 0.68, 0.0
 	)
 	var steel_mat := _make_metal_mat(Color(0.24, 0.32, 0.44, 1.0), 0.38, 0.52)
 	var mesh_fence_mat := StandardMaterial3D.new()
@@ -287,24 +293,24 @@ func _build_campus_rooftop() -> void:
 	annex.position = Vector3(2.85, 0.0, -4.15)
 	annex.rotation_degrees = Vector3(0.0, -24.0, 0.0)
 	rooftop_root.add_child(annex)
-	var annex_wall_mat := _make_pbr_triplanar_mat(
-		"plaster_wall",
-		Color(0.94, 0.95, 0.96, 1.0),
+	var annex_wall_mat := _make_shinkai_triplanar_mat(
+		"wall_white",
+		Color(0.99, 0.98, 0.96, 1.0),
 		Vector2(0.42, 0.42),
-		0.55, 0.62, 0.88, 0.0, 0.22, 0.74, 0.91,
+		0.45, 0.58, 0.86, 0.0,
 		concrete_tex
 	)
-	var trim_slate := _make_pbr_triplanar_mat(
-		"tiles_ceramic",
-		Color(0.42, 0.50, 0.62, 1.0),
+	var trim_slate := _make_shinkai_triplanar_mat(
+		"rooftop_tile",
+		Color(0.46, 0.56, 0.70, 1.0),
 		Vector2(0.60, 0.60),
-		0.52, 0.42, 0.72, 0.08, 0.24, 0.72, 0.88
+		0.48, 0.40, 0.70, 0.08
 	)
-	var corrugated_mat := _make_pbr_triplanar_mat(
-		"corrugated_steel",
-		Color(0.76, 0.82, 0.89, 1.0),
-		Vector2(0.95, 0.95),
-		0.68, 0.26, 0.54, 0.42, 0.24, 0.88, 0.86
+	var corrugated_mat := _make_shinkai_triplanar_mat(
+		"crate_metal",
+		Color(0.88, 0.93, 0.98, 1.0),
+		Vector2(0.75, 0.75),
+		0.62, 0.26, 0.54, 0.36
 	)
 	_add_box_to(annex, "AnnexBody", Vector3(0.0, 0.96, 0.0), Vector3(2.45, 1.92, 3.10), annex_wall_mat)
 	_add_box_to(annex, "AnnexBaseSkirt", Vector3(0.0, 0.12, 0.0), Vector3(2.52, 0.24, 3.18), trim_slate)
@@ -363,39 +369,43 @@ func _build_campus_rooftop() -> void:
 	tank_cap.material_override = trim_slate
 	annex.add_child(tank_cap)
 
-	# 4. 多层次远景教学楼群（玻璃窗微弱蓝天高光反射 + 真实墙漆法线 + 顶楼轮廓，彻底告别毛坯灰盒）
+	# 4. 多层次远景教学楼群（Godot 原生高反光玻璃窗实时反射新海诚天空盒 + 真实墙漆法线 + 顶楼轮廓）
 	var facade_tex := _make_building_facade_texture()
 	var facade_rough_tex := _make_building_window_roughness_texture()
-	var facade_norm_tex: Texture2D = load(PBR_TEX_ROOT + "plaster_wall_normal.jpg") if ResourceLoader.exists(PBR_TEX_ROOT + "plaster_wall_normal.jpg") else null
+	var facade_norm_tex: Texture2D = load(SHINKAI_TEX_ROOT + "wall_white_normal.jpg") if ResourceLoader.exists(SHINKAI_TEX_ROOT + "wall_white_normal.jpg") else null
 	var bldg_defs := [
-		{"pos": Vector3(-13.5, 1.2, -19.5), "sz": Vector3(6.8, 12.0, 4.2), "col": Color(0.84, 0.89, 0.96, 1.0), "uv": Vector3(3.0, 5.0, 1.0)},
-		{"pos": Vector3(-5.8,  2.4, -24.5), "sz": Vector3(7.4, 15.5, 4.5), "col": Color(0.80, 0.87, 0.95, 1.0), "uv": Vector3(3.5, 6.0, 1.0)},
-		{"pos": Vector3(1.6,   1.6, -29.5), "sz": Vector3(6.2, 13.5, 4.2), "col": Color(0.86, 0.91, 0.98, 1.0), "uv": Vector3(3.0, 5.5, 1.0)},
-		{"pos": Vector3(8.4,   2.8, -23.0), "sz": Vector3(6.6, 15.0, 4.4), "col": Color(0.79, 0.86, 0.95, 1.0), "uv": Vector3(3.2, 6.0, 1.0)},
-		{"pos": Vector3(14.5,  1.8, -20.5), "sz": Vector3(5.4, 11.5, 4.0), "col": Color(0.82, 0.88, 0.96, 1.0), "uv": Vector3(2.8, 4.5, 1.0)},
+		{"pos": Vector3(-13.5, 1.2, -19.5), "sz": Vector3(6.8, 12.0, 4.2), "col": Color(0.90, 0.93, 0.98, 1.0), "uv": Vector3(3.0, 5.0, 1.0)},
+		{"pos": Vector3(-5.8,  2.4, -24.5), "sz": Vector3(7.4, 15.5, 4.5), "col": Color(0.86, 0.91, 0.98, 1.0), "uv": Vector3(3.5, 6.0, 1.0)},
+		{"pos": Vector3(1.6,   1.6, -29.5), "sz": Vector3(6.2, 13.5, 4.2), "col": Color(0.92, 0.95, 1.0, 1.0), "uv": Vector3(3.0, 5.5, 1.0)},
+		{"pos": Vector3(8.4,   2.8, -23.0), "sz": Vector3(6.6, 15.0, 4.4), "col": Color(0.85, 0.90, 0.98, 1.0), "uv": Vector3(3.2, 6.0, 1.0)},
+		{"pos": Vector3(14.5,  1.8, -20.5), "sz": Vector3(5.4, 11.5, 4.0), "col": Color(0.88, 0.92, 0.98, 1.0), "uv": Vector3(2.8, 4.5, 1.0)},
 	]
 	for k in range(bldg_defs.size()):
 		var b: Dictionary = bldg_defs[k]
 		var b_pos: Vector3 = b["pos"]
 		var b_sz: Vector3 = b["sz"]
-		var b_mat := _make_tex_mat(facade_tex, b["col"], 0.82, b["uv"])
-		# 窗口区域低粗糙度 + 微弱蓝天高光反射，让远景高楼在柔和景深中透出精致城市感
+		var b_mat := _make_tex_mat(facade_tex, b["col"], 0.88, b["uv"])
+		# 窗口区域极低粗糙度（0.04）+ 高反光实时反射新海诚蓝天白云天空盒
 		b_mat.roughness_texture = facade_rough_tex
-		b_mat.metallic = 0.14
-		b_mat.metallic_specular = 0.65
+		b_mat.metallic = 0.56
+		b_mat.metallic_specular = 1.0
+		b_mat.clearcoat_enabled = true
+		b_mat.clearcoat = 0.65
+		b_mat.clearcoat_roughness = 0.05
 		if facade_norm_tex != null:
 			b_mat.normal_enabled = true
 			b_mat.normal_texture = facade_norm_tex
-			b_mat.normal_scale = 0.35
+			b_mat.normal_scale = 0.30
 		_add_box("SchoolBldg_%d" % k, b_pos, b_sz, b_mat)
 		# 教学楼顶女儿墙压顶与顶层机房轮廓，打破方盒子单调剪影
 		_add_box("SchoolCrown_%d" % k, b_pos + Vector3(0.0, b_sz.y * 0.5 + 0.25, 0.0), Vector3(b_sz.x + 0.25, 0.5, b_sz.z + 0.25), trim_slate)
 		_add_box("SchoolPenthouse_%d" % k, b_pos + Vector3(-b_sz.x * 0.22, b_sz.y * 0.5 + 1.15, 0.0), Vector3(b_sz.x * 0.36, 1.4, b_sz.z * 0.45), coping_mat)
 
-	# 5. 高辨识度校园道具（丰富色彩层次，全部避开中心人物与主构图）
+	# 5. 高辨识度真实 3D 校园道具（长椅 / 公告牌 / 贩卖机 / 栏杆外樱花树，全部避开中心人物与主构图）
 	_build_campus_bench()
 	_build_campus_notice_board()
 	_build_vending_machine()
+	_build_rooftop_sakura_trees()
 
 
 ## ==============================================================================
@@ -403,13 +413,16 @@ func _build_campus_rooftop() -> void:
 ## 全部布置在展示台外围（左侧护栏旁、左后方、右侧楼梯间旁），不遮挡中心人物
 ## ==============================================================================
 
-## 左侧护栏旁的「校园长椅」：木纹座板 + 深蓝钢架
+## 左侧护栏旁的「校园长椅」：优先加载减面后的真实 3D 木质长椅 GLB，缺失时回退方块版
 func _build_campus_bench() -> void:
 	var bench := Node3D.new()
 	bench.name = "CampusBench"
-	bench.position = Vector3(-1.95, 0.0, -1.05)
+	bench.position = Vector3(-1.68, 0.0, -1.25)
 	bench.rotation_degrees = Vector3(0.0, 24.0, 0.0)
 	rooftop_root.add_child(bench)
+
+	if _attach_glb_prop(bench, PROP_BENCH_PATH, "BenchModel", Vector3.ONE):
+		return
 
 	var wood_tex := _make_wood_texture()
 	var wood_main := _make_tex_mat(wood_tex, Color(0.76, 0.55, 0.38, 1.0), 0.72, Vector3(2.0, 1.0, 1.0))
@@ -478,13 +491,16 @@ func _build_campus_notice_board() -> void:
 		push_warning("[MainMenu3D] 官方海报资源缺失，公告牌仅显示空白板面：%s" % POSTER_PATH)
 
 
-## 右侧楼梯间旁的「蔚蓝档案风自动贩卖机」：天蓝白机身 + 亮青发光饮品窗 + 樱粉点缀条
+## 右侧楼梯间旁的「自动贩卖机」：优先加载减面后带发光玻璃橱窗的 3D 贩卖机 GLB，缺失时回退方块版
 func _build_vending_machine() -> void:
 	var vm := Node3D.new()
 	vm.name = "VendingMachine"
 	vm.position = Vector3(2.32, 0.0, -1.98)
 	vm.rotation_degrees = Vector3(0.0, -27.0, 0.0)
 	rooftop_root.add_child(vm)
+
+	if _attach_glb_prop(vm, PROP_VENDING_PATH, "VendingModel", Vector3.ONE):
+		return
 
 	var body_mat := _make_mat(Color(0.88, 0.93, 0.99, 1.0), 0.46)        # 天蓝白机身
 	var sky_trim := _make_mat(Color(0.30, 0.66, 0.92, 1.0), 0.40)        # 天蓝顶盖
@@ -542,6 +558,40 @@ func _build_vending_machine() -> void:
 	_add_box_to(vm, "BillSlot", Vector3(0.10, 1.68, 0.372), Vector3(0.20, 0.06, 0.03), dark)
 	for i in range(4):
 		_add_box_to(vm, "SideVent_%d" % i, Vector3(-0.478, 0.62 + float(i) * 0.14, 0.0), Vector3(0.02, 0.05, 0.56), dark)
+
+
+## 天台护栏外探出花冠的 3D 樱花树（营造新海诚夏日晴空天台的浪漫景深，严禁遮挡中心人物）
+func _build_rooftop_sakura_trees() -> void:
+	var left_tree := Node3D.new()
+	left_tree.name = "RooftopSakuraLeft"
+	left_tree.position = Vector3(-4.15, -2.55, -5.65)
+	left_tree.rotation_degrees = Vector3(0.0, 18.0, 0.0)
+	rooftop_root.add_child(left_tree)
+	_attach_glb_prop(left_tree, PROP_SAKURA_A_PATH, "SakuraLeftModel", Vector3.ONE * 1.15)
+
+	var right_tree := Node3D.new()
+	right_tree.name = "RooftopSakuraRight"
+	right_tree.position = Vector3(5.25, -2.35, -6.35)
+	right_tree.rotation_degrees = Vector3(0.0, -32.0, 0.0)
+	rooftop_root.add_child(right_tree)
+	_attach_glb_prop(right_tree, PROP_SAKURA_B_PATH, "SakuraRightModel", Vector3.ONE * 1.10)
+
+
+## 安全实例化轻量化 GLB 校园道具
+func _attach_glb_prop(parent: Node3D, res_path: String, node_name: String, scale_vec: Vector3) -> bool:
+	if not ResourceLoader.exists(res_path):
+		return false
+	var packed := load(res_path) as PackedScene
+	if packed == null:
+		return false
+	var inst := packed.instantiate()
+	if inst is Node3D:
+		(inst as Node3D).name = node_name
+		(inst as Node3D).scale = scale_vec
+		parent.add_child(inst)
+		return true
+	inst.queue_free()
+	return false
 
 
 ## 生成慢速柔和飘落的樱花花瓣粒子（带柔边缺口花瓣贴图，剔除硬边方块感）
@@ -670,9 +720,47 @@ func _make_building_window_roughness_texture() -> ImageTexture:
 			var gx: int = x % 32
 			var gy: int = y % 32
 			var is_win: bool = (gx >= 6 and gx <= 25 and gy >= 6 and gy <= 21)
-			var r_val: float = 0.10 if is_win else 0.86
+			var r_val: float = 0.04 if is_win else 0.88
 			img.set_pixel(x, y, Color(r_val, r_val, r_val, 1.0))
 	return ImageTexture.create_from_image(img)
+
+
+## 使用新海诚手绘贴图（rooftop_tile / wall_white / crate_metal）构建清爽 Triplanar PBR 材质
+func _make_shinkai_triplanar_mat(
+		stem: String,
+		tint: Color,
+		uv_scale: Vector2,
+		norm_strength: float,
+		rough_min: float,
+		rough_max: float,
+		metal: float = 0.0,
+		fallback_tex: Texture2D = null
+) -> Material:
+	var col_path: String = SHINKAI_TEX_ROOT + stem + "_color.jpg"
+	var norm_path: String = SHINKAI_TEX_ROOT + stem + "_normal.jpg"
+	var rough_path: String = SHINKAI_TEX_ROOT + stem + "_roughness.jpg"
+	if ResourceLoader.exists(TRIPLANAR_PBR_SHADER_PATH) and ResourceLoader.exists(col_path):
+		var smat := ShaderMaterial.new()
+		smat.shader = load(TRIPLANAR_PBR_SHADER_PATH) as Shader
+		smat.set_shader_parameter("albedo_texture", load(col_path))
+		if ResourceLoader.exists(norm_path):
+			smat.set_shader_parameter("normal_texture", load(norm_path))
+		if ResourceLoader.exists(rough_path):
+			smat.set_shader_parameter("roughness_texture", load(rough_path))
+		smat.set_shader_parameter("tint_color", tint)
+		smat.set_shader_parameter("albedo_gain", 0.96)
+		smat.set_shader_parameter("texture_saturation", 0.95)
+		smat.set_shader_parameter("detail_contrast", 1.0)
+		smat.set_shader_parameter("detail_midpoint", 0.50)
+		smat.set_shader_parameter("normal_strength", norm_strength)
+		smat.set_shader_parameter("roughness_min", rough_min)
+		smat.set_shader_parameter("roughness_max", rough_max)
+		smat.set_shader_parameter("metallic_value", metal)
+		smat.set_shader_parameter("specular_value", 0.48)
+		smat.set_shader_parameter("world_uv_scale", uv_scale)
+		smat.set_shader_parameter("use_mesh_uv", false)
+		return smat
+	return _make_pbr_triplanar_mat("paving_stones", tint, uv_scale, norm_strength, rough_min, rough_max, metal, 0.28, 0.82, 0.88, fallback_tex)
 
 
 ## 复用星见学园已导入的 CC0 PBR 贴图（paving_stones / plaster_wall / tiles_ceramic / corrugated_steel）

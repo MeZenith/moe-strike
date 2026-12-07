@@ -1,9 +1,9 @@
 [gd_resource type="ShaderMaterial" format=3]
 
 [ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_shader"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/travertine_light_color.jpg" id="2_color"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/travertine_light_normal.jpg" id="3_normal"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/travertine_light_roughness.jpg" id="4_rough"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/stone_planter_color.jpg" id="2_color"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/stone_planter_normal.jpg" id="3_normal"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/stone_planter_roughness.jpg" id="4_rough"]
 
 [resource]
 render_priority = 0
@@ -13,15 +13,16 @@ shader_parameter/normal_texture = ExtResource("3_normal")
 shader_parameter/roughness_texture = ExtResource("4_rough")
 shader_parameter/overlay_strength = 0.0
 shader_parameter/overlay_uv_scale = Vector2(0.25, 0.25)
-shader_parameter/tint_color = Color(0.94, 0.9, 0.83, 1)
-shader_parameter/albedo_gain = 0.94
-shader_parameter/texture_saturation = 0.38
-shader_parameter/detail_contrast = 0.92
-shader_parameter/detail_midpoint = 0.87
-shader_parameter/normal_strength = 0.65
-shader_parameter/roughness_min = 0.5
-shader_parameter/roughness_max = 0.82
+shader_parameter/glass_reflect_from_overlay = false
+shader_parameter/tint_color = Color(0.98, 0.97, 0.95, 1)
+shader_parameter/albedo_gain = 0.95
+shader_parameter/texture_saturation = 0.94
+shader_parameter/detail_contrast = 1.02
+shader_parameter/detail_midpoint = 0.5
+shader_parameter/normal_strength = 0.62
+shader_parameter/roughness_min = 0.56
+shader_parameter/roughness_max = 0.88
 shader_parameter/metallic_value = 0.0
-shader_parameter/specular_value = 0.42
-shader_parameter/world_uv_scale = Vector2(0.38, 0.38)
+shader_parameter/specular_value = 0.38
+shader_parameter/world_uv_scale = Vector2(0.42, 0.42)
 shader_parameter/use_mesh_uv = false

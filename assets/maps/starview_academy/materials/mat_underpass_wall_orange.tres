@@ -1,10 +1,9 @@
 [gd_resource type="ShaderMaterial" format=3]
 
 [ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_shader"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/tiles_ceramic_color.jpg" id="2_color"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/tiles_ceramic_normal.jpg" id="3_normal"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/pbr/tiles_ceramic_roughness.jpg" id="4_rough"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/underpass_wall_orange.png" id="5_overlay"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/wall_underpass_orange_color.jpg" id="2_color"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/wall_underpass_orange_normal.jpg" id="3_normal"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/wall_underpass_orange_roughness.jpg" id="4_rough"]
 
 [resource]
 render_priority = 0
@@ -12,18 +11,18 @@ shader = ExtResource("1_shader")
 shader_parameter/albedo_texture = ExtResource("2_color")
 shader_parameter/normal_texture = ExtResource("3_normal")
 shader_parameter/roughness_texture = ExtResource("4_rough")
-shader_parameter/detail_overlay_texture = ExtResource("5_overlay")
-shader_parameter/overlay_strength = 0.42
-shader_parameter/overlay_uv_scale = Vector2(0.32, 0.32)
-shader_parameter/tint_color = Color(0.99, 0.97, 0.94, 1)
-shader_parameter/albedo_gain = 0.94
-shader_parameter/texture_saturation = 0.28
-shader_parameter/detail_contrast = 0.82
-shader_parameter/detail_midpoint = 0.89
-shader_parameter/normal_strength = 0.65
+shader_parameter/overlay_strength = 0.0
+shader_parameter/overlay_uv_scale = Vector2(0.25, 0.25)
+shader_parameter/glass_reflect_from_overlay = false
+shader_parameter/tint_color = Color(1.0, 0.97, 0.94, 1)
+shader_parameter/albedo_gain = 0.96
+shader_parameter/texture_saturation = 0.98
+shader_parameter/detail_contrast = 1.02
+shader_parameter/detail_midpoint = 0.5
+shader_parameter/normal_strength = 0.58
 shader_parameter/roughness_min = 0.26
-shader_parameter/roughness_max = 0.54
+shader_parameter/roughness_max = 0.56
 shader_parameter/metallic_value = 0.0
-shader_parameter/specular_value = 0.54
-shader_parameter/world_uv_scale = Vector2(0.4, 0.4)
+shader_parameter/specular_value = 0.56
+shader_parameter/world_uv_scale = Vector2(0.38, 0.38)
 shader_parameter/use_mesh_uv = false

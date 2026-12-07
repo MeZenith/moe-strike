@@ -336,9 +336,9 @@ func _build_second_floor_corridor(root: Node3D) -> void:
 	c.name = "SecondFloorGlassCorridor"
 	root.add_child(c)
 
-	# 二楼连廊主楼板 + 衔接 A 包点桥面 + 南端过渡平台（全零重叠）
-	_add_floor(c, "AShortDeckMain", 4.4, 9.8, -22.5, -0.5, 2.80, 0.40, "floor_plaza")
-	_add_floor(c, "AShortToASiteBridge", 9.8, 15.5, -23.5, -17.5, 2.80, 0.40, "floor_plaza")
+	# 二楼连廊主楼板 + 衔接 A 包点桥面（接入新海诚暖木地板 floor_wood）+ 南端过渡平台（全零重叠）
+	_add_floor(c, "AShortDeckMain", 4.4, 9.8, -22.5, -0.5, 2.80, 0.40, "floor_wood")
+	_add_floor(c, "AShortToASiteBridge", 9.8, 15.5, -23.5, -17.5, 2.80, 0.40, "floor_wood")
 	_add_wedge_ramp_z(c, "AShortSouthStepRamp", 4.4, 9.8, -0.5, 0.5, 2.80, 2.40, 0.36, "floor_ramp")
 	_add_floor(c, "AShortSouthLanding", 4.4, 9.8, 0.5, 4.2, 2.40, 0.36, "floor_plaza")
 	_add_floor(c, "AShortStairTopPad", 4.4, 9.8, 4.2, 8.4, 2.40, 0.36, "floor_plaza")
@@ -542,7 +542,7 @@ func _build_campus_props(root: Node3D, is_headless: bool) -> void:
 		props.build_rooftop_tower(p, Vector3(17.5, 9.56, -8.0))
 		props.build_festive_banners(p, Vector3(-6.2, 5.8, 4.0), Vector3(4.2, 5.8, 1.0), 8)
 		props.build_festive_banners(p, Vector3(23.6, 5.8, 2.5), Vector3(34.6, 5.8, -2.5), 9)
-		props.build_distant_city_skyline(p)
+		# 已全面接入新海诚全景天空盒，不再生成外围纯白大柱子（SkylineTower），保持干净通透天际线
 
 
 # ============================================================================
