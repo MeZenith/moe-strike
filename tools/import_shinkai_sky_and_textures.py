@@ -72,52 +72,73 @@ def ensure_archives() -> tuple[str, str]:
 
 
 def build_seamless_sky_panorama(sky_path: str, out_path: str) -> None:
-    """裁掉右下角水印并合成 4096x2048 无缝 2:1 等距柱状投影全景天空图"""
+    """
+    裁掉右下角水印并合成 4096x2048 无缝 2:1 等距柱状投影全景天空图。
+    关键原则：严禁水平镜像拼接（彻底杜绝巨型积雨云被切在中缝形成诡异对称“蝴蝶云”）；
+    提取原图最纯净无云区（x=320..520）的垂直蓝天色带作为 360° 闭环底板，
+    将完整不对称的新海诚主云景以宽幅余弦羽化柔顺融入纯蓝天穹，使拼接缝完全落在纯蓝无云区！
+    """
     img = Image.open(sky_path).convert("RGB")
     w, h = img.size
     print(f"[天空] 原图尺寸: {w}x{h}")
 
-    # 1. 裁掉右侧 6% 与底部 8%，彻底去除右下角 Gemini 四角星小水印
+    # 1. 裁掉右侧 6% 与底部 8%，彻底去除右下角水印
     crop_w = int(w * 0.94)
     crop_h = int(h * 0.92)
     cropped = img.crop((0, 0, crop_w, crop_h))
 
-    # 2. 拉伸至半圈 2048x940，与水平镜像拼接成 4096x940 的 360° 水平无缝天空带
-    half_w = 2048
+    out_w, out_h = 4096, 2048
     band_h = 940
-    left_half = cropped.resize((half_w, band_h), Image.Resampling.LANCZOS)
-    right_half = left_half.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
 
-    arr_l = np.asarray(left_half, dtype=np.float32)
-    arr_r = np.asarray(right_half, dtype=np.float32)
-    pano_band = np.concatenate([arr_l, arr_r], axis=1)  # 4096 x 940 x 3
+    # 2. 不做任何镜像翻转！将原图缩放到主云景宽度 3040px，剩余 1056px 为纯蓝无云晴空闭环区
+    cloud_w = 3040
+    cloud_img = cropped.resize((cloud_w, band_h), Image.Resampling.LANCZOS)
+    cloud_arr = np.asarray(cloud_img, dtype=np.float32)
 
-    # 在 x=2048 中缝与 x=0/4096 外缝做轻度 48px 水平模糊过渡，完全消除镜像尖折感
-    def smooth_seam_x(arr: np.ndarray, center_x: int, radius: int = 44) -> np.ndarray:
-        out = arr.copy()
-        pw = arr.shape[1]
-        for dx in range(-radius, radius + 1):
-            t = 0.5 * (1.0 + np.cos(np.pi * abs(dx) / radius))  # 中缝处为 1，边缘为 0
-            x = (center_x + dx) % pw
-            # 用镜像对称窗口局部加权平滑
-            span = max(3, int(20 * t))
-            idxs = [(x + k) % pw for k in range(-span, span + 1, 2)]
-            avg = np.mean(arr[:, idxs, :], axis=1)
-            out[:, x, :] = arr[:, x, :] * (1.0 - 0.55 * t) + avg * (0.55 * t)
-        return out
+    # 3. 从原图最纯净无云列区间（原图 x=320..520 -> 缩放后约 325..530）提取垂直新海诚蓝天渐变剖面
+    pure_slice = cloud_arr[:, 325:530, :]
+    pure_profile = np.mean(pure_slice, axis=1)  # shape: (band_h, 3)
+    # 沿垂直方向做轻度窗口平滑，消除微弱纹理噪点，保持澄澈通透的晴空纵深
+    k_rad = 12
+    padded = np.pad(pure_profile, ((k_rad, k_rad), (0, 0)), mode="edge")
+    pure_smooth = np.zeros_like(pure_profile)
+    for y in range(band_h):
+        pure_smooth[y] = np.mean(padded[y : y + 2 * k_rad + 1], axis=0)
 
-    pano_band = smooth_seam_x(pano_band, half_w, radius=48)
-    pano_band = smooth_seam_x(pano_band, 0, radius=48)
+    # 4. 以纯蓝晴空剖面铺满 4096x940 的 360° 水平底板（首尾 100% 一致，天然零接缝）
+    pano_band = np.repeat(pure_smooth[:, np.newaxis, :], out_w, axis=1)
 
-    # 3. 合成 4096x2048 等距柱状投影全景画布
+    # 5. 将完整不对称的新海诚云景柔顺融合进纯蓝底板（左侧本身偏蓝用 280px 羽化，右侧大云端用 580px 超宽柔化淡入蓝天）
+    feather_l = 280
+    feather_r = 580
+    alpha = np.ones((cloud_w,), dtype=np.float32)
+    for x in range(feather_l):
+        t = x / float(feather_l)
+        alpha[x] = 0.5 - 0.5 * np.cos(np.pi * t)
+    for x in range(feather_r):
+        t = x / float(feather_r)
+        # 靠近右边缘时用更柔和的平方余弦，让大积雨云边缘像被高空风自然吹散进晴空
+        w_r = 0.5 - 0.5 * np.cos(np.pi * t)
+        alpha[cloud_w - 1 - x] = w_r * w_r
+
+    # 为避免边缘云彩在半透明处发灰，只把云景与纯蓝天按 alpha 线性混色
+    start_x = 520  # 使拼接缝 x=0/4096 稳稳处于纯蓝无云区正中（前后各留 >500px 纯净蓝天）
+    alpha_3d = alpha[np.newaxis, :, np.newaxis]
+    pano_band[:, start_x : start_x + cloud_w, :] = (
+        pano_band[:, start_x : start_x + cloud_w, :] * (1.0 - alpha_3d)
+        + cloud_arr * alpha_3d
+    )
+
+    # 6. 精确相位对齐：Godot PanoramaSkyMaterial 中 u≈0.25(x≈1024) 面向 -Z（校门与大厅主视角），
+    #    左滚 420px 让壮观不对称的夏日积雨云群正好落入主视角天际，纯蓝无缝区留在背后高空
+    pano_band = np.roll(pano_band, shift=-420, axis=1)
+
+    # 7. 合成 4096x2048 等距柱状投影全景画布
     #    y = 0..1024 为上半球天空（0 = 天顶 +90°, 1024 = 地平线 0°）
     #    y = 1024..2048 为下半球（地平线过渡到明亮动漫晴空反光地面色，保证玻璃与 PBR 环境反射清透）
-    out_w, out_h = 4096, 2048
     canvas = np.zeros((out_h, out_w, 3), dtype=np.float32)
 
-    # 从天空带顶部采样平均深海蓝，底部采样平均地平线亮蓝白
-    zenith_col = np.mean(pano_band[:30, :, :], axis=(0, 1))
-    # 轻微加深天顶澄澈蓝，呈现新海诚标志高空纵深感
+    zenith_col = np.mean(pure_smooth[:28, :], axis=0)
     zenith_deep = np.clip(zenith_col * np.array([0.62, 0.78, 1.04]), 0.0, 255.0)
     horizon_row = np.mean(pano_band[-24:, :, :], axis=0)  # shape (4096, 3)
     horizon_avg = np.mean(horizon_row, axis=0)
@@ -126,16 +147,14 @@ def build_seamless_sky_panorama(sky_path: str, out_path: str) -> None:
     top_start = 110
     canvas[top_start : top_start + band_h, :, :] = pano_band
 
-    # 填充天顶区域 y = 0 .. top_start + 150（平滑过渡消除球极旋涡）
+    # 填充天顶区域 y = 0 .. top_start + 170（平滑过渡消除球极旋涡）
     zenith_blend_end = top_start + 170
     for y in range(zenith_blend_end):
         if y < top_start:
-            # 纯天顶到云带顶部边界的垂直渐变
             t = y / max(1, top_start)
             col = zenith_deep * (1.0 - t) + zenith_col * t
             canvas[y, :, :] = col
         else:
-            # 在 top_start..zenith_blend_end 内平滑混入真实天空带，避免极点接缝
             t = (y - top_start) / float(zenith_blend_end - top_start)
             w_band = 0.5 - 0.5 * np.cos(np.pi * t)
             row_col = zenith_col * (1.0 - w_band) + canvas[y, :, :] * w_band
@@ -147,14 +166,12 @@ def build_seamless_sky_panorama(sky_path: str, out_path: str) -> None:
     ground_nadir = np.array([112.0, 136.0, 166.0], dtype=np.float32)
     for y in range(lower_start, out_h):
         if y < top_start + band_h:
-            # 40px 柔化过渡到地平线亮雾
             t = (y - lower_start) / 40.0
             w_mix = 0.5 - 0.5 * np.cos(np.pi * t)
             h_tint = horizon_row * 0.65 + np.clip(horizon_avg * 1.05, 0, 255) * 0.35
             canvas[y, :, :] = canvas[y, :, :] * (1.0 - w_mix) + h_tint * w_mix
         else:
             t = (y - (top_start + band_h)) / float(out_h - (top_start + band_h))
-            # 先快速过渡到清爽蓝灰，再缓缓变深
             t1 = min(1.0, t * 3.0)
             w1 = 0.5 - 0.5 * np.cos(np.pi * t1)
             h_tint = horizon_row * 0.65 + np.clip(horizon_avg * 1.05, 0, 255) * 0.35
@@ -166,7 +183,7 @@ def build_seamless_sky_panorama(sky_path: str, out_path: str) -> None:
     out_img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), mode="RGB")
     out_img.save(out_path, format="JPEG", quality=92, subsampling=0, optimize=True)
     kb = os.path.getsize(out_path) / 1024.0
-    print(f"[天空] 已生成无缝 2:1 全景天空盒 -> {out_path} ({out_w}x{out_h}, {kb:.1f} KB)")
+    print(f"[天空] 已生成无对称云 2:1 全景天空盒 -> {out_path} ({out_w}x{out_h}, {kb:.1f} KB)")
 
 
 def feather_seamless_edges(arr: np.ndarray, margin_ratio: float = 0.055, horizontal_only: bool = False) -> np.ndarray:

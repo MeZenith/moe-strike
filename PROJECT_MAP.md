@@ -69,10 +69,11 @@ res://
 │   ├── blender_build_fp_rifle_anims.py # Blender 基于 FP_AWP_Anim.blend 批产三姐妹 AWP/AK-47/M4A1-S 第一人称动画 GLB（含紧致握姿、90° FOV 藏手 CF/CS 拍弹匣爆发换弹与 M4 真手拆装消音器）
 │   ├── blender_prep_slim_anims.py      # Slim Shooter Pack 纯骨架步枪动作与侧身切枪动作精选同步脚本
 │   ├── import_starview_pbr_and_posters.py # 星见学园 7 套 CC0 PBR 贴图提取压缩与三姐妹海报/半身头像生成脚本
-│   ├── import_shinkai_sky_and_textures.py # 新海诚全景天空盒去水印无缝化 + 14 张手绘贴图边缘羽化/法线生成与 A/B 导视标牌裁切脚本
+│   ├── import_shinkai_sky_and_textures.py # 新海诚全景天空盒去水印无对称纯蓝闭环合成 + 14 张手绘贴图边缘羽化/法线生成与 A/B 导视标牌裁切脚本
 │   ├── apply_shinkai_materials.py      # 星见学园 17 个手绘材质与 3 个高反光玻璃材质批量同步脚本
-│   ├── blender_decimate_props.py       # Blender 批量减面导出 7 套（8 个）校园 3D 道具 GLB 脚本
-│   └── upgrade_and_audit_starview.gd   # 星见学园场景资产总装（全景天空/去白柱/真 3D 道具替换/导视标牌）与全图空气墙自动体检脚本
+│   ├── blender_decimate_props.py       # Blender 批量减面导出校园 3D 道具 GLB 脚本（含高大樱花树切泥底处理）
+│   ├── blender_build_vending_machine.py # Blender 精准硬表面二次元自动贩卖机建模脚本（倒角/锐利透明玻璃橱窗/18瓶发光饮料/LED面板，~3.3k面 2 Draw Call）
+│   └── upgrade_and_audit_starview.gd   # 星见学园场景资产总装（全景天空/去白柱/真 3D 道具替换/高大樱花树+飘樱粒子/导视标牌）与全图空气墙自动体检脚本
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
@@ -94,13 +95,13 @@ res://
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算、计分板、击杀播报、3秒重生调度
     ├── player/
     │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳算法
-    │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/星型同步 + BOT驱动
+    │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/物理帧动态追踪骨骼受击盒/星型同步 + BOT驱动
     │   ├── BotAI.gd                    # 服务端权威通用型 BOT AI（墙体防挤保护、0.6s 卡死脱困绕障、0.42~0.72s 反应延迟与 3~5 发短点射、BFS 巡逻）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并切分 AWP/AK/M4 待机/拉栓/换弹/M4消音器拆装动画）
     │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + 轻落地金属声）
     │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
-    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、大厅双手0mm闭环Low-Ready实心握枪站姿、局内 Slim 挺拔动作/防驼背蹲姿融合/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
+    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与实时骨骼坐标查询、大厅双手0mm闭环Low-Ready实心握枪站姿、局内 Slim 挺拔动作/防驼背蹲姿融合/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与悬链线彩旗光影 / Materials / Props / BreakableGlassPane / PreviewPlayer / 天空与三平面三渲二着色器）
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图

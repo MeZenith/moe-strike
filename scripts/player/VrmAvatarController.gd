@@ -76,6 +76,11 @@ var _weapon_bone_attach: BoneAttachment3D = null
 var _weapon_mount: Node3D = null
 var _held_weapon_node: Node3D = null
 var _held_weapon_id: String = ""
+## 受击盒动态追踪与根骨水平锁定的缓存骨骼索引（重建角色时刷新，避免每帧查表）
+var _hip_bone_idx: int = -1
+var _chest_bone_idx: int = -1
+var _head_bone_idx: int = -1
+var _hip_parent_idx: int = -1
 var _is_cc_base: bool = false   # 当前角色是否使用 AccuRIG CC_Base_* 101 骨（含 5 指骨骼）
 var _is_showcase: bool = false # 是否处于大厅/仓库看板展示模式（使用挺拔轻松斜端低持枪站姿，绝不影响局内战斗姿态）
 var _showcase_rhand_model_xf: Transform3D = Transform3D.IDENTITY
@@ -236,6 +241,8 @@ func _ensure_pivot() -> void:
 func _process(delta: float) -> void:
 	if _override_timer > 0.0:
 		_override_timer = maxf(0.0, _override_timer - delta)
+	# 局内每帧末尾强制锁定根骨骼水平 XZ=0，杜绝任何动作或混播把角色视觉模型带离逻辑原点
+	lock_hip_xz_runtime()
 
 
 ## 初始化角色外观与动画库（is_showcase=true 时用于 3D 主界面看板，不挂局内战术袖标；全局已移除头顶光环）
@@ -257,6 +264,10 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 		_weapon_bone_attach = null
 		_weapon_mount = null
 		_held_weapon_node = null
+		_hip_bone_idx = -1
+		_chest_bone_idx = -1
+		_head_bone_idx = -1
+		_hip_parent_idx = -1
 
 	# 1. 优先尝试加载外置自定义皮肤（user://characters/blue.vrm 或 red.vrm），其次内置红蓝 VRM
 	var custom_path: String = "user://characters/blue.vrm" if team == NetworkManager.TEAM_BLUE else "user://characters/red.vrm"
@@ -302,6 +313,7 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 	if not skels.is_empty():
 		_skeleton = skels[0] as Skeleton3D
 		_is_cc_base = _skeleton.find_bone("CC_Base_R_Hand") >= 0
+		_cache_hitbox_bone_indices(_skeleton)
 		if _is_showcase:
 			_setup_showcase_low_ready_anim(_skeleton)
 		elif enable_mixamo:
@@ -313,6 +325,7 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 			_setup_tactical_armbands(_skeleton, team)
 		if not _held_weapon_id.is_empty():
 			equip_third_person_weapon(_held_weapon_id)
+		lock_hip_xz_runtime()
 
 	# 5. 若此前已指定敌我高亮模式，模型重建后自动重新挂载边缘光
 	if not _is_showcase and not _is_local and _rim_mode != "none":
@@ -1034,6 +1047,8 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 
 	_anim_player = AnimationPlayer.new()
 	_anim_player.name = "MixamoAnimPlayer"
+	# 局内角色动画与物理帧严格同步，确保移动中 BOT/远端玩家的骨骼与受击盒判定零帧差
+	_anim_player.callback_mode_process = AnimationPlayer.ANIMATION_CALLBACK_MODE_PROCESS_PHYSICS
 	_avatar_root.add_child(_anim_player)
 
 	var skel_rel_path: NodePath = _avatar_root.get_path_to(skel)
@@ -1217,22 +1232,27 @@ func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath
 				local_q = (g_v_par_inv * d_m * g_v_self).normalized()
 			dst.track_insert_key(nt, kt, local_q)
 
-	# 3. 注入 Hips 位置轨（按真实身高比缩放垂直起伏，原地动作锁死 XZ 防止脚滑漂移）
+	# 3. 注入 Hips 位置轨：在骨架模型空间（恒为 Y-up）计算并锁死水平 XZ=0，再经父骨全局 Rest 逆变换转回 Hips 局部空间
+	#    彻底根治 AccuRIG（父骨 RL_BoneRoot 绕 X 旋 -90°、局部 Z 才是高度）把垂直 Y 误写入局部 Y 导致人物漂移 ~0.9m 的致命 Bug！
 	if hips_pos_track >= 0 and dst_hips_idx >= 0:
 		var hips_bone_name: String = skel.get_bone_name(dst_hips_idx)
 		var nt_p: int = dst.add_track(Animation.TYPE_POSITION_3D)
 		dst.track_set_path(nt_p, NodePath("%s:%s" % [skel_prefix, hips_bone_name]))
 		dst.track_set_interpolation_type(nt_p, src.track_get_interpolation_type(hips_pos_track))
+		var hips_parent_idx: int = skel.get_bone_parent(dst_hips_idx)
+		var par_grest_inv: Transform3D = skel.get_bone_global_rest(hips_parent_idx).affine_inverse() if hips_parent_idx >= 0 else Transform3D.IDENTITY
 		var lock_xz: bool = not anim_name.begins_with("death") and anim_name != "ultra_flying_kick"
 		for k in range(src.track_get_key_count(hips_pos_track)):
 			var kt: float = src.track_get_key_time(hips_pos_track, k)
 			var raw_pos: Vector3 = src.track_get_key_value(hips_pos_track, k)
-			var scaled_pos := Vector3(
-				dst_hips_rest_pos.x if lock_xz else raw_pos.x * hips_scale,
+			# 模型空间（Y-up）：常规战斗/移动/蹲姿强制归零水平 XZ，仅保留按身高比例缩放的垂直起伏
+			var model_pos := Vector3(
+				0.0 if lock_xz else raw_pos.x * hips_scale,
 				raw_pos.y * hips_scale,
-				dst_hips_rest_pos.z if lock_xz else raw_pos.z * hips_scale
+				0.0 if lock_xz else raw_pos.z * hips_scale
 			)
-			dst.track_insert_key(nt_p, kt, scaled_pos)
+			var local_pos: Vector3 = par_grest_inv * model_pos
+			dst.track_insert_key(nt_p, kt, local_pos)
 
 	# 4. 叠加程序化 5 指握枪姿态（右手紧握枪把 + 食指微搭扳机，左手自然弯曲托护木）
 	if use_grip_fingers:
@@ -1383,8 +1403,12 @@ func _build_crouch_idle_from_walk(crouch_walk: Animation, skel: Skeleton3D, _ske
 			dst.rotation_track_insert_key(nt, cycle_len, q0)
 		else:
 			var p0: Vector3 = crouch_walk.position_track_interpolate(t, 0.0)
+			# 将微小的 4mm 垂直呼吸起伏按父骨逆变换映射到 Hips 局部轴，兼容 Y-up 与 Z-up（CC_Base）骨架
+			var hips_i: int = _find_alias_bone(skel, "hips")
+			var hips_p_i: int = skel.get_bone_parent(hips_i) if hips_i >= 0 else -1
+			var up_local: Vector3 = (skel.get_bone_global_rest(hips_p_i).basis.inverse() * Vector3(0.0, 0.004, 0.0)) if hips_p_i >= 0 else Vector3(0.0, 0.004, 0.0)
 			dst.position_track_insert_key(nt, 0.0, p0)
-			dst.position_track_insert_key(nt, cycle_len * 0.5, p0 + Vector3(0.0, 0.004, 0.0))
+			dst.position_track_insert_key(nt, cycle_len * 0.5, p0 + up_local)
 			dst.position_track_insert_key(nt, cycle_len, p0)
 	return dst
 
@@ -1738,3 +1762,86 @@ func set_third_person_debug_mode(enabled: bool, weapon_id: String = "") -> void:
 	elif _is_local and _held_weapon_node != null and is_instance_valid(_held_weapon_node):
 		_held_weapon_node.queue_free()
 		_held_weapon_node = null
+
+
+## 缓存根骨（CC_Base_Hip）、胸骨（CC_Base_Spine02）与头骨（CC_Base_Head）索引，供物理帧高速查询
+func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
+	if skel == null:
+		_hip_bone_idx = -1
+		_chest_bone_idx = -1
+		_head_bone_idx = -1
+		_hip_parent_idx = -1
+		return
+	_hip_bone_idx = skel.find_bone("CC_Base_Hip")
+	if _hip_bone_idx < 0:
+		_hip_bone_idx = _find_alias_bone(skel, "hips")
+	_hip_parent_idx = skel.get_bone_parent(_hip_bone_idx) if _hip_bone_idx >= 0 else -1
+
+	_chest_bone_idx = skel.find_bone("CC_Base_Spine02")
+	if _chest_bone_idx < 0:
+		_chest_bone_idx = _find_alias_bone(skel, "spine2")
+	if _chest_bone_idx < 0:
+		_chest_bone_idx = _find_alias_bone(skel, "spine1")
+
+	_head_bone_idx = skel.find_bone("CC_Base_Head")
+	if _head_bone_idx < 0:
+		_head_bone_idx = _find_alias_bone(skel, "head")
+
+
+## 运行时强制锁定根骨骼（CC_Base_Hip / Hips）在玩家局部坐标系中的水平 XZ 偏移为 0，仅保留垂直 Y 起伏
+## 无论动画切换、混播还是新导入 FBX，角色躯干轴线始终精准居中在玩家逻辑坐标轴上
+func lock_hip_xz_runtime() -> void:
+	if _is_showcase or _is_dead or _current_anim == "ultra_flying_kick":
+		return
+	if _skeleton == null or not is_instance_valid(_skeleton) or _hip_bone_idx < 0:
+		return
+	if not is_inside_tree() or not _skeleton.is_inside_tree():
+		return
+
+	# 将根骨当前位置转换到 VrmAvatar（即 Player）局部空间（恒为 Y-up）
+	var skel_to_avatar: Transform3D = global_transform.affine_inverse() * _skeleton.global_transform
+	var hip_in_skel: Vector3 = _skeleton.get_bone_global_pose(_hip_bone_idx).origin
+	var hip_in_avatar: Vector3 = skel_to_avatar * hip_in_skel
+	if absf(hip_in_avatar.x) <= 0.0005 and absf(hip_in_avatar.z) <= 0.0005:
+		return
+
+	# 仅归零水平 XZ，完整保留垂直 Y 高度（含站立呼吸、奔跑起伏与下蹲降高）
+	var clamped_in_avatar := Vector3(0.0, hip_in_avatar.y, 0.0)
+	var clamped_in_skel: Vector3 = skel_to_avatar.affine_inverse() * clamped_in_avatar
+	var local_hip_pos: Vector3 = clamped_in_skel
+	if _hip_parent_idx >= 0:
+		local_hip_pos = _skeleton.get_bone_global_pose(_hip_parent_idx).affine_inverse() * clamped_in_skel
+	_skeleton.set_bone_pose_position(_hip_bone_idx, local_hip_pos)
+
+
+## 查询角色真实骨骼对应的头/胸/下肢世界坐标，供 PlayerController 物理帧动态追踪受击盒
+## 无骨架或未就绪时返回 {"valid": false}，由调用方安全回退默认站/蹲受击盒坐标
+func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
+	if _skeleton == null or not is_instance_valid(_skeleton) or not _skeleton.is_inside_tree():
+		return {"valid": false}
+	if _head_bone_idx < 0 or _chest_bone_idx < 0 or _hip_bone_idx < 0:
+		return {"valid": false}
+
+	# 读取前先锁死根骨水平 XZ，确保视觉骨架与受击盒世界坐标 100% 同步
+	lock_hip_xz_runtime()
+
+	var skel_xf: Transform3D = _skeleton.global_transform
+	var hip_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_hip_bone_idx).origin
+	var spine2_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_chest_bone_idx).origin
+	var head_base_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_head_bone_idx).origin
+
+	# CC_Base_Head 骨根位于颈顶与后脑交界，沿世界 Y 上移 0.08m 精准落到头颅几何中心（配合 r=0.19m 球盒全包裹头部）
+	var head_world: Vector3 = head_base_world + Vector3(0.0, 0.08, 0.0)
+	# 胸腹受击盒（高 0.62m）：XZ 紧跟 CC_Base_Spine02，高度取骨盆到上胸 76% 处以无缝衔接腰腹与头颈
+	var chest_world := Vector3(spine2_world.x, lerpf(hip_world.y, spine2_world.y, 0.76), spine2_world.z)
+	# 下肢受击盒（高 0.72m）：XZ 紧跟 CC_Base_Hip，高度自动随脚底到骨盆中点缩放（下蹲时自然下沉不穿地）
+	var limb_y: float = clampf(lerpf(feet_world_y, hip_world.y, 0.46), feet_world_y + 0.24, hip_world.y - 0.10)
+	var limb_world := Vector3(hip_world.x, limb_y, hip_world.z)
+
+	return {
+		"valid": true,
+		"head": head_world,
+		"chest": chest_world,
+		"limb": limb_world,
+		"hip": hip_world,
+	}

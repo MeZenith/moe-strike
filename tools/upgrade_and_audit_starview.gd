@@ -317,20 +317,78 @@ func _replace_sakura_tree(scene_root: Node3D, tree_node: Node3D, sc_tree: Packed
 		tree_node.remove_child(c)
 		c.free()
 
-	# 树干碰撞稍微收窄半径到 0.22m 高度 2.8m，确保贴合新树干不卡人
+	# 树干碰撞稍微收窄半径到 0.24m 高度 3.2m，确保贴合高大树干且不卡身位
 	if trunk_col_body != null:
 		trunk_col_body.name = "Trunk_Col"
 		for sub in trunk_col_body.get_children():
 			if sub is CollisionShape3D and sub.shape is CylinderShape3D:
 				var cs := (sub.shape as CylinderShape3D).duplicate() as CylinderShape3D
-				cs.radius = 0.22
-				cs.height = 2.8
+				cs.radius = 0.24
+				cs.height = 3.2
 				sub.shape = cs
-				sub.position = Vector3(0.0, 1.75, 0.0)
+				sub.position = Vector3(0.0, 1.90, 0.0)
 
-	# 树根微沉进树池草面 Y=0.20m、缩至 0.88，使树底土坡干净嵌入石材树池零悬边
+	# 抵消父节点历史缩放，统一放大至真实世界净高 ~5.1m~5.45m（高过一层教学楼屋檐更有校园大树气势）
+	# 同时将树根下沉至 Y=-0.06m 深埋入石材树池（草面 Y=0.37m）内部，彻底隐藏泥巴底座
+	var parent_s: float = maxf(0.25, tree_node.scale.y)
+	var base_glb_h: float = 5.45 if (idx % 2 == 0) else 5.15
+	var desired_world_h: float = 5.38 if (idx % 2 == 0) else 5.05
+	var model_scale: float = desired_world_h / (base_glb_h * parent_s)
 	var yaw := float(idx * 67 % 360)
-	_instantiate_prop(scene_root, tree_node, sc_tree, "SakuraTreeModel", Vector3(0.0, 0.20, 0.0), Vector3(0.0, yaw, 0.0), Vector3.ONE * 0.88)
+	_instantiate_prop(scene_root, tree_node, sc_tree, "SakuraTreeModel", Vector3(0.0, -0.06, 0.0), Vector3(0.0, yaw, 0.0), Vector3.ONE * model_scale)
+
+	# 在樱花树冠下挂载轻盈飘落樱花粒子（低粒子数、零卡顿、新海诚春日氛围）
+	_attach_sakura_petals_particles(scene_root, tree_node, parent_s)
+
+
+func _attach_sakura_petals_particles(scene_root: Node3D, tree_node: Node3D, parent_s: float) -> void:
+	var old_fx := tree_node.get_node_or_null("SakuraPetalsFX")
+	if old_fx != null:
+		tree_node.remove_child(old_fx)
+		old_fx.free()
+
+	var p := GPUParticles3D.new()
+	p.name = "SakuraPetalsFX"
+	# 发射区域放在树冠中下层（世界高 ~4.0m），让花瓣从枝头轻盈飘落至树下地面
+	p.position = Vector3(0.0, 4.0 / parent_s, 0.0)
+	p.amount = 26
+	p.lifetime = 5.6
+	p.preprocess = 3.0
+	p.randomness = 0.45
+	p.visibility_aabb = AABB(Vector3(-4.5, -5.0, -4.5), Vector3(9.0, 7.0, 9.0))
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	var pmat := ParticleProcessMaterial.new()
+	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pmat.emission_box_extents = Vector3(2.2 / parent_s, 0.85 / parent_s, 2.2 / parent_s)
+	pmat.direction = Vector3(0.65, -1.0, 0.35).normalized()
+	pmat.spread = 32.0
+	pmat.initial_velocity_min = 0.35
+	pmat.initial_velocity_max = 0.82
+	pmat.gravity = Vector3(0.18, -0.22, 0.10)   # 轻柔微风横向漂移 + 缓降重力
+	pmat.angular_velocity_min = -110.0
+	pmat.angular_velocity_max = 110.0
+	pmat.scale_min = 0.75
+	pmat.scale_max = 1.30
+	pmat.color = Color(1.0, 0.80, 0.89, 0.92)
+	p.process_material = pmat
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.085, 0.055)
+	var qmat := StandardMaterial3D.new()
+	qmat.albedo_color = Color(1.0, 0.80, 0.90, 0.92)
+	qmat.emission_enabled = true
+	qmat.emission = Color(1.0, 0.78, 0.88, 1.0)
+	qmat.emission_energy_multiplier = 0.22
+	qmat.roughness = 0.6
+	qmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	qmat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	quad.material = qmat
+	p.draw_pass_1 = quad
+
+	tree_node.add_child(p)
+	p.owner = scene_root
 
 
 func _replace_keep_body_col(scene_root: Node3D, holder: Node3D, mesh_name: String, sc_prop: PackedScene, model_name: String, offset: Vector3, scale_v: Vector3) -> void:

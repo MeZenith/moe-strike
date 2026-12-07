@@ -231,25 +231,55 @@ def export_glb(out_name: str) -> None:
 
 
 def process_sakura_pair() -> None:
-    """从四胞胎樱花树中按 X 区间切出最饱满的 2 棵（树 1 与树 3），适度立体加厚并各压至 ~6k 面"""
+    """从四胞胎樱花树中按 X 区间切出最饱满的 2 棵（树 1 与树 3），削去底部外溢泥巴盘，放至 5.2~5.5m 校园高树并压至 ~6k 面"""
     specs = [
-        ("sakura_tree_a.glb", -0.66, -0.30, 5.55),  # 树 1（最左主视饱满樱花树）
-        ("sakura_tree_b.glb", -0.05, 0.296, 5.15),  # 树 3（右二舒展型樱花树）
+        ("sakura_tree_a.glb", -0.66, -0.30, 5.45),  # 树 1（最左主视饱满高大樱花树）
+        ("sakura_tree_b.glb", -0.05, 0.296, 5.15),  # 树 3（右二舒展型高大樱花树）
     ]
     raw_path = os.path.join(ARCHIVE_DIR, "sakura_quad_raw.glb")
     for out_name, x_min, x_max, target_h in specs:
         clear_scene()
         obj = import_and_join(raw_path)
 
-        # 用 bmesh 精准裁出该棵树的全部面（按面中心 X 筛选）
+        # 1. 用 bmesh 精准裁出该棵树的全部面（按面中心 X 筛选）
         bm = bmesh.new()
         bm.from_mesh(obj.data)
         del_faces = [f for f in bm.faces if not (x_min <= f.calc_center_median().x <= x_max)]
         bmesh.ops.delete(bm, geom=del_faces, context="FACES")
-        # 清理孤立顶点
         orphan_verts = [v for v in bm.verts if len(v.link_faces) == 0]
         if orphan_verts:
             bmesh.ops.delete(bm, geom=orphan_verts, context="VERTS")
+        bm.to_mesh(obj.data)
+        bm.free()
+        obj.data.update()
+
+        # 2. 削去混元模型底部的宽大棕泥土丘（保留紧致树干，彻底避免露泥巴底座像盆景）
+        mins0, maxs0, sz0 = get_bounds(obj)
+        # 取树干中下段（15%..32% 高度）的中心作为树干轴心
+        trunk_pts = [v.co for v in obj.data.vertices if mins0.z + sz0.z * 0.15 <= v.co.z <= mins0.z + sz0.z * 0.32]
+        if trunk_pts:
+            tcx = sum(p.x for p in trunk_pts) / len(trunk_pts)
+            tcy = sum(p.y for p in trunk_pts) / len(trunk_pts)
+        else:
+            tcx = (mins0.x + maxs0.x) * 0.5
+            tcy = (mins0.y + maxs0.y) * 0.5
+
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        mud_z_cut = mins0.z + sz0.z * 0.145
+        mud_r_limit = sz0.x * 0.16  # 仅保留紧贴树干的根颈，切掉四周摊开的宽大泥巴盘
+        mud_faces = []
+        for f in bm.faces:
+            c = f.calc_center_median()
+            if c.z < mud_z_cut:
+                # 底部 4.5% 直接裁平；4.5%~14.5% 之间超出树干半径的外溢泥块一律裁除
+                if c.z < mins0.z + sz0.z * 0.045 or math.hypot(c.x - tcx, (c.y - tcy) * 2.0) > mud_r_limit:
+                    mud_faces.append(f)
+        if mud_faces:
+            bmesh.ops.delete(bm, geom=mud_faces, context="FACES")
+            orphan_verts = [v for v in bm.verts if len(v.link_faces) == 0]
+            if orphan_verts:
+                bmesh.ops.delete(bm, geom=orphan_verts, context="VERTS")
         bm.to_mesh(obj.data)
         bm.free()
         obj.data.update()
@@ -421,16 +451,26 @@ def process_academy_bus() -> None:
 
 
 def main() -> None:
+    import sys
     ensure_archived()
+    only = None
+    if "--only" in sys.argv:
+        idx = sys.argv.index("--only")
+        if idx + 1 < len(sys.argv):
+            only = sys.argv[idx + 1].strip().lower()
+    if only == "sakura":
+        print("=== 仅重导出高大去泥底樱花树 ===")
+        process_sakura_pair()
+        return
     print("=== 开始批量处理 7 套校园 3D 道具 ===")
     process_sakura_pair()
     process_bench()
     process_street_lamp()
     process_locker()
     process_bush_3d()
-    process_vending_machine()
+    # 自动贩卖机已升级为 tools/blender_build_vending_machine.py 精准硬表面建模，此处不再覆盖
     process_academy_bus()
-    print("=== 全部 8 个轻量化校园道具 GLB 导出完成 ===")
+    print("=== 全部轻量化校园道具 GLB 导出完成 ===")
 
 
 if __name__ == "__main__":

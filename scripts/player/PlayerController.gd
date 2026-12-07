@@ -196,6 +196,9 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		var diff: int = int(NetworkManager.match_config.get("bot_difficulty", 1))
 		_bot_ai.setup(self, diff)
 
+	# 角色生成首帧即同步受击盒到骨架真实坐标，避免首帧静态错位
+	_sync_hitboxes_to_skeleton()
+
 
 func is_local_player() -> bool:
 	if is_bot or NetworkManager.is_dedicated_server or NetworkManager.is_headless_mode():
@@ -359,6 +362,10 @@ func _physics_process(delta: float) -> void:
 		_process_bot_server(delta)
 	else:
 		_process_remote_player(delta)
+
+	# 物理帧末尾统一将分区受击盒实时对齐到角色骨架真实世界坐标（无骨架时自动回退默认坐标）
+	if is_alive:
+		_sync_hitboxes_to_skeleton()
 
 
 ## 服务端权威驱动 BOT 移动（共用 GoldSrcMovement 物理公式）并向所有远端客户端同步位置与动画
@@ -544,9 +551,24 @@ func _update_crouch_geometry(delta: float) -> void:
 		var target_h: float = CROUCH_HEIGHT if _is_crouching else STAND_HEIGHT
 		cap.height = lerpf(cap.height, target_h, minf(1.0, delta * 14.0))
 		body_col.position.y = cap.height * 0.5
-	# 让头部受击盒始终贴合眼高（精准同步站/蹲爆头位置）
-	hitbox_head.position.y = head_pivot.position.y + 0.04
-	hitbox_chest.position.y = head_pivot.position.y * 0.68
+
+
+## 物理帧动态追踪角色真实骨骼世界坐标（CC_Base_Head / CC_Base_Spine02 / CC_Base_Hip）
+## 确保“准星打中角色身体哪块，就 100% 精准判定哪块”；无骨架（如无头专用服/占位人偶）时自动回退默认坐标
+func _sync_hitboxes_to_skeleton() -> void:
+	if hitbox_head == null or hitbox_chest == null or hitbox_limb == null:
+		return
+	if vrm_avatar != null and vrm_avatar.has_method("get_hitbox_bone_world_positions"):
+		var bone_pos: Dictionary = vrm_avatar.get_hitbox_bone_world_positions(global_position.y)
+		if bool(bone_pos.get("valid", false)):
+			hitbox_head.global_position = bone_pos["head"]
+			hitbox_chest.global_position = bone_pos["chest"]
+			hitbox_limb.global_position = bone_pos["limb"]
+			return
+	# 无可用骨架时安全回退默认站/蹲局部坐标
+	hitbox_head.position = Vector3(0.0, head_pivot.position.y + 0.04, 0.0)
+	hitbox_chest.position = Vector3(0.0, head_pivot.position.y * 0.68, 0.0)
+	hitbox_limb.position = Vector3(0.0, 0.28 if _is_crouching else 0.38, 0.0)
 
 
 func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
@@ -992,6 +1014,7 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 		_ally_marker.visible = true
 	if _bot_ai != null and _bot_ai.has_method("on_respawned"):
 		_bot_ai.on_respawned()
+	_sync_hitboxes_to_skeleton()
 
 
 ## 查询当前本机观察者所属阵营（用于判定某个远端角色/BOT 属于敌方还是队友）

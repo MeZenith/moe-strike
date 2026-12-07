@@ -417,7 +417,8 @@ func _build_campus_rooftop() -> void:
 func _build_campus_bench() -> void:
 	var bench := Node3D.new()
 	bench.name = "CampusBench"
-	bench.position = Vector3(-1.68, 0.0, -1.25)
+	# 向右前微调脱离左侧斜向护栏墙，确保靠背与铁艺扶手留出 ~18cm 安全间隙、完全零穿墙
+	bench.position = Vector3(-1.32, 0.0, -1.32)
 	bench.rotation_degrees = Vector3(0.0, 24.0, 0.0)
 	rooftop_root.add_child(bench)
 
