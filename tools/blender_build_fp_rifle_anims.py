@@ -69,12 +69,17 @@ RIFLE_CONFIGS = {
         "gun_scale": 0.76,
         # 右手虎口顶紧 AK 握把最上端弧槽（食指贴扳机、其余三指扣实握把、大拇指包紧）
         "r_hand_local": Vector((0.340, 0.026, 0.106)),
-        # 左手沿护木自然 65°~70° 斜托护木下沿
+        # 左手沿护木自然 65°~70° 斜托护木下沿；抓匣/拍匣点落在弹匣底板下方，确保 f78 掌心正托底板拍紧不吃进侧面
         "l_hand_guard_local": Vector((-0.155, -0.015, 0.212)),
-        "l_hand_mag_local": Vector((0.042, 0.014, 0.115)),
-        "mag_mid_pull_local": Vector((-0.012, -0.004, -0.085)),
-        "mag_pull_out_local": Vector((-0.055, -0.018, -0.320)),
-        "mag_pre_slap_local": Vector((-0.008, -0.002, -0.022)),
+        "l_hand_mag_local": Vector((0.032, 0.026, 0.052)),
+        "mag_mid_pull_local": Vector((-0.015, -0.005, -0.095)),
+        # 90° FOV 防露馅：相对旧值额外下沉约 14.8cm（世界高度），确保拔匣后手腕与弹匣彻底沉出屏幕底边
+        "mag_pull_out_local": Vector((-0.055, -0.025, -0.515)),
+        # CF/CS 拍弹匣蓄力位：离插紧差约 2.5cm（0.025 / 0.76 ≈ 0.033）
+        "mag_pre_slap_local": Vector((-0.008, -0.002, -0.033)),
+        # 换弹时枪身动态配合：向左微倾 15° + 略微抬枪口展示弹匣井，告别“木头枪身”
+        "reload_tilt_loc_delta": Vector((0.018, 0.022, 0.048)),
+        "reload_tilt_rot_deg": (15.0, 4.5, 3.0),
     },
     "m4a1": {
         "glb": os.path.join(ORIG_WEAPONS_DIR, "m4a1.glb"),
@@ -82,13 +87,18 @@ RIFLE_CONFIGS = {
         "gun_rot_z": math.radians(91.5),
         "gun_scale": 0.78,
         # 右手向右拉回贴实握把右侧，消除手指穿入机匣/握把左侧
-        "r_hand_local": Vector((0.256, 0.039, 0.084)),
-        # 左手自然斜托 M4 护木中后段下沿
+        "r_hand_local": Vector((0.256, 0.045, 0.084)),
+        # 左手自然斜托 M4 护木中后段下沿；抓匣/拍匣点落在 M4 弹匣底板下方，掌心正托底面拍紧不穿模
         "l_hand_guard_local": Vector((-0.170, -0.016, 0.186)),
-        "l_hand_mag_local": Vector((-0.014, 0.016, 0.085)),
-        "mag_mid_pull_local": Vector((0.002, -0.004, -0.055)),
-        "mag_pull_out_local": Vector((0.005, -0.015, -0.295)),
-        "mag_pre_slap_local": Vector((0.0, -0.002, -0.022)),
+        "l_hand_mag_local": Vector((-0.018, 0.028, 0.034)),
+        "mag_mid_pull_local": Vector((0.002, -0.005, -0.080)),
+        # 90° FOV 防露馅：相对旧值额外下沉约 14.8cm（世界高度），确保拔匣后手腕与弹匣彻底沉出屏幕底边
+        "mag_pull_out_local": Vector((0.005, -0.022, -0.485)),
+        # CF/CS 拍弹匣蓄力位：离插紧差约 2.5cm（0.025 / 0.78 ≈ 0.032）
+        "mag_pre_slap_local": Vector((0.0, -0.002, -0.032)),
+        # 换弹时枪身动态配合：向左微倾 15° + 略微抬枪口展示弹匣井
+        "reload_tilt_loc_delta": Vector((0.016, 0.020, 0.048)),
+        "reload_tilt_rot_deg": (15.0, 4.5, 3.0),
         # 消音器几何中心（沿枪管轴线 -X，重定 Origin 后绕局部 X 旋转 100% 沿枪管同轴自转不偏心）
         "suppressor_pivot_local": Vector((-0.600, 0.0, 0.2577)),
         # 左手精准抓握在消音器中段圆柱上（掌心正好包死消音器中段）
@@ -128,6 +138,21 @@ def clear_all_keyframes(obj):
     if obj.animation_data:
         obj.animation_data.action = None
         obj.animation_data_clear()
+
+
+def iter_action_fcurves(action):
+    """兼容 Blender 4.x 与 Blender 5.x Slotted Action API，遍历动作下所有 FCurve。"""
+    if action is None:
+        return
+    if hasattr(action, "fcurves"):
+        for fc in action.fcurves:
+            yield fc
+        return
+    for layer in getattr(action, "layers", ()):
+        for strip in getattr(layer, "strips", ()):
+            for cb in getattr(strip, "channelbags", ()):
+                for fc in getattr(cb, "fcurves", ()):
+                    yield fc
 
 
 def ensure_linear_fcurves(action):
@@ -691,9 +716,23 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         if spb:
             spb.keyframe_insert(data_path="location", frame=0)
             spb.keyframe_insert(data_path="location", frame=end_frame)
+
+    # 换弹深度藏手期间（f40~f64）：左肩顺势轻微下沉 8cm，保证 90° FOV 沉出屏底时左臂 IK 零拉脱！
+    l_sh_pb = arm.pose.bones["CC_Base_L_Upperarm"]
+    l_sh_dip_delta = l_sh_base_delta + Vector((0.010, -0.045, -0.085))
+    for sf, sdelta in [
+        (28, l_sh_base_delta),
+        (42, l_sh_dip_delta),
+        (60, l_sh_dip_delta),
+        (72, l_sh_base_delta),
+        (90, l_sh_base_delta),
+    ]:
+        nudge_bone_world("CC_Base_L_Upperarm", sdelta)
+        l_sh_pb.keyframe_insert(data_path="location", frame=sf)
+    nudge_bone_world("CC_Base_L_Upperarm", l_sh_base_delta)
+
     # M4A1 拆装消音器期间，左肩沿 3D 方向自动靠向消音器拧动区（<= 85% 臂长），保证三姐妹全员 f120_err = 0.0mm！
     if has_suppressor_anim:
-        l_sh_pb = arm.pose.bones["CC_Base_L_Upperarm"]
         # 估算第 120 帧倾斜后消音器中段世界位置
         td = cfg["sup_tilt_loc_delta"]
         tr_x, tr_y, tr_z = cfg["sup_tilt_rot_deg"]
@@ -724,14 +763,37 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         nudge_bone_world("CC_Base_L_Upperarm", l_sh_base_delta)
     bpy.context.view_layer.update()
 
-    # 5. 为 Gun_Root K 完整时间轴关键帧（0~20 待机 / 28~77 换弹微抬 / 81~100 归位；M4 附加 100~155 卸消音器与 165~220 装消音器）
+    # 5. 为 Gun_Root K 完整时间轴关键帧：
+    #    - 0~20 待机定格
+    #    - 20~28 向左微倾 15° 并略微上抬展示弹匣井（告别木头枪身）
+    #    - 28~77 保持展示倾角（f36~44 拔匣沉底，f73~75 蓄力停顿，f75~78 暴力拍匣）
+    #    - f78 拍紧撞击瞬间：向上顶震 +2.5cm 并微翻 4°！
+    #    - f79~80 快速泄力回弹 -> f80~85 用 5 帧利落回正至第 0 帧待机定格（f85..90 稳住）
+    r_td = cfg["reload_tilt_loc_delta"]
+    r_rx, r_ry, r_rz = cfg["reload_tilt_rot_deg"]
+    gun_reload_loc = gun_base_loc + r_td
+    gun_reload_rot = Vector((
+        math.radians(r_rx),
+        math.radians(r_ry),
+        cfg["gun_rot_z"] + math.radians(r_rz),
+    ))
+    # 撞击瞬间向上顶震 +2.5cm 并微翻 4°（pitch 上翻 +4°、roll 微震 -3.5° 更有机械冲击感）
+    gun_slap_loc = gun_reload_loc + Vector((0.0, 0.008, 0.025))
+    gun_slap_rot = gun_reload_rot + Vector((math.radians(-3.5), math.radians(4.0), 0.0))
+    gun_slap_recover_loc = gun_reload_loc + Vector((0.0, 0.003, 0.010))
+    gun_slap_recover_rot = gun_reload_rot + Vector((math.radians(-1.2), math.radians(1.5), 0.0))
+
     gun_keys = [
         (0, gun_base_loc, gun_base_rot),
         (10, gun_base_loc, gun_base_rot),
         (20, gun_base_loc, gun_base_rot),
-        (28, gun_base_loc + Vector((0.0, 0.0, 0.045)), gun_base_rot),
-        (77, gun_base_loc + Vector((0.0, 0.0, 0.045)), gun_base_rot),
-        (81, gun_base_loc, gun_base_rot),
+        (28, gun_reload_loc, gun_reload_rot),
+        (75, gun_reload_loc, gun_reload_rot),
+        (77, gun_reload_loc, gun_reload_rot),
+        (78, gun_slap_loc, gun_slap_rot),
+        (79, gun_slap_recover_loc, gun_slap_recover_rot),
+        (80, gun_reload_loc, gun_reload_rot),
+        (85, gun_base_loc, gun_base_rot),
         (90, gun_base_loc, gun_base_rot),
     ]
     if has_suppressor_anim:
@@ -764,19 +826,28 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         gun_root.keyframe_insert(data_path="location", frame=gf)
         gun_root.keyframe_insert(data_path="rotation_euler", frame=gf)
 
-    # 6. 为 Magazine K 帧：「0~28 归零 -> 37 拔出半截入镜 -> 45~57 屏外停顿 -> 74 升回 2cm 处 -> 77~81 拍紧 -> 90..end」
+    # 6. 为 Magazine K 帧（CF/CS 级“有力拍匣”爆发力曲线）：
+    #    - 0~28 归零 -> 36 拔出半截入镜 -> 44~58 额外深沉 14.8cm 彻底藏出 90° FOV 屏底
+    #    - 73 推至离插紧差 2.5cm 处 -> 73~75 短暂停顿 2 帧蓄力（f74 钉死杜绝回弹）
+    #    - 75~78 用 3 帧非匀速极速暴力顶入（f75 100% -> f76 78% -> f77 28% -> f78 0% 暴力锁死！）
+    #    - 78~90..end 稳稳锁紧归零
     mag_obj.rotation_mode = "XYZ"
+    pre_slap = cfg["mag_pre_slap_local"]
     mag_keys = [
         (0, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
         (10, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
         (20, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
         (28, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
-        (37, cfg["mag_mid_pull_local"], (math.radians(4.0), math.radians(-5.0), 0.0)),
-        (45, cfg["mag_pull_out_local"], (math.radians(8.0), math.radians(-10.0), 0.0)),
-        (57, cfg["mag_pull_out_local"], (math.radians(8.0), math.radians(-10.0), 0.0)),
-        (74, cfg["mag_pre_slap_local"], (0.0, 0.0, 0.0)),
-        (77, cfg["mag_pre_slap_local"], (0.0, 0.0, 0.0)),
-        (81, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
+        (36, cfg["mag_mid_pull_local"], (math.radians(4.0), math.radians(-5.0), 0.0)),
+        (44, cfg["mag_pull_out_local"], (math.radians(9.0), math.radians(-11.0), 0.0)),
+        (58, cfg["mag_pull_out_local"], (math.radians(9.0), math.radians(-11.0), 0.0)),
+        (73, pre_slap, (0.0, 0.0, 0.0)),
+        (74, pre_slap, (0.0, 0.0, 0.0)),
+        (75, pre_slap, (0.0, 0.0, 0.0)),
+        (76, pre_slap * 0.78, (0.0, 0.0, 0.0)),
+        (77, pre_slap * 0.28, (0.0, 0.0, 0.0)),
+        (78, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
+        (85, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
         (90, Vector((0.0, 0.0, 0.0)), (0.0, 0.0, 0.0)),
     ]
     if end_frame > 90:
@@ -786,6 +857,21 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         mag_obj.rotation_euler = rot
         mag_obj.keyframe_insert(data_path="location", frame=f)
         mag_obj.keyframe_insert(data_path="rotation_euler", frame=f)
+    # 将 Magazine 的 f73~f78 蓄力与拍匣段手柄锁为 LINEAR，消除贝塞尔软飘，保证 2 帧停顿 + 3 帧爆发干脆利落！
+    if mag_obj.animation_data and mag_obj.animation_data.action:
+        for fc in iter_action_fcurves(mag_obj.animation_data.action):
+            for kp in fc.keyframe_points:
+                fx = kp.co[0]
+                if 72.5 <= fx <= 78.5:
+                    kp.interpolation = "LINEAR"
+    # Gun_Root 在 f75~f85 顶震与 5 帧回正区间同样收紧为 AUTO_CLAMPED，防止顶震前后出现多余下沉预摆
+    if gun_root.animation_data and gun_root.animation_data.action:
+        for fc in iter_action_fcurves(gun_root.animation_data.action):
+            for kp in fc.keyframe_points:
+                fx = kp.co[0]
+                if 74.5 <= fx <= 85.5:
+                    kp.handle_left_type = "AUTO_CLAMPED"
+                    kp.handle_right_type = "AUTO_CLAMPED"
 
     # 7. 若为 M4A1-S，为 Suppressor K 拆装关键帧（绕局部 X 轴 = 枪管正中心轴丝滑旋拧 2 圈 ±720°）
     if has_suppressor_anim:
@@ -828,8 +914,8 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
             sup_obj.keyframe_insert(data_path="rotation_euler", frame=f)
     bpy.context.view_layer.update()
 
-    # 8. 为 IK_Hand_R 逐帧 K 关键帧（全程贴合 Gun_Root 握把坐标，随枪抬升/倾斜绝对不松手不分离）
-    r_key_frames = [0, 10, 20, 28, 77, 81, 90]
+    # 8. 为 IK_Hand_R 逐帧 K 关键帧（换弹 20~90 帧逐帧跟随倾斜/顶震/回正，全程贴合握把绝对不松手不分离）
+    r_key_frames = [0, 10] + list(range(20, 91))
     if has_suppressor_anim:
         # 倾斜/回正过渡期间每 2 帧采样一次，防止欧拉角插值时手腕脱离握把
         r_key_frames.extend(list(range(100, 156, 2)) + [155] + list(range(165, 221, 2)) + [220])
@@ -922,9 +1008,10 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     key_l_hand(20, cfg["l_hand_guard_local"], 0.0)
     key_l_hand(27, cfg["l_hand_mag_local"], 0.0)
     key_l_hand(28, cfg["l_hand_mag_local"], 1.0)
-    # 换弹完成第 81 帧交接回自由控制
-    key_l_hand(81, cfg["l_hand_mag_local"], 1.0)
-    key_l_hand(82, cfg["l_hand_mag_local"], 0.0)
+    # 78 帧暴力拍紧顶震瞬间保持 MagGrip_ChildOf=1.0 让左手同步顶实弹匣底托，79 帧跟震回落，80 帧释放约束并用 5 帧利落回护木！
+    key_l_hand(79, cfg["l_hand_mag_local"], 1.0)
+    key_l_hand(80, cfg["l_hand_mag_local"], 0.0)
+    key_l_hand(85, cfg["l_hand_guard_local"], 0.0)
     key_l_hand(90, cfg["l_hand_guard_local"], 0.0)
 
     # 若为 M4A1-S，再写拆装消音器段（100~155 卸下、165~220 装上）
@@ -993,7 +1080,7 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     # 11. 逐帧写入紧致五指握姿（右手五指牢牢扣死握把，左手按护木/弹匣/消音器切换包覆紧度）
     f0_fingers_l = master_data["frames"][0]["fingers_l"]
     f0_fingers_r = master_data["frames"][0]["fingers_r"]
-    finger_key_frames = {0, 10, 20, 28, 37, 45, 57, 74, 81, 90}
+    finger_key_frames = {0, 10, 20, 28, 36, 44, 58, 73, 75, 78, 80, 85, 90}
     if has_suppressor_anim:
         finger_key_frames.update({100, 108, 112, 122, 134, 144, 150, 155, 165, 172, 183, 193, 204, 213, 220})
 
@@ -1018,10 +1105,14 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
     g_inv0 = gun_root.matrix_world.inverted()
     mid_tip_gun = g_inv0 @ (arm.matrix_world @ arm.pose.bones["CC_Base_R_Mid3"].tail)
     idx_tip_gun = g_inv0 @ (arm.matrix_world @ arm.pose.bones["CC_Base_R_Index3"].tail)
-    scene.frame_set(37)
+    scene.frame_set(36)
     bpy.context.view_layer.update()
-    err_l37 = ((arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix).translation - (arm.matrix_world @ arm.pose.bones["IK_Hand_L"].matrix).translation).length
-    extra_msg = ""
+    err_l36 = ((arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix).translation - (arm.matrix_world @ arm.pose.bones["IK_Hand_L"].matrix).translation).length
+    scene.frame_set(50)
+    bpy.context.view_layer.update()
+    lh50_w = (arm.matrix_world @ arm.pose.bones["CC_Base_L_Hand"].matrix).translation
+    err_l50 = (lh50_w - (arm.matrix_world @ arm.pose.bones["IK_Hand_L"].matrix).translation).length
+    extra_msg = f" f50_err_L={err_l50*1000:.1f}mm f50_L_Z={lh50_w.z:.3f}"
     if has_suppressor_anim:
         scene.frame_set(120)
         bpy.context.view_layer.update()
@@ -1030,10 +1121,10 @@ def setup_rifle_scene_and_export(weapon_id, char_id, master_data):
         sup120_w = sup_obj.matrix_world.translation
         err_l120 = (lh120_w - ik120_w).length
         dist_sup120 = (lh120_w - sup120_w).length
-        extra_msg = f" f120_err={err_l120*1000:.1f}mm f120_hand_to_sup={dist_sup120*1000:.1f}mm"
+        extra_msg += f" f120_err={err_l120*1000:.1f}mm f120_hand_to_sup={dist_sup120*1000:.1f}mm"
     print(
         f"[IK Check {weapon_id}/{char_id}] f0_err_L={err_l0*1000:.1f}mm f0_err_R={err_r0*1000:.1f}mm "
-        f"f37_err_L={err_l37*1000:.1f}mm{extra_msg} "
+        f"f36_err_L={err_l36*1000:.1f}mm{extra_msg} "
         f"elbow_L=({elbow_l0.x:.3f},{elbow_l0.y:.3f},{elbow_l0.z:.3f}) "
         f"R_IdxTip=({idx_tip_gun.x:.3f},{idx_tip_gun.y:.3f},{idx_tip_gun.z:.3f}) "
         f"R_MidTip=({mid_tip_gun.x:.3f},{mid_tip_gun.y:.3f},{mid_tip_gun.z:.3f})"

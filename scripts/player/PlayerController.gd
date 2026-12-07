@@ -166,6 +166,8 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 	# 初始化第三人称 VRM 美少女与右手端枪挂点（优先读取角色装扮专属模型，不存在时自动回退红/蓝 VRM）
 	if not NetworkManager.is_headless_mode() and vrm_avatar != null and vrm_avatar.has_method("setup_avatar"):
 		var char_id: String = String(info.get("character_id", ""))
+		if char_id.is_empty() and local_ctrl and SkinDB != null:
+			char_id = SkinDB.get_equipped_character_id()
 		var char_model: String = ""
 		if SkinDB != null and not char_id.is_empty():
 			char_model = String(SkinDB.get_character(char_id).get("model_path", ""))
@@ -540,7 +542,8 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 		return
 	if WeaponDB.get_weapon(weapon_id).is_empty():
 		return
-	if not current_weapon_id.is_empty() and current_weapon_id != weapon_id:
+	var had_prev_weapon: bool = not current_weapon_id.is_empty() and current_weapon_id != weapon_id
+	if had_prev_weapon:
 		last_weapon_id = current_weapon_id
 
 	current_weapon_id = weapon_id
@@ -554,9 +557,12 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 
 	if view_model.has_method("equip_weapon"):
 		view_model.equip_weapon(weapon_id, is_silenced)
-	# 第三人称观察模式下同步换枪：让绕身观察时角色手里的枪也跟着换
-	if _is_third_person and vrm_avatar != null and vrm_avatar.has_method("equip_third_person_weapon"):
-		vrm_avatar.equip_third_person_weapon(weapon_id, true)
+	# 第三人称观察模式下同步换枪；切到主武器（AK/M4/AWP）时触发侧身拔枪过渡动作
+	if _is_third_person and vrm_avatar != null:
+		if vrm_avatar.has_method("equip_third_person_weapon"):
+			vrm_avatar.equip_third_person_weapon(weapon_id, true)
+		if had_prev_weapon and weapon_id != "knife" and vrm_avatar.has_method("play_action"):
+			vrm_avatar.play_action("draw_rifle")
 	if sync_net and multiplayer.multiplayer_peer != null:
 		_send_local_state_sync()
 	_emit_hud_state()
@@ -1030,9 +1036,13 @@ func rpc_sync_state(pos: Vector3, sync_yaw: float, sync_pitch: float, vel: Vecto
 	_net_crouching = crouching
 	_net_on_floor = on_floor
 	if current_weapon_id != weapon_id:
+		var prev_w: String = current_weapon_id
 		current_weapon_id = weapon_id
-		if not is_local_player() and vrm_avatar != null and vrm_avatar.has_method("equip_third_person_weapon"):
-			vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
+		if not is_local_player() and vrm_avatar != null:
+			if vrm_avatar.has_method("equip_third_person_weapon"):
+				vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
+			if not prev_w.is_empty() and current_weapon_id != "knife" and vrm_avatar.has_method("play_action"):
+				vrm_avatar.play_action("draw_rifle")
 
 	# 服务端收到客户端发来的单播同步后，统一转发给其余真人客户端（跳过 BOT 与自身）
 	if multiplayer.is_server() and sender_id == peer_id:

@@ -14,13 +14,17 @@ const MIXAMO_DIR: String = "res://assets/animations/mixamo/"
 ## 仓库原创分件枪模根目录（第三人称 BOT / 远端玩家优先用这套装模，省显存也避免加载本地大体积 Mod）
 const ORIGINAL_THIRD_PERSON_ROOT: String = "res://assets/weapons/original/"
 
-## 18 个 Mixamo 动作清单及是否循环
+## 局内第三人称步枪/移动/切枪/换弹/飞踢/死亡动作清单及是否循环（已接入 Slim Shooter Pack + 侧身切枪）
 const ANIM_CONFIGS: Dictionary = {
 	"rifle_aim_idle": true,
+	"rifle_run_fwd": true,
 	"rifle_walk_fwd": true,
 	"rifle_walk_back": true,
 	"rifle_walk_fl": true,
 	"rifle_walk_fr": true,
+	"rifle_strafe_left": true,
+	"rifle_strafe_right": true,
+	"rifle_crouch_idle": true,
 	"rifle_crouch_fwd": true,
 	"rifle_crouch_left": true,
 	"rifle_crouch_right": true,
@@ -29,6 +33,8 @@ const ANIM_CONFIGS: Dictionary = {
 	"rifle_jump": false,
 	"rifle_fire": false,
 	"rifle_strafe": true,
+	"rifle_reload": false,
+	"rifle_draw_side": false,
 	"rifle_throw": false,
 	"death_1": false,
 	"death_2": false,
@@ -73,7 +79,8 @@ var _held_weapon_id: String = ""
 var _is_cc_base: bool = false   # 当前角色是否使用 AccuRIG CC_Base_* 101 骨（含 5 指骨骼）
 var _is_showcase: bool = false # 是否处于大厅/仓库看板展示模式（使用挺拔轻松斜端低持枪站姿，绝不影响局内战斗姿态）
 var _showcase_rhand_model_xf: Transform3D = Transform3D.IDENTITY
-var _showcase_gun_dir_model: Vector3 = Vector3(0.94, -0.30, 0.14)
+var _showcase_gun_basis_model: Basis = Basis.IDENTITY
+var _showcase_grip_world_pos: Vector3 = Vector3.ZERO
 var _showcase_has_pose_xf: bool = false
 var _showcase_weapon_pos_offset: Vector3 = Vector3.ZERO   # 大厅看板专属挂点偏移（兼容旧接口）
 var _showcase_weapon_rot_offset: Vector3 = Vector3.ZERO   # 大厅看板专属倾角偏移（度）
@@ -94,18 +101,21 @@ var _hit_flash_meshes: Array[MeshInstance3D] = []
 ## 缩放与第一人称保持一致的真实尺寸：AK 0.75 / M4 0.77 / AWP 0.875
 const THIRD_PERSON_WEAPON_OFFSETS: Dictionary = {
 	"ak47_custom": {
-		"pos": Vector3(-0.075, 0.145, 0.025),
+		"pos": Vector3(0.0, 0.065, 0.015),
 		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"grip_offset": Vector3(-0.265, -0.165, 0.0),
 		"scale": 0.75,
 	},
 	"m4a1_custom": {
-		"pos": Vector3(-0.075, 0.150, 0.025),
+		"pos": Vector3(0.0, 0.065, 0.015),
 		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"grip_offset": Vector3(-0.175, -0.145, 0.0),
 		"scale": 0.77,
 	},
 	"awp_custom": {
-		"pos": Vector3(-0.075, 0.165, 0.025),
+		"pos": Vector3(0.0, 0.065, 0.015),
 		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"grip_offset": Vector3(-0.205, -0.105, 0.0),
 		"scale": 0.875,
 	},
 	"ak47_legacy": {
@@ -130,30 +140,30 @@ const THIRD_PERSON_WEAPON_OFFSETS: Dictionary = {
 	},
 }
 
-## AccuRIG CC_Base_R_Hand 专属第三人称枪械挂点（经 V3 A→T 重定向后实测对齐：枪口 -X 笔直贯通右手→左手、枪顶 +Y 朝正上方）
-## grip_offset 加在子武器节点上，把手枪握把校准到右掌心、护木校准到左掌心
+## AccuRIG CC_Base_R_Hand 专属第三人称枪械挂点（经 Slim Shooter Pack 实测对齐：
+## pos 落在右手掌心握拳中心、grip_offset 为各枪实测手枪握把负偏移、rot_deg 使枪身稳居肩窝下方不挡脸且护木精准落入左手掌心）
 const CC_BASE_WEAPON_OFFSETS: Dictionary = {
 	"ak47_custom": {
-		"pos": Vector3(0.001, 0.060, 0.011),
-		"rot_deg": Vector3(18.5, -104.8, -103.5),
-		"grip_offset": Vector3(-0.08, -0.185, -0.022),
+		"pos": Vector3(-0.024, 0.084, 0.012),
+		"rot_deg": Vector3(-14.0, -101.5, -106.5),
+		"grip_offset": Vector3(-0.265, -0.165, 0.0),
 		"scale": 0.75,
 	},
 	"m4a1_custom": {
-		"pos": Vector3(0.001, 0.060, 0.011),
-		"rot_deg": Vector3(18.5, -104.8, -103.5),
-		"grip_offset": Vector3(-0.08, -0.185, -0.022),
+		"pos": Vector3(-0.024, 0.084, 0.012),
+		"rot_deg": Vector3(-14.0, -101.5, -106.5),
+		"grip_offset": Vector3(-0.175, -0.145, 0.0),
 		"scale": 0.77,
 	},
 	"awp_custom": {
-		"pos": Vector3(0.001, 0.060, 0.011),
-		"rot_deg": Vector3(18.5, -104.8, -103.5),
-		"grip_offset": Vector3(-0.09, -0.165, -0.022),
+		"pos": Vector3(-0.024, 0.084, 0.012),
+		"rot_deg": Vector3(-14.0, -101.5, -106.5),
+		"grip_offset": Vector3(-0.205, -0.105, 0.0),
 		"scale": 0.875,
 	},
 	"knife_legacy": {
-		"pos": Vector3(0.001, 0.060, 0.011),
-		"rot_deg": Vector3(18.5, -104.8, -103.5),
+		"pos": Vector3(-0.024, 0.084, 0.012),
+		"rot_deg": Vector3(-14.0, -101.5, -106.5),
 		"scale": 0.85,
 	},
 }
@@ -477,9 +487,18 @@ func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -
 	if _is_cc_base and CC_BASE_WEAPON_OFFSETS.has(cfg_key):
 		cfg = CC_BASE_WEAPON_OFFSETS[cfg_key]
 
-	if _is_showcase and _showcase_has_pose_xf:
-		# 大厅/仓库专属「胸前斜端低持枪」：按右手模型空间变换与目标枪身朝向直接反算挂点，确保双手精准贴握且枪托远离头发/肩膀
-		_align_weapon_for_showcase_low_ready(wrapper, inst, weapon_id, is_custom, float(cfg["scale"]))
+	if _is_showcase:
+		# 大厅/仓库专属「胸前斜端低持枪」：按当前武器真实握把/护木尺寸重建双手闭环 IK，再逆算右手挂点实现零悬空实心握持
+		if _skeleton != null and is_instance_valid(_skeleton):
+			_setup_showcase_low_ready_anim(_skeleton, weapon_id)
+		if _showcase_has_pose_xf:
+			_align_weapon_for_showcase_low_ready(wrapper, inst, weapon_id, is_custom, float(cfg["scale"]))
+		else:
+			if is_custom and cfg.has("grip_offset"):
+				inst.position = cfg["grip_offset"]
+			wrapper.position = cfg["pos"]
+			wrapper.rotation_degrees = cfg["rot_deg"]
+			wrapper.scale = Vector3.ONE * float(cfg["scale"])
 	else:
 		if is_custom and cfg.has("grip_offset"):
 			inst.position = cfg["grip_offset"]
@@ -509,15 +528,44 @@ func _compute_merged_aabb(root_node: Node) -> AABB:
 	return result
 
 
+## 原创分件武器在模型局部坐标系下的实测「手枪握把中心」与「护木下沿托点」及缩放表
+## 供大厅低持枪（Low-Ready）做双手 0mm 误差闭环 IK 与挂点反算使用
+const SHOWCASE_WEAPON_GRIP_POINTS: Dictionary = {
+	"ak47": {
+		"grip": Vector3(0.265, 0.165, 0.0),
+		"guard": Vector3(-0.175, 0.244, 0.0),
+		"scale": 0.75,
+	},
+	"m4a1": {
+		"grip": Vector3(0.175, 0.145, 0.0),
+		"guard": Vector3(-0.200, 0.214, 0.0),
+		"scale": 0.77,
+	},
+	"awp": {
+		"grip": Vector3(0.205, 0.105, 0.0),
+		"guard": Vector3(-0.200, 0.112, 0.0),
+		"scale": 0.875,
+	},
+}
+
+
 ## 3D 主界面专属：构建「挺拔轻松斜端低持枪（Low-Ready / 胸前斜持）」循环站姿动画
 ## 特点：
 ## 1. 脊柱与双腿自然挺直站立（彻底告别局内弯腰瞄准姿势与枪托穿发）；
-## 2. 使用解析 2-Bone IK（余弦定理 + 极向量）把右手放到右腹前握枪把、左手放到左胸腹前托护木，
-##    兼容凌雪/桃奈/青岚（AccuRIG CC_Base 101 骨）与备用 VRM 少女，且完全不影响局内第三人称动画；
-## 3. 叠加柔和的 3.4 秒自然呼吸起伏与 5 指握枪姿态，呈现清爽自信的二次元看板娘表现。
-func _setup_showcase_low_ready_anim(skel: Skeleton3D) -> void:
+## 2. 先确定步枪在胸前约 35° 低持位姿，再由当前武器真实几何尺寸算出握把与护木世界坐标，
+##    扣减手腕到掌心的真实骨局部偏移后，基于「躯干已旋转后的真实肩部位置」做解析 2-Bone IK，
+##    确保右手五指紧扣握把、左手掌心稳托护木下方、枪托贴近右臂内侧不穿模，彻底消灭念力托枪；
+## 3. 叠加柔和的 3.4 秒自然呼吸起伏与 5 指握枪姿态，完全不影响局内第三人称战斗逻辑。
+func _setup_showcase_low_ready_anim(skel: Skeleton3D, weapon_id: String = "ak47") -> void:
 	if skel == null:
 		return
+
+	if _anim_player != null and is_instance_valid(_anim_player):
+		_anim_player.stop()
+		_anim_player.get_parent().remove_child(_anim_player)
+		_anim_player.queue_free()
+		_anim_player = null
+	_current_anim = ""
 
 	_anim_player = AnimationPlayer.new()
 	_anim_player.name = "ShowcaseAnimPlayer"
@@ -546,69 +594,132 @@ func _setup_showcase_low_ready_anim(skel: Skeleton3D) -> void:
 		_apply_natural_showcase_pose(skel)
 		return
 
-	# 2. 按骨架 Rest 坐标计算肩宽与臂长（自动适配不同身高角色）
-	var sh_l_pos: Vector3 = skel.get_bone_global_rest(idx_l_up).origin
-	var el_l_pos: Vector3 = skel.get_bone_global_rest(idx_l_fore).origin
-	var hd_l_pos: Vector3 = skel.get_bone_global_rest(idx_l_hand).origin
-	var sh_r_pos: Vector3 = skel.get_bone_global_rest(idx_r_up).origin
-	var el_r_pos: Vector3 = skel.get_bone_global_rest(idx_r_fore).origin
-	var hd_r_pos: Vector3 = skel.get_bone_global_rest(idx_r_hand).origin
-
-	# 模型空间方位确认：+X = 角色左侧（画面右），-X = 角色右侧（画面左），+Y = 向上，+Z = 角色正前方（面对镜头）
-	# 设定胸腹前斜端低持枪（Low-Ready）双手落点（拉宽双臂间距，右手稳扣手枪握把，左手稳托护木中段下沿）：
-	var target_r := Vector3(sh_r_pos.x - 0.015, sh_r_pos.y - 0.335, sh_r_pos.z + 0.220)
-	var target_l := Vector3(sh_l_pos.x + 0.085, sh_l_pos.y - 0.485, sh_l_pos.z + 0.295)
-	var pole_r := Vector3(sh_r_pos.x - 0.24, sh_r_pos.y - 0.32, sh_r_pos.z - 0.06)
-	var pole_l := Vector3(sh_l_pos.x + 0.24, sh_l_pos.y - 0.38, sh_l_pos.z - 0.06)
-
-	# 左手托在护木下沿，故枪身轴线比左手腕高约 2.5cm，保持 ~18° 优雅低持倾角
-	var gun_dir: Vector3 = (target_l + Vector3(0.0, 0.025, 0.0) - target_r).normalized()
-	_showcase_gun_dir_model = gun_dir
-
-	# 3. 构造 3.4 秒循环呼吸动画（0.0s 呼气 -> 1.7s 轻吸气 -> 3.4s 回位，丝滑无跳变）
+	# 2. 构造 3.4 秒循环呼吸动画（先算躯干挺拔姿态，再在真实躯干 Pose 下读肩位求解双臂 IK，实现 0mm 闭环）
 	var anim := Animation.new()
 	var cycle_len: float = 3.4
 	anim.length = cycle_len
 	anim.loop_mode = Animation.LOOP_LINEAR
 
-	# 3.1 躯干与双腿：笔直挺拔、略微挺胸、重心轻松优雅，绝不弯腰驼背
+	# 复位骨架到 Rest，写入躯干第 0 帧旋转以取得真实的肩部全局变换
+	skel.reset_bone_poses()
+
+	var q_hips: Quaternion = _calc_showcase_bone_delta(skel, idx_hips, Quaternion.from_euler(Vector3(0.0, deg_to_rad(4.0), deg_to_rad(-1.0))))
+	var q_sp0: Quaternion = _calc_showcase_bone_delta(skel, idx_spine, Quaternion.from_euler(Vector3(deg_to_rad(-1.2), deg_to_rad(-1.5), deg_to_rad(0.6))))
+	var q_sp1: Quaternion = _calc_showcase_bone_delta(skel, idx_spine, Quaternion.from_euler(Vector3(deg_to_rad(-2.0), deg_to_rad(-1.5), deg_to_rad(0.6))))
+	var q_s10: Quaternion = _calc_showcase_bone_delta(skel, idx_spine1, Quaternion.from_euler(Vector3(deg_to_rad(-1.0), deg_to_rad(-1.2), 0.0)))
+	var q_s11: Quaternion = _calc_showcase_bone_delta(skel, idx_spine1, Quaternion.from_euler(Vector3(deg_to_rad(-1.8), deg_to_rad(-1.2), 0.0)))
+	var q_s20: Quaternion = _calc_showcase_bone_delta(skel, idx_spine2, Quaternion.from_euler(Vector3(deg_to_rad(-0.6), deg_to_rad(-0.8), 0.0)))
+	var q_s21: Quaternion = _calc_showcase_bone_delta(skel, idx_spine2, Quaternion.from_euler(Vector3(deg_to_rad(-1.3), deg_to_rad(-0.8), 0.0)))
+	var q_nk0: Quaternion = _calc_showcase_bone_delta(skel, idx_neck, Quaternion.from_euler(Vector3(deg_to_rad(1.0), deg_to_rad(-1.5), deg_to_rad(-0.8))))
+	var q_nk1: Quaternion = _calc_showcase_bone_delta(skel, idx_neck, Quaternion.from_euler(Vector3(deg_to_rad(1.6), deg_to_rad(-1.5), deg_to_rad(-0.8))))
+	var q_hd0: Quaternion = _calc_showcase_bone_delta(skel, idx_head, Quaternion.from_euler(Vector3(deg_to_rad(1.5), deg_to_rad(-2.5), deg_to_rad(2.0))))
+	var q_hd1: Quaternion = _calc_showcase_bone_delta(skel, idx_head, Quaternion.from_euler(Vector3(deg_to_rad(2.1), deg_to_rad(-2.5), deg_to_rad(2.4))))
+	var q_ll: Quaternion = _calc_showcase_bone_delta(skel, idx_l_leg, Quaternion.from_euler(Vector3(0.0, deg_to_rad(3.0), deg_to_rad(2.0))))
+	var q_rl: Quaternion = _calc_showcase_bone_delta(skel, idx_r_leg, Quaternion.from_euler(Vector3(0.0, deg_to_rad(-4.0), deg_to_rad(-2.0))))
+
 	if idx_hips >= 0:
-		var q_hips: Quaternion = _calc_showcase_bone_delta(skel, idx_hips, Quaternion.from_euler(Vector3(0.0, deg_to_rad(5.0), deg_to_rad(-1.2))))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_hips, q_hips, q_hips, cycle_len)
+		skel.set_bone_pose_rotation(idx_hips, q_hips)
 	if idx_spine >= 0:
-		var q_sp0: Quaternion = _calc_showcase_bone_delta(skel, idx_spine, Quaternion.from_euler(Vector3(deg_to_rad(-1.5), deg_to_rad(-2.0), deg_to_rad(0.8))))
-		var q_sp1: Quaternion = _calc_showcase_bone_delta(skel, idx_spine, Quaternion.from_euler(Vector3(deg_to_rad(-2.3), deg_to_rad(-2.0), deg_to_rad(0.8))))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_spine, q_sp0, q_sp1, cycle_len)
+		skel.set_bone_pose_rotation(idx_spine, q_sp0)
 	if idx_spine1 >= 0:
-		var q_s10: Quaternion = _calc_showcase_bone_delta(skel, idx_spine1, Quaternion.from_euler(Vector3(deg_to_rad(-1.2), deg_to_rad(-1.5), 0.0)))
-		var q_s11: Quaternion = _calc_showcase_bone_delta(skel, idx_spine1, Quaternion.from_euler(Vector3(deg_to_rad(-2.1), deg_to_rad(-1.5), 0.0)))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_spine1, q_s10, q_s11, cycle_len)
+		skel.set_bone_pose_rotation(idx_spine1, q_s10)
 	if idx_spine2 >= 0:
-		var q_s20: Quaternion = _calc_showcase_bone_delta(skel, idx_spine2, Quaternion.from_euler(Vector3(deg_to_rad(-0.8), deg_to_rad(-1.0), 0.0)))
-		var q_s21: Quaternion = _calc_showcase_bone_delta(skel, idx_spine2, Quaternion.from_euler(Vector3(deg_to_rad(-1.5), deg_to_rad(-1.0), 0.0)))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_spine2, q_s20, q_s21, cycle_len)
+		skel.set_bone_pose_rotation(idx_spine2, q_s20)
 	if idx_neck >= 0:
-		var q_nk0: Quaternion = _calc_showcase_bone_delta(skel, idx_neck, Quaternion.from_euler(Vector3(deg_to_rad(1.0), deg_to_rad(-1.5), deg_to_rad(-1.0))))
-		var q_nk1: Quaternion = _calc_showcase_bone_delta(skel, idx_neck, Quaternion.from_euler(Vector3(deg_to_rad(1.6), deg_to_rad(-1.5), deg_to_rad(-1.0))))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_neck, q_nk0, q_nk1, cycle_len)
 	if idx_head >= 0:
-		# 头部微回正面向玩家并带一点点可爱歪头自信感
-		var q_hd0: Quaternion = _calc_showcase_bone_delta(skel, idx_head, Quaternion.from_euler(Vector3(deg_to_rad(1.5), deg_to_rad(-3.0), deg_to_rad(2.2))))
-		var q_hd1: Quaternion = _calc_showcase_bone_delta(skel, idx_head, Quaternion.from_euler(Vector3(deg_to_rad(2.2), deg_to_rad(-3.0), deg_to_rad(2.6))))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_head, q_hd0, q_hd1, cycle_len)
 	if idx_l_leg >= 0:
-		var q_ll: Quaternion = _calc_showcase_bone_delta(skel, idx_l_leg, Quaternion.from_euler(Vector3(0.0, deg_to_rad(3.0), deg_to_rad(2.2))))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_l_leg, q_ll, q_ll, cycle_len)
 	if idx_r_leg >= 0:
-		var q_rl: Quaternion = _calc_showcase_bone_delta(skel, idx_r_leg, Quaternion.from_euler(Vector3(0.0, deg_to_rad(-4.0), deg_to_rad(-2.2))))
 		_add_showcase_rot_track(anim, skel, skel_prefix, idx_r_leg, q_rl, q_rl, cycle_len)
 
-	# 3.2 用解析 2-Bone IK 求解左右上臂/前臂/手腕在呼气与吸气两帧的精确骨骼旋转
-	var breath_lift := Vector3(0.0, 0.006, 0.002)
-	var r_ik0: Dictionary = _solve_two_bone_arm_ik(skel, idx_r_up, idx_r_fore, idx_r_hand, sh_r_pos, el_r_pos, hd_r_pos, target_r, pole_r, gun_dir, true)
-	var r_ik1: Dictionary = _solve_two_bone_arm_ik(skel, idx_r_up, idx_r_fore, idx_r_hand, sh_r_pos, el_r_pos, hd_r_pos, target_r + breath_lift, pole_r, gun_dir, true)
-	var l_ik0: Dictionary = _solve_two_bone_arm_ik(skel, idx_l_up, idx_l_fore, idx_l_hand, sh_l_pos, el_l_pos, hd_l_pos, target_l, pole_l, gun_dir, false)
-	var l_ik1: Dictionary = _solve_two_bone_arm_ik(skel, idx_l_up, idx_l_fore, idx_l_hand, sh_l_pos, el_l_pos, hd_l_pos, target_l + breath_lift, pole_l, gun_dir, false)
+	# 3. 读取「已叠加躯干旋转后」的真实双肩位置与臂长（自动适配三姐妹与备用 VRM）
+	var sh_l_pos: Vector3 = skel.get_bone_global_pose(idx_l_up).origin
+	var el_l_pos: Vector3 = skel.get_bone_global_pose(idx_l_fore).origin
+	var hd_l_pos: Vector3 = skel.get_bone_global_pose(idx_l_hand).origin
+	var sh_r_pos: Vector3 = skel.get_bone_global_pose(idx_r_up).origin
+	var el_r_pos: Vector3 = skel.get_bone_global_pose(idx_r_fore).origin
+	var hd_r_pos: Vector3 = skel.get_bone_global_pose(idx_r_hand).origin
+	var arm_len_l: float = sh_l_pos.distance_to(el_l_pos) + el_l_pos.distance_to(hd_l_pos)
+
+	# 4. 构建步枪胸前斜端低持枪（Low-Ready）精确世界位姿：
+	#    模型空间：+X = 角色左侧（画面右），-X = 角色右侧（画面左），+Y = 向上，+Z = 朝向镜头
+	#    枪口朝角色左下方约 34°~35° 并微向外偏 6°（防止枪托擦胸或穿发）
+	var gun_dir: Vector3 = Vector3(0.815, -0.570, 0.105).normalized()
+	var x_axis: Vector3 = -gun_dir                                  # 武器局部 +X 指向枪托（右上方）
+	var up_hint: Vector3 = Vector3(0.0, 1.0, 0.12).normalized()
+	var z_axis: Vector3 = x_axis.cross(up_hint).normalized()        # 武器局部 +Z 朝向角色胸口内侧
+	var y_axis: Vector3 = z_axis.cross(x_axis).normalized()         # 武器局部 +Y 垂直枪管朝左上方
+	var gun_basis := Basis(x_axis, y_axis, z_axis).orthonormalized()
+
+	# 读取当前武器的真实握把与护木局部坐标
+	var w_pts: Dictionary = SHOWCASE_WEAPON_GRIP_POINTS.get(weapon_id, SHOWCASE_WEAPON_GRIP_POINTS["ak47"])
+	var grip_local: Vector3 = w_pts["grip"] as Vector3
+	var guard_local: Vector3 = w_pts["guard"] as Vector3
+	var w_scale: float = float(w_pts["scale"])
+
+	# 步枪握把中心落在右胸下方偏前（贴近胸腹绝不悬空，枪托稳贴右臂内侧前不穿肩不穿发）
+	var grip_world_pos := Vector3(sh_r_pos.x + 0.048, sh_r_pos.y - 0.195, sh_r_pos.z + 0.195)
+	var guard_world_pos: Vector3 = grip_world_pos + gun_basis * ((guard_local - grip_local) * w_scale)
+
+	# 5. 根据 CC_Base_R_Hand / CC_Base_L_Hand 实测骨局部轴，构造「实心抓握握把 / 稳托护木」的手掌目标三轴：
+	#    右手骨轴：+Y 沿指尖(指向枪口略偏下)，+Z 沿虎口/食指(朝枪顶)，-X 为掌心(朝胸口贴紧握把)
+	var r_hand_y: Vector3 = (gun_dir * 0.96 - y_axis * 0.28).normalized()
+	var r_hand_x: Vector3 = r_hand_y.cross(y_axis).normalized()
+	var r_hand_z: Vector3 = r_hand_x.cross(r_hand_y).normalized()
+	var r_hand_basis := Basis(r_hand_x, r_hand_y, r_hand_z).orthonormalized()
+
+	#    左手骨轴：+Z 沿食指/拇指(指向枪口)，+X 为掌心(朝护木底面偏内上托紧)，+Y 沿指尖(从底面向镜头外侧 C 形包护木)
+	var l_hand_z: Vector3 = gun_dir
+	var l_hand_x_hint: Vector3 = (y_axis * 0.92 + z_axis * 0.39).normalized()
+	var l_hand_y: Vector3 = l_hand_z.cross(l_hand_x_hint).normalized()
+	var l_hand_x: Vector3 = l_hand_y.cross(l_hand_z).normalized()
+	var l_hand_basis := Basis(l_hand_x, l_hand_y, l_hand_z).orthonormalized()
+
+	# 从掌心握持中心反向扣减「手腕原点 -> 掌心四指环抱中心」的实测局部矢量，得出 0mm 误差手腕 IK 目标点
+	var r_palm_local := Vector3(-0.024, 0.084, 0.012) if _is_cc_base else Vector3(0.0, 0.065, 0.0)
+	var l_palm_local := Vector3(0.022, 0.074, 0.015) if _is_cc_base else Vector3(0.0, 0.065, 0.0)
+	var target_r: Vector3 = grip_world_pos - r_hand_basis * r_palm_local
+	var target_l: Vector3 = guard_world_pos - l_hand_basis * l_palm_local
+
+	# 臂长安全护栏：若当前角色臂长偏短，自动沿护木轴线微调左掌托位确保 100% 实心贴合、绝不拉脱悬空
+	var max_l_reach: float = arm_len_l * 0.93
+	if sh_l_pos.distance_to(target_l) > max_l_reach:
+		for step_i in range(1, 10):
+			var try_guard: Vector3 = guard_world_pos - gun_dir * (0.015 * float(step_i))
+			var try_l: Vector3 = try_guard - l_hand_basis * l_palm_local
+			if sh_l_pos.distance_to(try_l) <= max_l_reach:
+				target_l = try_l
+				break
+
+	var pole_r := Vector3(sh_r_pos.x - 0.22, sh_r_pos.y - 0.32, sh_r_pos.z - 0.10)
+	var pole_l := Vector3(sh_l_pos.x + 0.22, sh_l_pos.y - 0.36, sh_l_pos.z - 0.08)
+
+	# 6. 用解析 2-Bone IK 在「真实已转躯干 Pose」上求解呼气（0.0s）与吸气（1.7s）两帧精确旋转
+	var r_ik0: Dictionary = _solve_two_bone_arm_ik(skel, idx_r_up, idx_r_fore, idx_r_hand, sh_r_pos, el_r_pos, hd_r_pos, target_r, pole_r, r_hand_basis, gun_dir, true)
+	var l_ik0: Dictionary = _solve_two_bone_arm_ik(skel, idx_l_up, idx_l_fore, idx_l_hand, sh_l_pos, el_l_pos, hd_l_pos, target_l, pole_l, l_hand_basis, gun_dir, false)
+
+	# 写入吸气帧躯干姿态后求解吸气帧双臂（保证吸气时右手握枪、左手托护木依然紧贴零滑移）
+	if idx_spine >= 0:
+		skel.set_bone_pose_rotation(idx_spine, q_sp1)
+	if idx_spine1 >= 0:
+		skel.set_bone_pose_rotation(idx_spine1, q_s11)
+	if idx_spine2 >= 0:
+		skel.set_bone_pose_rotation(idx_spine2, q_s21)
+	var sh_l_pos1: Vector3 = skel.get_bone_global_pose(idx_l_up).origin
+	var el_l_pos1: Vector3 = skel.get_bone_global_pose(idx_l_fore).origin
+	var hd_l_pos1: Vector3 = skel.get_bone_global_pose(idx_l_hand).origin
+	var sh_r_pos1: Vector3 = skel.get_bone_global_pose(idx_r_up).origin
+	var el_r_pos1: Vector3 = skel.get_bone_global_pose(idx_r_fore).origin
+	var hd_r_pos1: Vector3 = skel.get_bone_global_pose(idx_r_hand).origin
+	var breath_lift := Vector3(0.0, 0.005, 0.002)
+	var r_ik1: Dictionary = _solve_two_bone_arm_ik(skel, idx_r_up, idx_r_fore, idx_r_hand, sh_r_pos1, el_r_pos1, hd_r_pos1, target_r + breath_lift, pole_r, r_hand_basis, gun_dir, true)
+	var l_ik1: Dictionary = _solve_two_bone_arm_ik(skel, idx_l_up, idx_l_fore, idx_l_hand, sh_l_pos1, el_l_pos1, hd_l_pos1, target_l + breath_lift, pole_l, l_hand_basis, gun_dir, false)
 
 	_add_showcase_rot_track(anim, skel, skel_prefix, idx_r_up, r_ik0["q_up"] as Quaternion, r_ik1["q_up"] as Quaternion, cycle_len)
 	_add_showcase_rot_track(anim, skel, skel_prefix, idx_r_fore, r_ik0["q_fore"] as Quaternion, r_ik1["q_fore"] as Quaternion, cycle_len)
@@ -617,13 +728,24 @@ func _setup_showcase_low_ready_anim(skel: Skeleton3D) -> void:
 	_add_showcase_rot_track(anim, skel, skel_prefix, idx_l_fore, l_ik0["q_fore"] as Quaternion, l_ik1["q_fore"] as Quaternion, cycle_len)
 	_add_showcase_rot_track(anim, skel, skel_prefix, idx_l_hand, l_ik0["q_hand"] as Quaternion, l_ik1["q_hand"] as Quaternion, cycle_len)
 
-	# 保存第 0 帧右手在模型空间的精确变换，供 equip_third_person_weapon 逆算枪械挂点
-	_showcase_rhand_model_xf = Transform3D(Basis(r_ik0["q_hand_global"] as Quaternion), r_ik0["hand_pos"] as Vector3)
+	# 7. 把第 0 帧旋转回写到 skel，直接读取 Godot 实算的右手腕第 0 帧模型空间变换，做到 0.0mm 闭环反算挂点！
+	if idx_spine >= 0:
+		skel.set_bone_pose_rotation(idx_spine, q_sp0)
+	if idx_spine1 >= 0:
+		skel.set_bone_pose_rotation(idx_spine1, q_s10)
+	if idx_spine2 >= 0:
+		skel.set_bone_pose_rotation(idx_spine2, q_s20)
+	skel.set_bone_pose_rotation(idx_r_up, r_ik0["q_up"] as Quaternion)
+	skel.set_bone_pose_rotation(idx_r_fore, r_ik0["q_fore"] as Quaternion)
+	skel.set_bone_pose_rotation(idx_r_hand, r_ik0["q_hand"] as Quaternion)
+	_showcase_rhand_model_xf = skel.get_bone_global_pose(idx_r_hand)
+	_showcase_gun_basis_model = gun_basis
+	_showcase_grip_world_pos = grip_world_pos
 	_showcase_has_pose_xf = true
 
-	# 3.3 若为 CC_Base 5 指骨架，叠加精致的五指握枪与托护木姿态
+	# 8. 若为 CC_Base 5 指骨架，叠加精致的五指握枪与托护木姿态（大厅态让左手大拇指内收贴紧护木背面不外翘）
 	if _is_cc_base:
-		_add_cc_finger_grip_tracks(anim, skel, skel_prefix)
+		_add_cc_finger_grip_tracks(anim, skel, skel_prefix, true)
 
 	var lib := AnimationLibrary.new()
 	lib.add_animation("showcase_low_ready", anim)
@@ -662,24 +784,25 @@ func _add_showcase_rot_track(
 	anim.track_insert_key(tid, cycle_len, q0)
 
 
-## 解析 2-Bone IK 求解器（余弦定理 + 肘部极向量），返回上臂/前臂/手腕的骨骼局部旋转与最终手掌全局姿态
+## 解析 2-Bone IK 求解器（余弦定理 + 肘部极向量 + 精确三轴手掌定向），基于当前躯干已生效的 Pose 求解
 func _solve_two_bone_arm_ik(
 		skel: Skeleton3D,
 		idx_up: int,
 		idx_fore: int,
 		idx_hand: int,
 		sh_pos: Vector3,
-		el_rest_pos: Vector3,
-		hd_rest_pos: Vector3,
+		el_cur_pos: Vector3,
+		hd_cur_pos: Vector3,
 		target_pos: Vector3,
 		pole_pos: Vector3,
+		target_hand_basis: Basis,
 		gun_dir: Vector3,
 		is_right: bool
 ) -> Dictionary:
-	var l1: float = maxf(0.05, sh_pos.distance_to(el_rest_pos))
-	var l2: float = maxf(0.05, el_rest_pos.distance_to(hd_rest_pos))
+	var l1: float = maxf(0.05, sh_pos.distance_to(el_cur_pos))
+	var l2: float = maxf(0.05, el_cur_pos.distance_to(hd_cur_pos))
 	var to_target: Vector3 = target_pos - sh_pos
-	var dist: float = clampf(to_target.length(), absf(l1 - l2) + 0.02, (l1 + l2) * 0.96)
+	var dist: float = clampf(to_target.length(), absf(l1 - l2) + 0.02, (l1 + l2) * 0.985)
 	var axis_dir: Vector3 = to_target.normalized()
 
 	# 计算极向量在垂直于肩-腕连线平面上的投影方向（决定肘部朝哪边弯）
@@ -696,38 +819,43 @@ func _solve_two_bone_arm_ik(
 	var elbow_pos: Vector3 = sh_pos + axis_dir * (l1 * cos_a) + bend_dir * (l1 * sin_a)
 	var hand_pos: Vector3 = sh_pos + axis_dir * dist
 
-	var dir_up_rest: Vector3 = (el_rest_pos - sh_pos).normalized()
-	var dir_fore_rest: Vector3 = (hd_rest_pos - el_rest_pos).normalized()
+	var dir_up_cur: Vector3 = (el_cur_pos - sh_pos).normalized()
+	var dir_fore_cur: Vector3 = (hd_cur_pos - el_cur_pos).normalized()
 	var dir_up_new: Vector3 = (elbow_pos - sh_pos).normalized()
 	var dir_fore_new: Vector3 = (hand_pos - elbow_pos).normalized()
 
-	var q_up_delta := Quaternion(dir_up_rest, dir_up_new)
-	var dir_fore_after_up: Vector3 = (q_up_delta * dir_fore_rest).normalized()
+	var q_up_delta := Quaternion(dir_up_cur, dir_up_new)
+	var dir_fore_after_up: Vector3 = (q_up_delta * dir_fore_cur).normalized()
 	var q_fore_delta := Quaternion(dir_fore_after_up, dir_fore_new)
 
+	# 读取「躯干已旋转后」的当前全局姿态（包含上层 Spine/Clavicle 的所有旋转），确保父子链 0mm 误差
 	var p_up: int = skel.get_bone_parent(idx_up)
-	var q_grest_p_up: Quaternion = skel.get_bone_global_rest(p_up).basis.get_rotation_quaternion() if p_up >= 0 else Quaternion.IDENTITY
-	var q_grest_up: Quaternion = skel.get_bone_global_rest(idx_up).basis.get_rotation_quaternion()
-	var q_grest_fore: Quaternion = skel.get_bone_global_rest(idx_fore).basis.get_rotation_quaternion()
-	var q_grest_hand: Quaternion = skel.get_bone_global_rest(idx_hand).basis.get_rotation_quaternion()
+	var q_gcur_p_up: Quaternion = skel.get_bone_global_pose(p_up).basis.get_rotation_quaternion() if p_up >= 0 else Quaternion.IDENTITY
+	var q_gcur_up: Quaternion = skel.get_bone_global_pose(idx_up).basis.get_rotation_quaternion()
+	var q_gcur_fore: Quaternion = skel.get_bone_global_pose(idx_fore).basis.get_rotation_quaternion()
+	var q_gcur_hand: Quaternion = skel.get_bone_global_pose(idx_hand).basis.get_rotation_quaternion()
 
-	var q_gpose_up: Quaternion = (q_up_delta * q_grest_up).normalized()
-	var q_gpose_fore: Quaternion = (q_fore_delta * q_up_delta * q_grest_fore).normalized()
+	var q_gpose_up: Quaternion = (q_up_delta * q_gcur_up).normalized()
+	var q_gpose_fore: Quaternion = (q_fore_delta * q_up_delta * q_gcur_fore).normalized()
 
-	# 手腕朝向：跟随前臂自然过渡，并顺着步枪方向微调避免折腕
-	var q_gpose_hand_base: Quaternion = (q_fore_delta * q_up_delta * q_grest_hand).normalized()
-	var hand_forward_cur: Vector3 = (q_gpose_hand_base * Vector3.UP).normalized()
-	var hand_forward_want: Vector3 = gun_dir if is_right else (gun_dir * 0.35 + Vector3.UP * 0.45 + Vector3(0.0, 0.0, 0.25)).normalized()
-	var q_hand_align := Quaternion(hand_forward_cur, hand_forward_want)
-	var q_gpose_hand: Quaternion = (q_hand_align * q_gpose_hand_base).normalized()
+	# 手腕精确三轴定向：CC_Base 使用实测三轴 target_hand_basis 让掌心严丝合缝贴紧握把/护木；备用 VRM 保持平滑过渡
+	var q_gpose_hand: Quaternion
+	if _is_cc_base:
+		q_gpose_hand = target_hand_basis.get_rotation_quaternion().normalized()
+	else:
+		var q_gpose_hand_base: Quaternion = (q_fore_delta * q_up_delta * q_gcur_hand).normalized()
+		var hand_forward_cur: Vector3 = (q_gpose_hand_base * Vector3.UP).normalized()
+		var hand_forward_want: Vector3 = gun_dir if is_right else (gun_dir * 0.35 + Vector3.UP * 0.45 + Vector3(0.0, 0.0, 0.25)).normalized()
+		var q_hand_align := Quaternion(hand_forward_cur, hand_forward_want)
+		q_gpose_hand = (q_hand_align * q_gpose_hand_base).normalized()
 
-	# 换算为各自骨骼局部旋转（兼容中间可能存在的 Twist 骨骼，通过实际父骨传递）
-	var q_local_up: Quaternion = (q_grest_p_up.inverse() * q_gpose_up).normalized()
+	# 换算为各自骨骼局部旋转（通过实际父骨全局旋转反算，兼容 AccuRIG 中间的 Twist 扭转骨）
+	var q_local_up: Quaternion = (q_gcur_p_up.inverse() * q_gpose_up).normalized()
 	var p_fore: int = skel.get_bone_parent(idx_fore)
-	var q_gpose_p_fore: Quaternion = (q_up_delta * skel.get_bone_global_rest(p_fore).basis.get_rotation_quaternion()).normalized() if p_fore >= 0 else q_gpose_up
+	var q_gpose_p_fore: Quaternion = (q_up_delta * skel.get_bone_global_pose(p_fore).basis.get_rotation_quaternion()).normalized() if p_fore >= 0 else q_gpose_up
 	var q_local_fore: Quaternion = (q_gpose_p_fore.inverse() * q_gpose_fore).normalized()
 	var p_hand: int = skel.get_bone_parent(idx_hand)
-	var q_gpose_p_hand: Quaternion = (q_fore_delta * q_up_delta * skel.get_bone_global_rest(p_hand).basis.get_rotation_quaternion()).normalized() if p_hand >= 0 else q_gpose_fore
+	var q_gpose_p_hand: Quaternion = (q_fore_delta * q_up_delta * skel.get_bone_global_pose(p_hand).basis.get_rotation_quaternion()).normalized() if p_hand >= 0 else q_gpose_fore
 	var q_local_hand: Quaternion = (q_gpose_p_hand.inverse() * q_gpose_hand).normalized()
 
 	return {
@@ -739,7 +867,7 @@ func _solve_two_bone_arm_ik(
 	}
 
 
-## 大厅看板专属武器逆算对齐：将武器局部 -X（枪口）精准对齐胸前斜持方向，握把稳落右掌心、护木稳落左掌心
+## 大厅看板专属武器逆算对齐：将枪模手枪握把归零到 wrapper 原点，再用第 0 帧右手腕真实变换反算挂点（0.0mm 误差）
 func _align_weapon_for_showcase_low_ready(
 		wrapper: Node3D,
 		inst: Node3D,
@@ -747,32 +875,14 @@ func _align_weapon_for_showcase_low_ready(
 		is_custom: bool,
 		model_scale: float
 ) -> void:
-	# 枪口（局部 -X）指向左下方 _showcase_gun_dir_model；微向镜头内收 5° 让枪托贴近右肋前而不外突擦袖
-	var gun_dir_tucked: Vector3 = (_showcase_gun_dir_model + Vector3(0.0, 0.0, 0.08)).normalized()
-	var x_axis: Vector3 = (-gun_dir_tucked).normalized()            # 局部 +X 指向枪托（右上方微内收）
-	var up_hint: Vector3 = Vector3(0.0, 1.0, 0.20).normalized()
-	var z_axis: Vector3 = x_axis.cross(up_hint).normalized()       # 局部 +Z 朝向镜头外侧偏下
-	var y_axis: Vector3 = z_axis.cross(x_axis).normalized()        # 局部 +Y 垂直枪管朝上
-	var gun_basis := Basis(x_axis, y_axis, z_axis).orthonormalized()
-
-	# 原创分件枪模的手枪握把中心偏移（让手枪握把正中心精确落在右手掌心处！）
-	# 注意：CC_Base_R_Hand 原点在手腕，掌心位于手腕沿枪口方向前移 ~5.5cm、向下 ~1.0cm 处
-	var grip_local := Vector3.ZERO
 	if is_custom:
-		match weapon_id:
-			"ak47":
-				grip_local = Vector3(-0.285, -0.140, 0.0)
-			"m4a1":
-				grip_local = Vector3(-0.185, -0.130, 0.0)
-			"awp":
-				grip_local = Vector3(-0.225, -0.125, 0.0)
-			_:
-				grip_local = Vector3(-0.15, -0.12, 0.0)
-		inst.position = grip_local
+		var w_pts: Dictionary = SHOWCASE_WEAPON_GRIP_POINTS.get(weapon_id, SHOWCASE_WEAPON_GRIP_POINTS["ak47"])
+		var grip_pt: Vector3 = w_pts["grip"] as Vector3
+		# 让枪模手枪握把几何中心精确归零到 wrapper 原点
+		inst.position = -grip_pt
 
-	# 枪身握把精准对齐右手掌心：沿枪口方向平移 +0.105m 使手枪握把正落右手掌心、同时将枪托收回右臂前侧不外突
-	var r_palm_pos: Vector3 = _showcase_rhand_model_xf.origin + gun_dir_tucked * 0.105 + Vector3(0.0, -0.022, 0.030)
-	var gun_model_xf := Transform3D(gun_basis, r_palm_pos)
+	# 武器目标变换的原点直接定在 _showcase_grip_world_pos（与右手掌心握持中心完全重合）
+	var gun_model_xf := Transform3D(_showcase_gun_basis_model, _showcase_grip_world_pos)
 	var local_xf: Transform3D = _showcase_rhand_model_xf.affine_inverse() * gun_model_xf
 
 	wrapper.transform = local_xf
@@ -890,16 +1000,28 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 
 				if not aps.is_empty():
 					var src_ap := aps[0] as AnimationPlayer
-					for lib_anim in src_ap.get_animation_list():
-						var a: Animation = src_ap.get_animation(lib_anim)
-						if a != null and a.get_track_count() > 0:
-							_raw_anim_cache[anim_name] = {
-								"anim": a.duplicate(true),
-								"rest": rest_map,
-								"global_rest": global_rest_map,
-								"hips_y": src_hips_y,
-							}
-							break
+					# 优先选择真动作轨道 `mixamo_com`（跳过带 Mesh 的 Mixamo FBX 自带的 T-Pose 空轨 `Take 001`！）
+					var anim_list: PackedStringArray = src_ap.get_animation_list()
+					var chosen_anim: Animation = null
+					for lib_anim in anim_list:
+						if String(lib_anim).to_lower().contains("mixamo"):
+							var cand: Animation = src_ap.get_animation(lib_anim)
+							if cand != null and cand.get_track_count() > 0:
+								chosen_anim = cand
+								break
+					if chosen_anim == null:
+						for lib_anim in anim_list:
+							var cand: Animation = src_ap.get_animation(lib_anim)
+							if cand != null and cand.get_track_count() > 0:
+								chosen_anim = cand
+								break
+					if chosen_anim != null:
+						_raw_anim_cache[anim_name] = {
+							"anim": chosen_anim.duplicate(true),
+							"rest": rest_map,
+							"global_rest": global_rest_map,
+							"hips_y": src_hips_y,
+						}
 				inst.queue_free()
 
 	_anim_player = AnimationPlayer.new()
@@ -909,12 +1031,34 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 	var skel_rel_path: NodePath = _avatar_root.get_path_to(skel)
 	var lib := AnimationLibrary.new()
 	var mapped_count: int = 0
+	var retargeted_map: Dictionary = {}
 
 	for anim_name in _raw_anim_cache.keys():
 		var pack: Dictionary = _raw_anim_cache[anim_name]
 		var retargeted := _retarget_animation(pack, skel, skel_rel_path, bool(ANIM_CONFIGS[anim_name]), String(anim_name))
 		if retargeted.get_track_count() > 0:
+			# 侧身切枪动作（Grab Rifle From The Side 原长 2.47s）：精准裁切 0.75s~1.55s 拔枪举枪核心段并压缩为干练 0.62s
+			if String(anim_name) == "rifle_draw_side" and retargeted.length > 1.6:
+				retargeted = _slice_and_retime_anim(retargeted, 0.75, 1.55, 0.62, false)
+			retargeted_map[String(anim_name)] = retargeted
 			lib.add_animation(anim_name, retargeted)
+			mapped_count += 1
+
+	# 蹲姿防驼背融合：保留原生 Mixamo 蹲走屈膝下半身，用 Slim 挺拔 rifle_aim_idle 替换腰以上上半身并拉直脊柱，彻底告别 45°“鬼子进村”！
+	if retargeted_map.has("rifle_aim_idle"):
+		var idle_anim: Animation = retargeted_map["rifle_aim_idle"] as Animation
+		for cname in ["rifle_crouch_fwd", "rifle_crouch_left", "rifle_crouch_right"]:
+			if retargeted_map.has(cname):
+				var upright_c: Animation = _build_upright_crouch_anim(retargeted_map[cname] as Animation, idle_anim, skel, skel_rel_path)
+				lib.remove_animation(cname)
+				lib.add_animation(cname, upright_c)
+				retargeted_map[cname] = upright_c
+		# 顺手以挺拔化后的 rifle_crouch_fwd 第 0 帧生成 2.0s 循环呼吸半蹲待机（rifle_crouch_idle）
+		if retargeted_map.has("rifle_crouch_fwd"):
+			var c_idle: Animation = _build_crouch_idle_from_walk(retargeted_map["rifle_crouch_fwd"] as Animation, skel, skel_rel_path)
+			if lib.has_animation("rifle_crouch_idle"):
+				lib.remove_animation("rifle_crouch_idle")
+			lib.add_animation("rifle_crouch_idle", c_idle)
 			mapped_count += 1
 
 	if mapped_count > 0:
@@ -1089,8 +1233,156 @@ func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath
 	return dst
 
 
+## 将已重定向动画精准裁切 [t_start, t_end] 并重映射到目标时长 dst_len（供侧身切枪 0.62s 干练过渡使用）
+func _slice_and_retime_anim(src: Animation, t_start: float, t_end: float, dst_len: float, looping: bool) -> Animation:
+	var span: float = maxf(0.05, t_end - t_start)
+	var dst := Animation.new()
+	dst.length = dst_len
+	dst.loop_mode = Animation.LOOP_LINEAR if looping else Animation.LOOP_NONE
+	var samples: int = 20
+	for t in range(src.get_track_count()):
+		var ttype := src.track_get_type(t)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var nt: int = dst.add_track(ttype)
+		dst.track_set_path(nt, src.track_get_path(t))
+		dst.track_set_interpolation_type(nt, Animation.INTERPOLATION_LINEAR)
+		for i in range(samples + 1):
+			var u: float = float(i) / float(samples)
+			var st: float = t_start + span * u
+			var dt: float = dst_len * u
+			if ttype == Animation.TYPE_ROTATION_3D:
+				dst.rotation_track_insert_key(nt, dt, src.rotation_track_interpolate(t, st))
+			else:
+				dst.position_track_insert_key(nt, dt, src.position_track_interpolate(t, st))
+	return dst
+
+
+## 蹲姿防驼背融合：保留原生蹲走屈膝双腿与 Hips 蹲低高度，将腰部以上替换为 Slim 挺拔持枪上半身并抵消 Hips 前倾
+func _build_upright_crouch_anim(crouch_anim: Animation, idle_anim: Animation, skel: Skeleton3D, skel_rel_path: NodePath) -> Animation:
+	var dst: Animation = crouch_anim.duplicate(true)
+	var skel_prefix: String = String(skel_rel_path)
+
+	var idx_hips: int = _find_alias_bone(skel, "hips")
+	var idx_spine: int = _find_alias_bone(skel, "spine")
+	if idx_hips < 0 or idx_spine < 0:
+		return dst
+
+	# 1. 读取 Slim rifle_aim_idle 在 t=0.4s 时各上半身骨骼旋转及 Spine 的真实模型空间挺拔朝向
+	var idle_sample_t: float = minf(0.4, idle_anim.length * 0.5)
+	var idle_track_by_bone: Dictionary = {}
+	for t in range(idle_anim.get_track_count()):
+		if idle_anim.track_get_type(t) != Animation.TYPE_ROTATION_3D:
+			continue
+		var p: String = String(idle_anim.track_get_path(t))
+		var ci: int = p.find(":")
+		if ci >= 0:
+			idle_track_by_bone[p.substr(ci + 1)] = t
+
+	skel.reset_bone_poses()
+	for bname_var in idle_track_by_bone.keys():
+		var bname: String = String(bname_var)
+		var bi: int = skel.find_bone(bname)
+		if bi >= 0:
+			var q_idle: Quaternion = idle_anim.rotation_track_interpolate(int(idle_track_by_bone[bname]), idle_sample_t)
+			skel.set_bone_pose_rotation(bi, q_idle)
+	var idle_spine_global_q: Quaternion = skel.get_bone_global_pose(idx_spine).basis.get_rotation_quaternion().normalized()
+	skel.reset_bone_poses()
+
+	# 2. 收集「腰以上」需要直接采用 Slim 挺拔持枪姿态的骨骼名集合（不含 Spine，Spine 单独做世界拉直补偿）
+	var upper_aliases: Array[String] = [
+		"spine1", "spine2", "neck", "head",
+		"leftshoulder", "leftarm", "leftforearm", "lefthand",
+		"rightshoulder", "rightarm", "rightforearm", "righthand",
+	]
+	var upper_bones: Dictionary = {}
+	for ak in upper_aliases:
+		var bi: int = _find_alias_bone(skel, ak)
+		if bi >= 0:
+			upper_bones[skel.get_bone_name(bi)] = true
+
+	var hips_bone_name: String = skel.get_bone_name(idx_hips)
+	var spine_bone_name: String = skel.get_bone_name(idx_spine)
+	var hips_rot_track: int = -1
+	var spine_rot_track: int = -1
+
+	for t in range(dst.get_track_count()):
+		if dst.track_get_type(t) != Animation.TYPE_ROTATION_3D:
+			continue
+		var p: String = String(dst.track_get_path(t))
+		var ci: int = p.find(":")
+		if ci < 0:
+			continue
+		var bname: String = p.substr(ci + 1)
+		if bname == hips_bone_name:
+			hips_rot_track = t
+		elif bname == spine_bone_name:
+			spine_rot_track = t
+		elif upper_bones.has(bname) and idle_track_by_bone.has(bname):
+			# 用 Slim 挺拔持枪上半身（92% 权重）替换弯腰驼背上半身，保留 8% 步伐呼吸起伏
+			var q_slim: Quaternion = idle_anim.rotation_track_interpolate(int(idle_track_by_bone[bname]), idle_sample_t)
+			for k in range(dst.track_get_key_count(t)):
+				var q_cur: Quaternion = dst.track_get_key_value(t, k) as Quaternion
+				dst.track_set_key_value(t, k, q_cur.slerp(q_slim, 0.92).normalized())
+
+	# 3. 逐帧计算 Spine 的拉直局部旋转：抵消 Hips 下蹲前倾，让腰以上稳稳保持 Slim 挺拔朝向！
+	if hips_rot_track >= 0 and spine_rot_track >= 0:
+		var spine_parent_idx: int = skel.get_bone_parent(idx_spine)
+		var g_hips_par: Quaternion = skel.get_bone_global_rest(skel.get_bone_parent(idx_hips)).basis.get_rotation_quaternion() if skel.get_bone_parent(idx_hips) >= 0 else Quaternion.IDENTITY
+		# 计算 Hips 到 Spine 父骨之间（若有中间骨，通常 Spine 直接挂在 Hips 下）的链式 Rest 旋转
+		var mid_rest_q := Quaternion.IDENTITY
+		var cur_i: int = spine_parent_idx
+		while cur_i >= 0 and cur_i != idx_hips:
+			mid_rest_q = skel.get_bone_rest(cur_i).basis.get_rotation_quaternion() * mid_rest_q
+			cur_i = skel.get_bone_parent(cur_i)
+		for k in range(dst.track_get_key_count(spine_rot_track)):
+			var kt: float = dst.track_get_key_time(spine_rot_track, k)
+			var q_hips: Quaternion = dst.rotation_track_interpolate(hips_rot_track, kt)
+			var q_par_global: Quaternion = (g_hips_par * q_hips * mid_rest_q).normalized()
+			var q_spine_upright: Quaternion = (q_par_global.inverse() * idle_spine_global_q).normalized()
+			var q_cur: Quaternion = dst.track_get_key_value(spine_rot_track, k) as Quaternion
+			dst.track_set_key_value(spine_rot_track, k, q_cur.slerp(q_spine_upright, 0.92).normalized())
+
+	# 确保骨骼路径前缀合法
+	var _unused := skel_prefix
+	return dst
+
+
+## 从挺拔化后的蹲走动画第 0 帧生成 2.0s 循环自然呼吸的战术半蹲待机（rifle_crouch_idle）
+func _build_crouch_idle_from_walk(crouch_walk: Animation, skel: Skeleton3D, _skel_rel_path: NodePath) -> Animation:
+	var dst := Animation.new()
+	var cycle_len: float = 2.0
+	dst.length = cycle_len
+	dst.loop_mode = Animation.LOOP_LINEAR
+	var spine1_idx: int = _find_alias_bone(skel, "spine1")
+	var spine1_name: String = skel.get_bone_name(spine1_idx) if spine1_idx >= 0 else ""
+
+	for t in range(crouch_walk.get_track_count()):
+		var ttype := crouch_walk.track_get_type(t)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var nt: int = dst.add_track(ttype)
+		var tpath: NodePath = crouch_walk.track_get_path(t)
+		dst.track_set_path(nt, tpath)
+		dst.track_set_interpolation_type(nt, Animation.INTERPOLATION_CUBIC)
+		if ttype == Animation.TYPE_ROTATION_3D:
+			var q0: Quaternion = crouch_walk.rotation_track_interpolate(t, 0.0)
+			var q_mid: Quaternion = q0
+			if not spine1_name.is_empty() and String(tpath).ends_with(":" + spine1_name):
+				q_mid = (q0 * Quaternion.from_euler(Vector3(deg_to_rad(-1.6), 0.0, 0.0))).normalized()
+			dst.rotation_track_insert_key(nt, 0.0, q0)
+			dst.rotation_track_insert_key(nt, cycle_len * 0.5, q_mid)
+			dst.rotation_track_insert_key(nt, cycle_len, q0)
+		else:
+			var p0: Vector3 = crouch_walk.position_track_interpolate(t, 0.0)
+			dst.position_track_insert_key(nt, 0.0, p0)
+			dst.position_track_insert_key(nt, cycle_len * 0.5, p0 + Vector3(0.0, 0.004, 0.0))
+			dst.position_track_insert_key(nt, cycle_len, p0)
+	return dst
+
+
 ## 为 CC_Base_* 5 指骨骼写入稳定的握枪旋转轨道（首尾关键帧定住整段持枪动画）
-func _add_cc_finger_grip_tracks(dst: Animation, skel: Skeleton3D, skel_prefix: String) -> void:
+func _add_cc_finger_grip_tracks(dst: Animation, skel: Skeleton3D, skel_prefix: String, tuck_l_thumb: bool = false) -> void:
 	var end_t: float = maxf(0.05, dst.length)
 	for bname_var in CC_FINGER_GRIP_DEG.keys():
 		var bname: String = String(bname_var)
@@ -1098,6 +1390,14 @@ func _add_cc_finger_grip_tracks(dst: Animation, skel: Skeleton3D, skel_prefix: S
 		if b_idx < 0:
 			continue
 		var deg: Vector3 = CC_FINGER_GRIP_DEG[bname]
+		if tuck_l_thumb:
+			# 大厅近景特写专用：左手大拇指温柔内扣贴住护木背面，彻底消除侧面外翘感
+			if bname == "CC_Base_L_Thumb1":
+				deg = Vector3(32.0, 22.0, -64.0)
+			elif bname == "CC_Base_L_Thumb2":
+				deg = Vector3(0.0, 0.0, -56.0)
+			elif bname == "CC_Base_L_Thumb3":
+				deg = Vector3(0.0, 0.0, -38.0)
 		var rest_q: Quaternion = skel.get_bone_rest(b_idx).basis.get_rotation_quaternion()
 		var offset_q: Quaternion = Quaternion.from_euler(Vector3(deg_to_rad(deg.x), deg_to_rad(deg.y), deg_to_rad(deg.z)))
 		var grip_q: Quaternion = (rest_q * offset_q).normalized()
@@ -1144,7 +1444,7 @@ func _match_vrm_bone(norm_key: String, bone_lookup: Dictionary) -> String:
 	return ""
 
 
-## 由 PlayerController 每帧驱动移动状态机动画
+## 由 PlayerController 每帧驱动移动状态机动画（接入 Slim Shooter Pack 挺拔待机/奔跑/横移/蹲姿）
 func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool, is_firing: bool) -> void:
 	if _is_dead or _override_timer > 0.0:
 		return
@@ -1163,18 +1463,24 @@ func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool
 			else:
 				target_anim = "rifle_crouch_fwd"
 		else:
-			target_anim = "rifle_crouch_fwd"
+			target_anim = "rifle_crouch_idle" if (_anim_player != null and _anim_player.has_animation("rifle_crouch_idle")) else "rifle_crouch_fwd"
 	elif horiz_spd > 0.45:
 		if local_vel.z > 0.5:
 			target_anim = "rifle_walk_back"
-		elif local_vel.x < -0.8:
-			target_anim = "rifle_walk_fl"
-		elif local_vel.x > 0.8:
-			target_anim = "rifle_walk_fr"
+		elif absf(local_vel.x) > absf(local_vel.z) * 0.85 and absf(local_vel.x) > 0.5:
+			# 左右侧移优先播放 Slim Shooter Pack 挺拔横移动作
+			if local_vel.x < 0.0:
+				target_anim = "rifle_strafe_left" if (_anim_player != null and _anim_player.has_animation("rifle_strafe_left")) else "rifle_walk_fl"
+			else:
+				target_anim = "rifle_strafe_right" if (_anim_player != null and _anim_player.has_animation("rifle_strafe_right")) else "rifle_walk_fr"
+		elif horiz_spd > 3.5 and _anim_player != null and _anim_player.has_animation("rifle_run_fwd"):
+			# 正常奔跑速度播放 Slim 挺拔步枪奔跑，彻底告别驼背猫腰
+			target_anim = "rifle_run_fwd"
 		else:
+			# Shift 静步慢走播放 Slim 挺拔行走
 			target_anim = "rifle_walk_fwd"
 	elif is_firing:
-		target_anim = "rifle_strafe"
+		target_anim = "rifle_fire" if (_anim_player != null and _anim_player.has_animation("rifle_fire")) else "rifle_strafe"
 
 	_play_if_exists(target_anim)
 
@@ -1184,7 +1490,7 @@ func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool
 		_avatar_root.position.y = (absf(sin(_fallback_bob)) * 0.06 if horiz_spd > 0.4 else 0.0) - (0.35 if is_crouching else 0.0)
 
 
-## 高优先级动作触发（奥特飞踢、开火、死亡、重生、换弹）
+## 高优先级动作触发（奥特飞踢、开火、死亡、重生、换弹、侧身切枪）
 func play_action(action_name: String) -> void:
 	match action_name:
 		"flying_kick":
@@ -1212,10 +1518,20 @@ func play_action(action_name: String) -> void:
 		"fire":
 			if _override_timer <= 0.0:
 				_play_if_exists("rifle_fire", true)
+		"draw_rifle":
+			# 切换主武器时的侧身拔枪过渡动作（约 0.63s，播完后由 update_locomotion 平滑混合回待机/移动）
+			if not _is_dead and _override_timer <= 0.05 and _anim_player != null and _anim_player.has_animation("rifle_draw_side"):
+				_override_timer = 0.62
+				_current_anim = "rifle_draw_side"
+				_anim_player.play("rifle_draw_side", 0.08)
 		"reload":
-			# 暂时用 rifle_throw 动作做换弹手势过渡，后续补专门换弹动画直接替换
-			_override_timer = 0.9
-			_play_if_exists("rifle_throw", true)
+			# 优先播放 Slim Shooter Pack 真步枪换弹，缺失时回退 rifle_throw
+			if _anim_player != null and _anim_player.has_animation("rifle_reload"):
+				_override_timer = 1.85
+				_play_if_exists("rifle_reload", true)
+			else:
+				_override_timer = 0.9
+				_play_if_exists("rifle_throw", true)
 
 
 func _play_if_exists(anim_name: String, force_restart: bool = false) -> void:

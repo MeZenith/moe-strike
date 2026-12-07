@@ -46,7 +46,7 @@ res://
 │   │   ├── original/                   # 原创 1.80m AccuRIG 带 5 指骨骼角色 GLB (lingxue.glb / taonai.glb / qinglan.glb，骨名 CC_Base_*)
 │   │   ├── red_girl.vrm                # 回退备用红方美少女 (VRM 1.0, 1.662m, 54骨)
 │   │   └── blue_girl.vrm               # 回退备用蓝方美少女 (VRM 1.0, 1.662m, 54骨)
-│   ├── animations/mixamo/              # 18个 Mixamo 步枪动作 (.fbx，英文映射名)
+│   ├── animations/mixamo/              # 第三人称步枪动作 (.fbx，已接入 Slim Shooter Pack 挺拔待机/奔跑/横移/射击/换弹 + 侧身切枪 + 原生蹲姿/飞踢/死亡)
 │   ├── fonts/SourceHanSansSC-Regular.otf
 │   ├── shaders/
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新三渲二地图着色器（去粉红遮罩 / 自然明暗 0.08~0.90）
@@ -57,7 +57,8 @@ res://
 │   ├── slice_kill_icons.py             # 连杀/爆头徽章切图脚本
 │   ├── blender_prep_characters.py      # Blender 干净导出角色脚本（Z=0 脚底归零 + 1.80m + 内嵌贴图 FBX）
 │   ├── blender_merge_rigged_characters.py # Blender 贴图合体 + 1.80m 归一化 + 导出全身 GLB 与第一人称双臂 GLB
-│   └── blender_build_fp_rifle_anims.py # Blender 基于 FP_AWP_Anim.blend 批产三姐妹 AWP/AK-47/M4A1-S 第一人称动画 GLB（含紧致握姿、真手换弹与 M4 真手拆装消音器）
+│   ├── blender_build_fp_rifle_anims.py # Blender 基于 FP_AWP_Anim.blend 批产三姐妹 AWP/AK-47/M4A1-S 第一人称动画 GLB（含紧致握姿、90° FOV 藏手 CF/CS 拍弹匣爆发换弹与 M4 真手拆装消音器）
+│   └── blender_prep_slim_anims.py      # Slim Shooter Pack 纯骨架步枪动作与侧身切枪动作精选同步脚本
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
@@ -82,8 +83,8 @@ res://
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并切分 AWP/AK/M4 待机/拉栓/换弹/M4消音器拆装动画）
     │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + 轻落地金属声）
-    │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、对帧音效与镜头微顿挫、M4 真手拆装消音器）
-    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、大厅专属挺拔斜端低持枪(Low-Ready)站姿、局内 Mixamo 18 动作重定向、5指握枪、受击闪烁、红蓝战术袖标
+    │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
+    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、大厅双手0mm闭环Low-Ready实心握枪站姿、局内 Slim 挺拔动作/防驼背蹲姿融合/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台）
@@ -131,22 +132,27 @@ res://
 `WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视 · `E` 奥特飞踢（近武器桌按 E 换枪） · `B` 靶场快捷控台 · `F3` 开发者第三人称视角 · `Tab` 计分板 · `Esc` 暂停/设置菜单
 
 ## 6. 动画文件英文映射表（`res://assets/animations/mixamo/`）
-| 英文文件名 | 源中文文件名 | 用途 |
+| 英文文件名 | 来源素材 | 用途 |
 |---|---|---|
-| `rifle_aim_idle.fbx` | `瞄准待机.fbx` | 站立持枪待机 |
-| `rifle_walk_fwd.fbx` | `持枪行走.fbx` | 向前移动 |
+| `rifle_aim_idle.fbx` | Slim Shooter Pack (`rifle aiming idle.fbx`) | 站立挺拔持枪待机 |
+| `rifle_run_fwd.fbx` | Slim Shooter Pack (`rifle run.fbx`) | 站立挺拔持枪奔跑 |
+| `rifle_walk_fwd.fbx` | Slim Shooter Pack (`walking.fbx`) | 静步/慢走挺拔持枪行走 |
+| `rifle_strafe_left.fbx` | Slim Shooter Pack (`strafe.fbx`) | 持枪向左横移 |
+| `rifle_strafe_right.fbx` | Slim Shooter Pack (`strafe (2).fbx`) | 持枪向右横移 |
 | `rifle_walk_back.fbx` | `后退.fbx` | 向后移动 |
-| `rifle_walk_fl.fbx` | `向左前方行走.fbx` | 左前移动 |
-| `rifle_walk_fr.fbx` | `向右前方行走.fbx` | 右前移动 |
-| `rifle_crouch_fwd.fbx` | `蹲着直走.fbx` | 蹲行前移 |
-| `rifle_crouch_left.fbx` | `向左蹲着走.fbx` | 蹲行左移 |
-| `rifle_crouch_right.fbx` | `向右蹲着走.fbx` | 蹲行右移 |
+| `rifle_walk_fl.fbx` | `向左前方行走.fbx` | 左前移动（回退备用） |
+| `rifle_walk_fr.fbx` | `向右前方行走.fbx` | 右前移动（回退备用） |
+| `rifle_crouch_fwd.fbx` | `蹲着直走.fbx`（运行时融合 Slim 挺拔上半身） | 挺拔蹲行前移（并自动派生 `rifle_crouch_idle`） |
+| `rifle_crouch_left.fbx` | `向左蹲着走.fbx`（运行时融合 Slim 挺拔上半身） | 挺拔蹲行左移 |
+| `rifle_crouch_right.fbx` | `向右蹲着走.fbx`（运行时融合 Slim 挺拔上半身） | 挺拔蹲行右移 |
+| `rifle_draw_side.fbx` | `Grab Rifle From The Side.fbx`（运行时裁切 0.62s） | 切换主武器时的侧身拔枪过渡动作 |
+| `rifle_reload.fbx` | Slim Shooter Pack (`reloading.fbx`) | 第三人称步枪换弹动作 |
+| `rifle_fire.fbx` | Slim Shooter Pack (`firing rifle.fbx`) | 单发/点射 |
 | `rifle_turn_left.fbx` | `拿着步枪左转.fbx` | 原地左转 |
 | `rifle_turn_right.fbx` | `拿着步枪右转.fbx` | 原地右转 |
 | `rifle_jump.fbx` | `跳.fbx` | 跳跃/空中 |
-| `rifle_fire.fbx` | `步枪射击.fbx` | 单发/点射 |
-| `rifle_strafe.fbx` | `扫射.fbx` | 连发/扫射 |
-| `rifle_throw.fbx` | `丢雷.fbx` | 投掷/预留换弹过渡 |
+| `rifle_strafe.fbx` | `扫射.fbx` | 扫射备用 |
+| `rifle_throw.fbx` | `丢雷.fbx` | 投掷/回退换弹 |
 | `death_1.fbx` | `死亡1.fbx` | 死亡动作 1 |
 | `death_2.fbx` | `死亡2.fbx` | 死亡动作 2 |
 | `death_3.fbx` | `死亡3.fbx` | 死亡动作 3 |

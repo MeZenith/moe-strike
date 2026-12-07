@@ -733,14 +733,18 @@ func _step_baked_frame_cues(cur_frame: float) -> void:
 				_play_foley_sound(String(sounds.get("reload_in", "")))
 				camera_punch_requested.emit(0.5, 0.0)
 		else:
-			# AK-47 / M4A1-S 真手换弹（20~90 帧）：第 29 帧拔匣，第 78 帧 2cm 拍紧
+			# AK-47 / M4A1-S CF/CS 拍弹匣爆发换弹（20~90 帧）：第 29 帧拔匣，第 78 帧 3 帧暴力拍紧顶震 + 清脆金属拍击 + 0.7° 向上镜头微顿挫
 			if cur_frame >= 29.0 and not _triggered_cues.has("r29"):
 				_triggered_cues["r29"] = true
 				_play_foley_sound(String(sounds.get("reload_out", "")))
 			if cur_frame >= 78.0 and not _triggered_cues.has("r78"):
 				_triggered_cues["r78"] = true
-				_play_foley_sound(String(sounds.get("reload_in", "")))
-				camera_punch_requested.emit(0.5, 0.0)
+				_play_foley_sound(String(sounds.get("reload_in", "")), 1.08, 1.0)
+				# 叠加一层偏脆高音金属卡扣声增强 CF/CS 拍实弹匣的打击质感
+				var crisp_click: String = String(sounds.get("bolt", sounds.get("reload_in", "")))
+				if not crisp_click.is_empty():
+					_play_foley_sound(crisp_click, 1.38, -5.5)
+				camera_punch_requested.emit(0.7, 0.25)
 	elif _active_baked_clip == "fp_detach_suppressor":
 		# M4A1-S 卸下消音器（100~155 帧）：113 帧拧第 1 圈、125 帧拧第 2 圈、136 帧拔离咔哒、144 帧收出屏外隐藏
 		if cur_frame >= 113.0 and not _triggered_cues.has("ds113"):
