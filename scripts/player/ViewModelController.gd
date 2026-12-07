@@ -18,14 +18,18 @@ const FpBakedAnimHelper := preload("res://scripts/player/FpBakedAnimHelper.gd")
 const FpShellCasingFx := preload("res://scripts/player/FpShellCasingFx.gd")
 
 const LEGACY_WEAPON_SCALE: float = 0.85
+const FP_ANIM_DIR: String = "res://assets/weapons/fp_anims/"
 const AWP_FP_ANIM_PATH: String = "res://assets/weapons/fp_anims/awp_fp_lingxue.glb"
 const AWP_FP_FPS: float = 30.0
 const AWP_BOLT_START_FRAME: float = 20.0
 const AWP_RELOAD_START_FRAME: float = 70.0
+const RIFLE_RELOAD_START_FRAME: float = 20.0
 const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
 
 ## 微调含烘焙双臂 AWP 第一人称资产的屏幕上下露出比例
 @export var fp_awp_offset := Vector3(0.0, 0.04, 0.0)
+## 微调含烘焙双臂 AK-47 / M4A1-S 第一人称资产的屏幕位置偏移
+@export var fp_rifle_offset := Vector3.ZERO
 
 ## 仓库原创分件枪模位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
 ##
@@ -110,13 +114,22 @@ var _is_inspecting: bool = false
 
 func _ready() -> void:
 	_ensure_nodes()
-	if SkinDB != null and not SkinDB.skin_changed.is_connected(_on_skin_changed):
-		SkinDB.skin_changed.connect(_on_skin_changed)
+	if SkinDB != null:
+		if not SkinDB.skin_changed.is_connected(_on_skin_changed):
+			SkinDB.skin_changed.connect(_on_skin_changed)
+		if SkinDB.has_signal("character_changed") and not SkinDB.character_changed.is_connected(_on_character_changed):
+			SkinDB.character_changed.connect(_on_character_changed)
 
 
 ## 当玩家在仓库/设置里切换当前武器的皮肤时，实时刷新第一人称枪模
 func _on_skin_changed(weapon_id: String, _skin_id: String) -> void:
 	if weapon_id == current_weapon_id and not current_weapon_id.is_empty():
+		equip_weapon(current_weapon_id, is_silenced)
+
+
+## 当玩家在仓库切换自选角色（凌雪/桃奈/青岚）时，实时刷新第一人称双臂
+func _on_character_changed(_character_id: String) -> void:
+	if not current_weapon_id.is_empty():
 		equip_weapon(current_weapon_id, is_silenced)
 
 
@@ -177,7 +190,7 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 			_bob_pos = Vector3.ZERO
 
 	if _is_baked_fp_anim:
-		_base_offset = fp_awp_offset
+		_base_offset = fp_awp_offset if current_weapon_id == "awp" else fp_rifle_offset
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
 		_weapon_pivot.rotation_degrees = _recoil_rot_deg
 	else:
@@ -214,11 +227,13 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	if w.is_empty():
 		return
 
-	# AWP 优先加载含双臂/枪栓/弹匣与 FP_Camera 的完整烘焙第一人称资产
-	if weapon_id == "awp" and WeaponDB.model_file_exists(AWP_FP_ANIM_PATH):
-		var baked_scene: PackedScene = WeaponDB.safe_load_scene(AWP_FP_ANIM_PATH)
+	# AWP / AK-47 / M4A1-S 优先按当前角色加载含双臂、弹匣、FP_Camera 的烘焙第一人称资产
+	# 注意：若玩家为该枪切了三玖等本地 Mod 痛枪皮肤，则保留专属痛枪模型
+	var baked_path: String = _resolve_baked_fp_anim_path(weapon_id)
+	if not baked_path.is_empty():
+		var baked_scene: PackedScene = WeaponDB.safe_load_scene(baked_path)
 		if baked_scene != null:
-			_equip_awp_baked_scene(baked_scene)
+			_equip_baked_fp_scene(baked_scene, weapon_id)
 			return
 
 	_is_custom_model = WeaponDB.has_custom_viewmodel(weapon_id)
@@ -262,24 +277,53 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	play_draw()
 
 
-## 挂载原创烘焙 AWP 第一人称场景（FP_Camera 1:1 逆变换对齐 + 切分 30 FPS idle/bolt/reload 动画）
-func _equip_awp_baked_scene(baked_scene: PackedScene) -> void:
+## 按当前武器与仓库所选角色解析第一人称双臂烘焙资产路径（本地 Mod 皮肤时不强行覆盖）
+func _resolve_baked_fp_anim_path(weapon_id: String) -> String:
+	if weapon_id not in ["awp", "ak47", "m4a1"]:
+		return ""
+	if SkinDB != null:
+		var skin: Dictionary = SkinDB.get_equipped_skin(weapon_id)
+		var sid: String = String(skin.get("skin_id", ""))
+		if not sid.is_empty() and sid != weapon_id + "_default":
+			return ""
+	var char_id: String = SkinDB.get_equipped_character_id() if SkinDB != null else "lingxue"
+	if char_id.is_empty():
+		char_id = "lingxue"
+	var char_path: String = "%s%s_fp_%s.glb" % [FP_ANIM_DIR, weapon_id, char_id]
+	if WeaponDB.model_file_exists(char_path):
+		return char_path
+	var fallback_path: String = "%s%s_fp_lingxue.glb" % [FP_ANIM_DIR, weapon_id]
+	if WeaponDB.model_file_exists(fallback_path):
+		return fallback_path
+	return ""
+
+
+## 挂载原创烘焙第一人称场景（支持 AWP 与 AK-47 / M4A1-S；FP_Camera 1:1 逆变换对齐 + 切分 30 FPS 动画）
+func _equip_baked_fp_scene(baked_scene: PackedScene, weapon_id: String) -> void:
 	_weapon_instance = baked_scene.instantiate()
 	_weapon_pivot.add_child(_weapon_instance)
 	FpBakedAnimHelper.align_scene_to_fp_camera(_weapon_instance)
 	_apply_mesh_cull_and_shadow(_weapon_instance)
 
+	# 搜索独立消音器（M4A1-S 右键拆装用）
+	_locate_suppressor_node(_weapon_instance)
+	if weapon_id == "m4a1" and _suppressor_node != null:
+		_suppressor_node.visible = is_silenced
+
 	_anim_player = _find_animation_player(_weapon_instance)
 	if _anim_player != null:
-		FpBakedAnimHelper.setup_awp_baked_clips(_anim_player, AWP_FP_FPS)
+		FpBakedAnimHelper.setup_baked_clips(_anim_player, weapon_id, AWP_FP_FPS)
 		if not _anim_player.animation_finished.is_connected(_on_anim_finished):
 			_anim_player.animation_finished.connect(_on_anim_finished)
 
 	_is_custom_model = true
 	_is_procedural = false
 	_is_baked_fp_anim = true
-	_base_offset = fp_awp_offset
-	_muzzle_local_pos = CUSTOM_WEAPON_TRANSFORMS["awp"]["muzzle"] + fp_awp_offset
+	var offset: Vector3 = fp_awp_offset if weapon_id == "awp" else fp_rifle_offset
+	_base_offset = offset
+	var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get(weapon_id, {})
+	var muzzle_key: String = "muzzle_silenced" if (weapon_id == "m4a1" and is_silenced and cfg.has("muzzle_silenced")) else "muzzle"
+	_muzzle_local_pos = cfg.get(muzzle_key, Vector3(0.22, -0.15, -0.94)) + offset
 	_weapon_pivot.position = _base_offset
 	_weapon_pivot.rotation_degrees = Vector3.ZERO
 	play_draw()
@@ -365,11 +409,19 @@ func play_fire(is_alt: bool = false) -> void:
 		return
 
 	if _is_baked_fp_anim:
-		_play_fire_sound(sounds.get("fire", []))
-		# 保留开火瞬时干净的后坐踢枪感，但绝不歪斜或干扰枪栓/弹匣烘焙轨道
-		_recoil_offset = Vector3(randf_range(-0.004, 0.004), 0.008, 0.055)
-		_recoil_rot_deg = Vector3(4.2, randf_range(-0.5, 0.5), randf_range(-0.8, 0.8))
-		_play_baked_clip("fp_bolt")
+		var sound_arr: Array = sounds.get("fire", [])
+		if current_weapon_id == "m4a1" and not is_silenced:
+			sound_arr = sounds.get("fire_unsilenced", sound_arr)
+		_play_fire_sound(sound_arr)
+		if current_weapon_id == "awp":
+			# 保留开火瞬时干净的后坐踢枪感，但绝不歪斜或干扰枪栓/弹匣烘焙轨道
+			_recoil_offset = Vector3(randf_range(-0.004, 0.004), 0.008, 0.055)
+			_recoil_rot_deg = Vector3(4.2, randf_range(-0.5, 0.5), randf_range(-0.8, 0.8))
+			_play_baked_clip("fp_bolt")
+		else:
+			# 步枪（AK/M4）保留干净后坐踢枪感，双臂稳握不歪斜
+			_recoil_offset = Vector3(randf_range(-0.004, 0.004), 0.006, 0.042)
+			_recoil_rot_deg = Vector3(3.4, randf_range(-0.8, 0.8), randf_range(-1.2, 1.2))
 		return
 
 	if not _is_procedural:
@@ -488,13 +540,22 @@ func play_silencer_toggle(now_silenced: bool) -> void:
 	var anims: Dictionary = w.get("anims", {})
 	var sounds: Dictionary = w.get("sounds", {})
 	if now_silenced:
-		if not _is_procedural:
+		if not _is_procedural and not _is_baked_fp_anim:
 			_play_anim(String(anims.get("add_silencer", "add_silencer")))
 		_play_foley_sound(String(sounds.get("silencer_on", "")))
 	else:
-		if not _is_procedural:
+		if not _is_procedural and not _is_baked_fp_anim:
 			_play_anim(String(anims.get("detach_silencer", "detach_silencer")))
 		_play_foley_sound(String(sounds.get("silencer_off", "")))
+
+	# 烘焙双臂 M4A1-S：更新枪口坐标并单独旋动 Suppressor 节点（双手保持第 0 帧稳握不歪枪）
+	if _is_baked_fp_anim and current_weapon_id == "m4a1":
+		var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get("m4a1", {})
+		var mkey: String = "muzzle_silenced" if now_silenced else "muzzle"
+		_muzzle_local_pos = cfg.get(mkey, Vector3(0.22, -0.15, -0.94)) + fp_rifle_offset
+		_play_baked_clip("fp_idle")
+		_play_procedural_silencer_toggle(now_silenced)
+		return
 
 	# 原创分件模型没有内置骨骼动画：用程序化 Tween 表现「旋上 / 旋下」消音器的干脆手感
 	if _is_procedural:
@@ -598,9 +659,11 @@ func _play_baked_clip(clip_name: String) -> void:
 func _get_current_baked_frame() -> float:
 	if _anim_player == null:
 		return 0.0
-	var base_f: float = AWP_BOLT_START_FRAME if _active_baked_clip == "fp_bolt" else (
-		AWP_RELOAD_START_FRAME if _active_baked_clip == "fp_reload" else 0.0
-	)
+	var base_f: float = 0.0
+	if _active_baked_clip == "fp_bolt":
+		base_f = AWP_BOLT_START_FRAME
+	elif _active_baked_clip == "fp_reload":
+		base_f = AWP_RELOAD_START_FRAME if current_weapon_id == "awp" else RIFLE_RELOAD_START_FRAME
 	return base_f + _anim_player.current_animation_position * AWP_FP_FPS
 
 
@@ -621,13 +684,23 @@ func _step_baked_frame_cues(cur_frame: float) -> void:
 			_play_foley_sound(String(sounds.get("bolt_down", "")))
 			camera_punch_requested.emit(0.0, -0.3)
 	elif _active_baked_clip == "fp_reload":
-		if cur_frame >= 80.0 and not _triggered_cues.has("f80"):
-			_triggered_cues["f80"] = true
-			_play_foley_sound(String(sounds.get("reload_out", "")))
-		if cur_frame >= 130.0 and not _triggered_cues.has("f130"):
-			_triggered_cues["f130"] = true
-			_play_foley_sound(String(sounds.get("reload_in", "")))
-			camera_punch_requested.emit(0.5, 0.0)
+		if current_weapon_id == "awp":
+			if cur_frame >= 80.0 and not _triggered_cues.has("f80"):
+				_triggered_cues["f80"] = true
+				_play_foley_sound(String(sounds.get("reload_out", "")))
+			if cur_frame >= 130.0 and not _triggered_cues.has("f130"):
+				_triggered_cues["f130"] = true
+				_play_foley_sound(String(sounds.get("reload_in", "")))
+				camera_punch_requested.emit(0.5, 0.0)
+		else:
+			# AK-47 / M4A1-S 真手换弹（20~90 帧）：第 29 帧拔匣，第 78 帧 2cm 拍紧
+			if cur_frame >= 29.0 and not _triggered_cues.has("r29"):
+				_triggered_cues["r29"] = true
+				_play_foley_sound(String(sounds.get("reload_out", "")))
+			if cur_frame >= 78.0 and not _triggered_cues.has("r78"):
+				_triggered_cues["r78"] = true
+				_play_foley_sound(String(sounds.get("reload_in", "")))
+				camera_punch_requested.emit(0.5, 0.0)
 
 
 func _eject_awp_brass_casing() -> void:
@@ -653,7 +726,7 @@ func _on_anim_finished(anim_name: StringName) -> void:
 		var done_name: String = String(anim_name)
 		if done_name == "fp_bolt" or done_name == "fp_reload":
 			# 补检当段尾帧事件（防极端卡帧跳过最后一格）
-			var end_f: float = 58.0 if done_name == "fp_bolt" else 140.0
+			var end_f: float = 58.0 if done_name == "fp_bolt" else (140.0 if current_weapon_id == "awp" else 90.0)
 			_active_baked_clip = done_name
 			_step_baked_frame_cues(end_f)
 			_play_baked_clip("fp_idle")

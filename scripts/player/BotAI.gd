@@ -11,40 +11,57 @@ extends Node
 
 enum BotState { PATROL, ENGAGE, RELOAD, DEAD }
 
+## 通用卡死检测参数（每 0.6s 检查水平位移，不足 0.25m 触发绕障+轻跳）
+const STUCK_SAMPLE_INTERVAL: float = 0.60
+const STUCK_MIN_DISP: float = 0.25
+
 ## 三档难度配置（0=简单 / 1=普通 / 2=困难）
+## 统一设定 0.42s ~ 0.72s 首次发现反应延迟、严格限制首枪爆头概率，并带初发散射 + 3~5 发短点射 + >=0.25s 压枪回正
 const DIFFICULTY_PRESETS: Array[Dictionary] = [
 	{
 		"name": "简单",
-		"reaction_delay": 0.58,   # 发现敌人到开第一枪的反应延迟（秒）
-		"aim_speed": 5.2,         # 转向瞄准速度（弧度/秒）
-		"spread_deg": 4.6,        # 射击散布角（度），温和不锁头
-		"headshot_chance": 0.08,  # 瞄准头部的概率（其余瞄胸口）
-		"burst_len": 3,           # 每次短点射子弹数
-		"burst_pause": 0.56,      # 点射间隔停顿（秒）
+		"reaction_min": 0.58,     # 首次发现敌人反应延迟下限（秒）
+		"reaction_max": 0.72,     # 首次发现敌人反应延迟上限（秒）
+		"aim_speed": 5.0,         # 转向瞄准速度（弧度/秒）
+		"spread_deg": 4.2,        # 基础射击散布角（度）
+		"first_shot_spread_deg": 3.0, # 初发独立额外散射（杜绝见面颗秒）
+		"headshot_chance": 0.08,  # 后续点射瞄准头部的概率
+		"first_shot_hs_cap": 0.02,# 首枪爆头概率上限
+		"burst_min": 3,           # 短点射最少发数
+		"burst_max": 4,           # 短点射最多发数
+		"burst_pause": 0.42,      # 压枪回正停顿（秒，>= 0.25s）
 		"vision_range": 44.0,     # 最远索敌距离（米）
-		"strafe_chance": 0.20,    # 交火间歇小碎步闪避概率
+		"strafe_chance": 0.22,    # 交火间歇小碎步闪避概率
 	},
 	{
 		"name": "普通",
-		"reaction_delay": 0.34,
-		"aim_speed": 8.2,
-		"spread_deg": 2.6,
-		"headshot_chance": 0.18,
-		"burst_len": 4,
-		"burst_pause": 0.38,
+		"reaction_min": 0.48,
+		"reaction_max": 0.64,
+		"aim_speed": 7.8,
+		"spread_deg": 2.4,
+		"first_shot_spread_deg": 2.1,
+		"headshot_chance": 0.16,
+		"first_shot_hs_cap": 0.06,
+		"burst_min": 3,
+		"burst_max": 5,
+		"burst_pause": 0.30,
 		"vision_range": 56.0,
 		"strafe_chance": 0.42,
 	},
 	{
 		"name": "困难",
-		"reaction_delay": 0.19,
-		"aim_speed": 12.0,
+		"reaction_min": 0.42,
+		"reaction_max": 0.54,
+		"aim_speed": 10.5,
 		"spread_deg": 1.45,
-		"headshot_chance": 0.30,
-		"burst_len": 5,
-		"burst_pause": 0.24,
-		"vision_range": 66.0,
-		"strafe_chance": 0.65,
+		"first_shot_spread_deg": 1.35,
+		"headshot_chance": 0.24,
+		"first_shot_hs_cap": 0.10,
+		"burst_min": 4,
+		"burst_max": 5,
+		"burst_pause": 0.25,
+		"vision_range": 64.0,
+		"strafe_chance": 0.62,
 	},
 ]
 
@@ -56,15 +73,19 @@ var _player: CharacterBody3D = null
 var _state: int = BotState.PATROL
 var _preset: Dictionary = DIFFICULTY_PRESETS[1]
 
-# 寻路状态
+# 寻路与通用脱困状态
 var _route: Array[String] = []
 var _route_idx: int = 0
 var _waypoints: Dictionary = {}
-var _stuck_timer: float = 0.0
+var _stuck_check_timer: float = 0.0
+var _stuck_anchor_pos: Vector3 = Vector3.ZERO
+var _stuck_strikes: int = 0
+var _unstuck_left: float = 0.0
+var _unstuck_dir: Vector3 = Vector3.ZERO
 var _strafe_sign: float = 1.0
 var _strafe_timer: float = 0.0
 
-# 索敌与开火状态
+# 索敌与类人开火状态
 var _scan_timer: float = 0.0
 var _target_id: int = 0
 var _alert_attacker_id: int = 0
@@ -72,7 +93,9 @@ var _alert_timer: float = 0.0
 var _reaction_left: float = 0.0
 var _fire_cd: float = 0.0
 var _burst_shots_left: int = 0
+var _burst_shot_index: int = 0
 var _burst_pause_left: float = 0.0
+var _is_first_shot: bool = true
 var _reload_left: float = 0.0
 var _aim_head_this_burst: bool = false
 var _mag_ammo: int = 30
@@ -84,6 +107,7 @@ func setup(player_node: CharacterBody3D, difficulty: int = 1) -> void:
 	_player = player_node
 	var d_idx: int = clampi(difficulty, 0, DIFFICULTY_PRESETS.size() - 1)
 	_preset = DIFFICULTY_PRESETS[d_idx]
+	_reset_stuck_tracker()
 	_reset_ammo_for_weapon()
 	_pick_new_tactical_route()
 
@@ -133,17 +157,20 @@ func step_bot(delta: float) -> Dictionary:
 		_state = BotState.PATROL
 		_process_patrol(delta, cmd)
 
-	# 4. 轻量友军/角色软分离排斥：避免多名 BOT 沿同一路点走成一团导致穿模重合
+	# 4. 带墙体防挤保护的轻量友军/角色软分离排斥：绝不把队友推入墙体碰撞盒
 	var sep_dir: Vector3 = _compute_separation_vector()
 	if sep_dir.length_squared() > 0.001:
 		var wish_v: Vector3 = cmd["wish_dir"]
 		cmd["wish_dir"] = (wish_v + sep_dir * 0.85).limit_length(1.0)
 
+	# 5. 通用型卡死检测与绕障脱困状态机（不依赖特定地图，兼容所有未来原创地图）
+	_step_stuck_recovery(delta, cmd)
+
 	cmd["firing"] = _is_firing_anim
 	return cmd
 
 
-## 计算对附近存活角色（尤其同队 BOT）的水平软分离推力，防止扎堆穿模
+## 计算对附近存活角色（尤其同队 BOT）的水平软分离推力，并先做 Layer 1 墙体探测防挤入墙内
 func _compute_separation_vector() -> Vector3:
 	if _player == null or GameManager == null:
 		return Vector3.ZERO
@@ -166,7 +193,162 @@ func _compute_separation_vector() -> Vector3:
 			# 完全重合时按自身 peer_id 给出固定散开角
 			var ang: float = float(abs(_player.get("peer_id"))) * 1.17
 			push += Vector3(cos(ang), 0.0, sin(ang)) * 0.8
-	return push.limit_length(1.2)
+
+	push = push.limit_length(1.2)
+	if push.length_squared() < 0.0001:
+		return Vector3.ZERO
+
+	# 短距离射线检测：若排斥方向会顶到 Layer 1 墙体，沿墙切线滑移；切线也受阻则直接取消分离推力
+	var world := _player.get_world_3d()
+	if world != null and world.direct_space_state != null:
+		var space: PhysicsDirectSpaceState3D = world.direct_space_state
+		var chest: Vector3 = my_pos + Vector3(0.0, 0.90, 0.0)
+		var push_dir: Vector3 = push.normalized()
+		var q1 := PhysicsRayQueryParameters3D.create(chest, chest + push_dir * 0.90, 1)
+		q1.collide_with_areas = false
+		var hit1: Dictionary = space.intersect_ray(q1)
+		if not hit1.is_empty():
+			var n: Vector3 = hit1["normal"]
+			n.y = 0.0
+			if n.length_squared() > 0.001:
+				n = n.normalized()
+				var slide: Vector3 = push - n * minf(0.0, push.dot(n))
+				if slide.length_squared() < 0.02:
+					return Vector3.ZERO
+				var q2 := PhysicsRayQueryParameters3D.create(chest, chest + slide.normalized() * 0.72, 1)
+				q2.collide_with_areas = false
+				if not space.intersect_ray(q2).is_empty():
+					return Vector3.ZERO
+				return slide.limit_length(0.9)
+	return push
+
+
+## 通用卡死检测（每 0.6s 统计真实水平位移，若有移动意图但位移 < 0.25m 则侧向绕障 + 轻跳或切下一路点）
+func _step_stuck_recovery(delta: float, cmd: Dictionary) -> void:
+	if _player == null:
+		return
+	var wish: Vector3 = cmd["wish_dir"]
+	var has_move_intent: bool = Vector2(wish.x, wish.z).length_squared() > 0.04
+
+	# 正在执行绕障脱困时，按探测好的通畅侧向移动
+	if _unstuck_left > 0.0:
+		_unstuck_left = maxf(0.0, _unstuck_left - delta)
+		if _state != BotState.ENGAGE or has_move_intent:
+			cmd["wish_dir"] = (wish * 0.25 + _unstuck_dir * 0.95).normalized()
+
+	if not has_move_intent:
+		_stuck_check_timer = 0.0
+		_stuck_anchor_pos = _player.global_position
+		return
+
+	_stuck_check_timer += delta
+	if _stuck_check_timer < STUCK_SAMPLE_INTERVAL:
+		return
+
+	var cur_pos: Vector3 = _player.global_position
+	var disp: float = Vector2(cur_pos.x - _stuck_anchor_pos.x, cur_pos.z - _stuck_anchor_pos.z).length()
+	_stuck_check_timer = 0.0
+	_stuck_anchor_pos = cur_pos
+
+	if disp >= STUCK_MIN_DISP:
+		_stuck_strikes = 0
+		return
+
+	_stuck_strikes += 1
+	_unstuck_dir = _pick_clear_detour_dir(wish.normalized())
+	_unstuck_left = 0.85
+	# 仅在碰到低矮台阶/箱子（脚踝受阻但胸口上方畅通）时才轻跳，绝不对着高墙原地跳卡墙边！
+	if _player.is_on_floor() and _is_low_step_ahead(wish.normalized()):
+		cmd["jump"] = true
+
+	# 连续两次采样仍未脱困：寻找视野内无遮挡的最近路点重新规划 BFS 路线，杜绝原地死磕
+	if _stuck_strikes >= 2:
+		_stuck_strikes = 0
+		_strafe_sign = -_strafe_sign
+		if _state == BotState.PATROL:
+			_reroute_from_visible_waypoint()
+
+
+## 检测前方是否为低矮可跳跃障碍（脚踝高度 y+0.35 受阻，但胸口上方 y+1.25 畅通）
+func _is_low_step_ahead(fwd_dir: Vector3) -> bool:
+	var world := _player.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return false
+	var space: PhysicsDirectSpaceState3D = world.direct_space_state
+	var base: Vector3 = _player.global_position
+	var q_low := PhysicsRayQueryParameters3D.create(base + Vector3(0.0, 0.35, 0.0), base + Vector3(0.0, 0.35, 0.0) + fwd_dir * 1.15, 1)
+	q_low.collide_with_areas = false
+	if space.intersect_ray(q_low).is_empty():
+		return false
+	var q_high := PhysicsRayQueryParameters3D.create(base + Vector3(0.0, 1.25, 0.0), base + Vector3(0.0, 1.25, 0.0) + fwd_dir * 1.25, 1)
+	q_high.collide_with_areas = false
+	return space.intersect_ray(q_high).is_empty()
+
+
+## 4 向探测（左/右/左后/右后）挑出真正畅通的绕障脱困方向
+func _pick_clear_detour_dir(fwd_dir: Vector3) -> Vector3:
+	var side_a := Vector3(-fwd_dir.z, 0.0, fwd_dir.x).normalized() * _strafe_sign
+	var side_b := -side_a
+	var candidates: Array[Vector3] = [
+		side_a,
+		side_b,
+		(-fwd_dir * 0.55 + side_a * 0.85).normalized(),
+		(-fwd_dir * 0.55 + side_b * 0.85).normalized(),
+	]
+	var world := _player.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return side_a
+	var space: PhysicsDirectSpaceState3D = world.direct_space_state
+	var origin: Vector3 = _player.global_position + Vector3(0.0, 0.90, 0.0)
+	for i in range(candidates.size()):
+		var dir: Vector3 = candidates[i]
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * 1.60, 1)
+		q.collide_with_areas = false
+		if space.intersect_ray(q).is_empty():
+			if i == 1 or i == 3:
+				_strafe_sign = -_strafe_sign
+			return dir
+	return (-fwd_dir + side_a * 0.5).normalized()
+
+
+## 当在原路点受阻时，自动挑一个眼前无墙遮挡的最近路点重建路线（兼容任意新旧地图）
+func _reroute_from_visible_waypoint() -> void:
+	if _waypoints.is_empty() or _player == null:
+		_pick_new_tactical_route()
+		return
+	var world := _player.get_world_3d()
+	var space: PhysicsDirectSpaceState3D = world.direct_space_state if world != null else null
+	var eye: Vector3 = _player.global_position + Vector3(0.0, 1.35, 0.0)
+	var best_id: String = ""
+	var best_dist: float = INF
+	for wp_id in _waypoints.keys():
+		var wp_pos: Vector3 = _waypoints[wp_id]["pos"]
+		var d: float = eye.distance_to(wp_pos)
+		if d < 2.0 or d > 26.0:
+			continue
+		if space != null:
+			var q := PhysicsRayQueryParameters3D.create(eye, wp_pos + Vector3(0.0, 1.0, 0.0), 1)
+			q.collide_with_areas = false
+			if not space.intersect_ray(q).is_empty():
+				continue
+		if d < best_dist:
+			best_dist = d
+			best_id = String(wp_id)
+	if best_id.is_empty():
+		_pick_new_tactical_route()
+		return
+	var goals: Array[String] = BLUE_ATTACK_GOALS if int(_player.get("team")) == NetworkManager.TEAM_BLUE else RED_ATTACK_GOALS
+	var goal_wp: String = goals[randi() % goals.size()]
+	_route = _bfs_path(best_id, goal_wp)
+	_route_idx = 0
+
+
+func _reset_stuck_tracker() -> void:
+	_stuck_check_timer = 0.0
+	_stuck_strikes = 0
+	_unstuck_left = 0.0
+	_unstuck_dir = Vector3.ZERO
+	_stuck_anchor_pos = _player.global_position if _player != null else Vector3.ZERO
 
 
 ## 巡逻推进状态：沿 Dust2 战术路点移动并朝前进方向平顺转头
@@ -190,35 +372,42 @@ func _process_patrol(delta: float, cmd: Dictionary) -> void:
 
 	if dist < 1.9:
 		_route_idx += 1
-		_stuck_timer = 0.0
 		if _route_idx >= _route.size():
 			_pick_new_tactical_route()
 		return
 
 	var move_dir := flat.normalized()
-
-	# 卡墙脱困检测：若想要前进但实际水平速度很低，先小跳或侧绕，实在卡住立刻重规划路线
-	var horiz_spd := Vector2(_player.velocity.x, _player.velocity.z).length()
-	if horiz_spd < 0.55:
-		_stuck_timer += delta
-		if _stuck_timer > 0.45 and _stuck_timer < 1.1:
-			var side := Vector3(-move_dir.z, 0.0, move_dir.x) * _strafe_sign
-			move_dir = (move_dir * 0.4 + side * 0.9).normalized()
-			if _player.is_on_floor() and randf() < 0.08:
-				cmd["jump"] = true
-		elif _stuck_timer >= 1.25:
-			_stuck_timer = 0.0
-			_strafe_sign = -_strafe_sign
-			_pick_new_tactical_route()
-	else:
-		_stuck_timer = maxf(0.0, _stuck_timer - delta * 2.0)
-
+	# 前向防撞墙须须检测：快顶到墙时顺着墙面切线自动绕行，不等卡死再处理
+	move_dir = _steer_around_wall_ahead(move_dir)
 	cmd["wish_dir"] = move_dir
 
 	# 视线平顺转向路点前方，并在经过转角时略微保持水平枪线（爆头线习惯）
 	var target_yaw: float = atan2(-move_dir.x, -move_dir.z)
 	_player.yaw = lerp_angle(_player.yaw, target_yaw, minf(1.0, delta * 6.5))
 	_player.pitch = lerpf(_player.pitch, 0.0, minf(1.0, delta * 5.0))
+
+
+## 巡逻前向壁面避障：前方 1.15m 有墙则自动沿墙切线偏转，防止闷头顶墙
+func _steer_around_wall_ahead(move_dir: Vector3) -> Vector3:
+	var world := _player.get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return move_dir
+	var space: PhysicsDirectSpaceState3D = world.direct_space_state
+	var chest: Vector3 = _player.global_position + Vector3(0.0, 0.90, 0.0)
+	var q_fwd := PhysicsRayQueryParameters3D.create(chest, chest + move_dir * 1.15, 1)
+	q_fwd.collide_with_areas = false
+	var hit: Dictionary = space.intersect_ray(q_fwd)
+	if hit.is_empty():
+		return move_dir
+	var n: Vector3 = hit["normal"]
+	n.y = 0.0
+	if n.length_squared() < 0.001:
+		return move_dir
+	n = n.normalized()
+	var tangent: Vector3 = move_dir - n * move_dir.dot(n)
+	if tangent.length_squared() > 0.04:
+		return (tangent.normalized() * 0.85 + n * 0.25).normalized()
+	return _pick_clear_detour_dir(move_dir)
 
 
 ## 交火状态：发现敌人后先急停稳准星，等待人性化反应延迟，再分点射开火
@@ -290,8 +479,13 @@ func _fire_bot_shot(origin: Vector3, ideal_dir: Vector3) -> void:
 	_fire_cd = float(w.get("fire_rate", 0.11)) * (1.28 if wid != "awp" else 1.15)
 	_is_firing_anim = true
 
-	# 叠加难度散布（距离越远/难度越低越不容易一发秒杀玩家）
+	# 叠加难度散布 + 独立初发散射 + 短点射连发散射，杜绝“见面颗秒”
 	var sp_deg: float = float(_preset["spread_deg"])
+	if _is_first_shot:
+		sp_deg += float(_preset["first_shot_spread_deg"])
+		_is_first_shot = false
+	else:
+		sp_deg += float(_burst_shot_index) * 0.42
 	if Vector2(_player.velocity.x, _player.velocity.z).length() > 1.2:
 		sp_deg += 1.6
 	var sp_rad: float = deg_to_rad(sp_deg)
@@ -305,11 +499,13 @@ func _fire_bot_shot(origin: Vector3, ideal_dir: Vector3) -> void:
 	if _player.has_method("rpc_play_remote_action"):
 		_player.rpc_play_remote_action.rpc("fire")
 
-	# 点射计数：打完一组短点射后停顿回正准星
+	# 3~5 发短点射计数：打完一组后至少停顿 0.25s 回正压枪准星
+	_burst_shot_index += 1
 	_burst_shots_left -= 1
 	if _burst_shots_left <= 0:
-		_burst_shots_left = 1 if wid == "awp" else int(_preset["burst_len"])
-		_burst_pause_left = float(_preset["burst_pause"]) * randf_range(0.85, 1.25)
+		_burst_shots_left = 1 if wid == "awp" else randi_range(int(_preset["burst_min"]), int(_preset["burst_max"]))
+		_burst_shot_index = 0
+		_burst_pause_left = maxf(0.25, float(_preset["burst_pause"]) * randf_range(0.90, 1.25))
 		_aim_head_this_burst = randf() < float(_preset["headshot_chance"])
 
 	if _mag_ammo <= 0:
@@ -380,10 +576,12 @@ func _refresh_enemy_target() -> void:
 			best_id = pid
 
 	if best_id != 0 and best_id != _target_id:
-		# 新发现敌人：启动人性化反应时间与新一轮点射配置
-		_reaction_left = float(_preset["reaction_delay"]) * randf_range(0.85, 1.25)
-		_burst_shots_left = int(_preset["burst_len"])
-		_aim_head_this_burst = randf() < float(_preset["headshot_chance"])
+		# 首次发现新敌人：启动 0.42s ~ 0.72s 反应延迟、限制首枪爆头概率，准备 3~5 发短点射
+		_reaction_left = randf_range(float(_preset["reaction_min"]), float(_preset["reaction_max"]))
+		_burst_shots_left = randi_range(int(_preset["burst_min"]), int(_preset["burst_max"]))
+		_burst_shot_index = 0
+		_is_first_shot = true
+		_aim_head_this_burst = randf() < float(_preset["first_shot_hs_cap"])
 	_target_id = best_id
 
 
@@ -475,6 +673,8 @@ func on_respawned() -> void:
 	_target_id = 0
 	_alert_attacker_id = 0
 	_alert_timer = 0.0
-	_stuck_timer = 0.0
+	_is_first_shot = true
+	_burst_shot_index = 0
+	_reset_stuck_tracker()
 	_reset_ammo_for_weapon()
 	_pick_new_tactical_route()

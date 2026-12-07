@@ -17,6 +17,11 @@ const AWP_FRAME_BOLT_END: int = 58
 const AWP_FRAME_RELOAD_START: int = 70
 const AWP_FRAME_RELOAD_END: int = 140
 
+const RIFLE_FRAME_IDLE_START: int = 0
+const RIFLE_FRAME_IDLE_END: int = 10
+const RIFLE_FRAME_RELOAD_START: int = 20
+const RIFLE_FRAME_RELOAD_END: int = 90
+
 
 ## 查找场景内 FP_Camera，用其逆变换将 ViewModel 与玩家 Camera3D 1:1 对齐，并删除导入相机
 static func align_scene_to_fp_camera(root: Node3D) -> bool:
@@ -56,6 +61,11 @@ static func align_scene_to_fp_camera(root: Node3D) -> bool:
 
 ## 合并分离的对象动作轨，按 30 FPS 精确切分出 fp_idle / fp_bolt / fp_reload 三段动画
 static func setup_awp_baked_clips(anim_player: AnimationPlayer, fps: float = 30.0) -> bool:
+	return setup_baked_clips(anim_player, "awp", fps)
+
+
+## 通用第一人称烘焙轨道切分（支持 AWP：idle+bolt+reload；AK/M4：idle+reload）
+static func setup_baked_clips(anim_player: AnimationPlayer, weapon_id: String, fps: float = 30.0) -> bool:
 	if anim_player == null:
 		return false
 
@@ -72,13 +82,18 @@ static func setup_awp_baked_clips(anim_player: AnimationPlayer, fps: float = 30.
 		lib = AnimationLibrary.new()
 		anim_player.add_animation_library("", lib)
 
-	var clip_idle: Animation = _slice_animation(merged, AWP_FRAME_IDLE_START, AWP_FRAME_IDLE_END, fps, Animation.LOOP_NONE)
-	var clip_bolt: Animation = _slice_animation(merged, AWP_FRAME_BOLT_START, AWP_FRAME_BOLT_END, fps, Animation.LOOP_NONE)
-	var clip_reload: Animation = _slice_animation(merged, AWP_FRAME_RELOAD_START, AWP_FRAME_RELOAD_END, fps, Animation.LOOP_NONE)
-
-	_register_clip(lib, "fp_idle", clip_idle)
-	_register_clip(lib, "fp_bolt", clip_bolt)
-	_register_clip(lib, "fp_reload", clip_reload)
+	if weapon_id == "awp":
+		var clip_idle: Animation = _slice_animation(merged, AWP_FRAME_IDLE_START, AWP_FRAME_IDLE_END, fps, Animation.LOOP_NONE)
+		var clip_bolt: Animation = _slice_animation(merged, AWP_FRAME_BOLT_START, AWP_FRAME_BOLT_END, fps, Animation.LOOP_NONE)
+		var clip_reload: Animation = _slice_animation(merged, AWP_FRAME_RELOAD_START, AWP_FRAME_RELOAD_END, fps, Animation.LOOP_NONE)
+		_register_clip(lib, "fp_idle", clip_idle)
+		_register_clip(lib, "fp_bolt", clip_bolt)
+		_register_clip(lib, "fp_reload", clip_reload)
+	else:
+		var clip_idle: Animation = _slice_animation(merged, RIFLE_FRAME_IDLE_START, RIFLE_FRAME_IDLE_END, fps, Animation.LOOP_NONE)
+		var clip_reload: Animation = _slice_animation(merged, RIFLE_FRAME_RELOAD_START, RIFLE_FRAME_RELOAD_END, fps, Animation.LOOP_NONE)
+		_register_clip(lib, "fp_idle", clip_idle)
+		_register_clip(lib, "fp_reload", clip_reload)
 	return true
 
 

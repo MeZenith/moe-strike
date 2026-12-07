@@ -53,7 +53,7 @@ const WEAPONS := {
 		"auto": true,            # 按住左键连发
 		"mag_size": 30,
 		"reserve_max": 90,
-		"reload_time": 2.5,
+		"reload_time": 2.33,
 		"move_speed": 5.61,      # 持枪移动速度 m/s（CS1.6 221 u/s）
 		"scoped_speed": 0.0,     # 无瞄准镜
 		"recoil_pitch": 0.015,   # 每发基础垂直后坐（弧度）
@@ -107,7 +107,7 @@ const WEAPONS := {
 		"auto": true,
 		"mag_size": 30,
 		"reserve_max": 90,
-		"reload_time": 2.3,
+		"reload_time": 2.33,
 		"move_speed": 5.84,      # 持枪移动速度 m/s（CS1.6 230 u/s）
 		"scoped_speed": 0.0,
 		"recoil_pitch": 0.011,
