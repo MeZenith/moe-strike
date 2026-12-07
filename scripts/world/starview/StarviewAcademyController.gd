@@ -9,6 +9,7 @@ extends Node3D
 ## 3. 提供 reset_all_breakable_glass() 与 get_zone_label(pos)（含地下联络通道实时报点）
 
 const StarviewAcademyBuilderScript = preload("res://scripts/world/starview/StarviewAcademyBuilder.gd")
+const StarviewAcademyDetailerScript = preload("res://scripts/world/starview/StarviewAcademyDetailer.gd")
 
 ## 蓝方（保卫者 / 学园升旗中庭）8 个防重叠出生点
 const BLUE_SPAWN_COORDS: Array[Vector3] = [
@@ -76,6 +77,9 @@ func _ready() -> void:
 	if map_container.get_child_count() == 0:
 		_builder = StarviewAcademyBuilderScript.new()
 		_builder.call("build_all", map_container, decal_container)
+	# 应用建筑美术精修、悬链线飘动彩旗与新海诚电影光影（纯视觉层，无头模式自动跳过，零影响碰撞/跳点）
+	var detailer: RefCounted = StarviewAcademyDetailerScript.new()
+	detailer.call("apply_architectural_polish", self)
 	_init_bot_waypoints()
 	var glass_cnt: int = _count_breakable_panes()
 	print("[StarviewAcademy] 星见学园 v2.4 已就绪（实体节点：%d 组，可打碎玻璃：%d 块）。" % [map_container.get_child_count(), glass_cnt])

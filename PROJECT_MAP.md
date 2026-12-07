@@ -53,6 +53,7 @@ res://
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新三渲二地图着色器（去粉红遮罩 / 自然明暗 0.08~0.90）
 │   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
 │   │   ├── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
+│   │   ├── campus_banner_wind.gdshader # 星见学园悬链线校园彩旗随风轻摆 + 斜阳逆光半透着色器
 │   │   └── char_fresnel_rim.gdshader   # 局内敌我可见度《瓦罗兰特》风菲涅尔边缘高亮着色器（敌赤红 / 友淡蓝 / 兼容受击闪烁，严禁穿墙）
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
@@ -101,7 +102,7 @@ res://
     │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、大厅双手0mm闭环Low-Ready实心握枪站姿、局内 Slim 挺拔动作/防驼背蹲姿融合/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
-    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Materials / Props / BreakableGlassPane / PreviewPlayer / 天空与三平面三渲二着色器）
+    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与悬链线彩旗光影 / Materials / Props / BreakableGlassPane / PreviewPlayer / 天空与三平面三渲二着色器）
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台）
     │   ├── RangeTarget.gd              # 标准高对比十环人形靶（头红粉爆头圆/胸十环靶心/3D部位伤害浮字/倒靶复位与原创徽章+V4破冰音效联动）
