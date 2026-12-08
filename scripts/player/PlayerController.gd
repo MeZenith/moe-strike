@@ -38,6 +38,9 @@ const TP_MAX_PITCH: float = 1.13      # 约 +65°（从上往下看头顶）
 @onready var footstep_audio: AudioStreamPlayer3D = $FootstepAudio
 
 const BOT_AI_SCRIPT: Script = preload("res://scripts/player/BotAI.gd")
+const VRM_AVATAR_HELPER := preload("res://scripts/player/VrmAvatarController.gd")
+## 6 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿），全部归属 limb 分区，杜绝打手/大腿无伤害
+var _extra_limb_hitboxes: Array[Dictionary] = []
 
 var peer_id: int = 1
 var player_name: String = "特工"
@@ -158,10 +161,11 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 	var info := NetworkManager.get_player_info(peer_id)
 	current_weapon_id = String(info.get("weapon_id", "ak47"))
 
-	# 绑定三个分区受击盒到当前 peer_id
+	# 绑定三个分区受击盒到当前 peer_id，并构建 6 根贴骨手臂+大腿胶囊受击盒
 	hitbox_head.setup(peer_id, self, "head")
 	hitbox_chest.setup(peer_id, self, "chest")
 	hitbox_limb.setup(peer_id, self, "limb")
+	_ensure_extra_limb_hitboxes()
 
 	var local_ctrl: bool = is_local_player()
 	camera.current = local_ctrl and not NetworkManager.is_headless_mode()
@@ -752,16 +756,58 @@ func _sync_hitboxes_to_skeleton() -> void:
 			if chest_col != null and chest_col.shape is BoxShape3D and bone_pos.has("chest_height"):
 				(chest_col.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
 			if limb_col != null and limb_col.shape is BoxShape3D and bone_pos.has("limb_height"):
-				(limb_col.shape as BoxShape3D).size.y = float(bone_pos["limb_height"])
+				var lb := limb_col.shape as BoxShape3D
+				lb.size = Vector3(0.50, float(bone_pos["limb_height"]), 0.42)
+			_sync_extra_limb_capsules(bone_pos.get("limb_capsules", []))
 			return
 	# 无可用骨架时安全回退默认站/蹲局部坐标
 	hitbox_head.position = Vector3(0.0, head_pivot.position.y + 0.04, 0.0)
-	hitbox_chest.position = Vector3(0.0, head_pivot.position.y * 0.68, 0.0)
-	hitbox_limb.position = Vector3(0.0, 0.24 if _is_crouching else 0.38, 0.0)
+	hitbox_chest.position = Vector3(0.0, head_pivot.position.y * 0.72, 0.0)
+	hitbox_limb.position = Vector3(0.0, 0.28 if _is_crouching else 0.48, 0.0)
 	if chest_col != null and chest_col.shape is BoxShape3D:
-		(chest_col.shape as BoxShape3D).size.y = 0.46 if _is_crouching else 0.62
+		(chest_col.shape as BoxShape3D).size.y = 0.48 if _is_crouching else 0.62
 	if limb_col != null and limb_col.shape is BoxShape3D:
-		(limb_col.shape as BoxShape3D).size.y = 0.44 if _is_crouching else 0.72
+		(limb_col.shape as BoxShape3D).size = Vector3(0.50, 0.56 if _is_crouching else 0.96, 0.42)
+	_sync_extra_limb_capsules([])
+
+
+## 构建 6 根贴骨手臂+大腿受击胶囊（hit_zone="limb"，Layer 3），解决端枪手臂与跨步大腿漏判
+func _ensure_extra_limb_hitboxes() -> void:
+	var hb_root: Node = get_node_or_null("Hitboxes")
+	if hb_root == null:
+		return
+	if _extra_limb_hitboxes.is_empty():
+		for i in range(6):
+			var area := HitboxArea.new()
+			area.name = "ExtraLimbHitbox_%d" % i
+			area.collision_layer = 4
+			area.collision_mask = 0
+			area.monitoring = false
+			area.monitorable = false
+			var col := CollisionShape3D.new()
+			col.name = "Col"
+			var cap := CapsuleShape3D.new()
+			cap.radius = 0.09
+			cap.height = 0.30
+			col.shape = cap
+			area.add_child(col)
+			hb_root.add_child(area)
+			_extra_limb_hitboxes.append({"area": area, "col": col})
+	for item in _extra_limb_hitboxes:
+		(item["area"] as HitboxArea).setup(peer_id, self, "limb")
+
+
+func _sync_extra_limb_capsules(capsules: Array) -> void:
+	for i in range(_extra_limb_hitboxes.size()):
+		var item: Dictionary = _extra_limb_hitboxes[i]
+		var area: HitboxArea = item["area"]
+		var col: CollisionShape3D = item["col"]
+		if is_alive and i < capsules.size():
+			var c: Dictionary = capsules[i]
+			VRM_AVATAR_HELPER.align_capsule_between(area, col, c["a"] as Vector3, c["b"] as Vector3, float(c["r"]))
+			area.monitorable = true
+		else:
+			area.monitorable = false
 
 
 func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
@@ -1273,10 +1319,12 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 	is_reloading = false
 	_respawn_left = GameManager.RESPAWN_DELAY
 	velocity = Vector3.ZERO
-	# 死亡时关闭受击盒，避免鞭尸误判定
+	# 死亡时关闭全部受击盒（含贴骨四肢胶囊），避免鞭尸误判定
 	hitbox_head.monitorable = false
 	hitbox_chest.monitorable = false
 	hitbox_limb.monitorable = false
+	for item in _extra_limb_hitboxes:
+		(item["area"] as HitboxArea).monitorable = false
 	if is_local_player():
 		view_model.visible = false
 		_play_player_sound("death")

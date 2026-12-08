@@ -45,6 +45,7 @@ var _hitbox_root: Node3D = null
 var _hp_label: Label3D = null
 var _hitboxes: Array[RangeTargetHitbox] = []
 var _hitbox_by_zone: Dictionary = {}   # zone -> RangeTargetHitbox
+var _extra_limb_capsules: Array[Dictionary] = []   # 真人假人专属 6 根贴骨手臂+大腿受击胶囊
 var _body_meshes: Dictionary = {}      # zone -> MeshInstance3D
 var _base_colors: Dictionary = {}      # zone -> Color
 var _tilt_tween: Tween = null
@@ -303,11 +304,13 @@ func _apply_visual_mode() -> void:
 			var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
 			if col_l != null:
 				var bl := BoxShape3D.new()
-				bl.size = Vector3(0.42, 0.72, 0.32)
+				bl.size = Vector3(0.50, 0.96, 0.42)
 				col_l.shape = bl
-			hb_limb.position = Vector3(0.0, 0.38, 0.0)
+			hb_limb.position = Vector3(0.0, 0.48, 0.0)
+		_ensure_dummy_limb_capsules()
 		_sync_dummy_hitboxes_to_skeleton()
 	else:
+		_set_dummy_limb_capsules_enabled(false)
 		if hb_head != null:
 			var col_h := hb_head.get_node_or_null("Col") as CollisionShape3D
 			if col_h != null:
@@ -347,8 +350,54 @@ func _sync_dummy_hitboxes_to_skeleton() -> void:
 		hb_head.global_position = bone_pos["head"]
 	if hb_chest != null:
 		hb_chest.global_position = bone_pos["chest"]
+		var col_c := hb_chest.get_node_or_null("Col") as CollisionShape3D
+		if col_c != null and col_c.shape is BoxShape3D and bone_pos.has("chest_height"):
+			(col_c.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
 	if hb_limb != null:
 		hb_limb.global_position = bone_pos["limb"]
+		var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
+		if col_l != null and col_l.shape is BoxShape3D and bone_pos.has("limb_height"):
+			(col_l.shape as BoxShape3D).size = Vector3(0.50, float(bone_pos["limb_height"]), 0.42)
+
+	var caps: Array = bone_pos.get("limb_capsules", [])
+	for i in range(_extra_limb_capsules.size()):
+		var item: Dictionary = _extra_limb_capsules[i]
+		var area: RangeTargetHitbox = item["area"]
+		var col: CollisionShape3D = item["col"]
+		if not is_down and is_dummy_mode and i < caps.size():
+			var c: Dictionary = caps[i]
+			VRM_AVATAR_SCRIPT.align_capsule_between(area, col, c["a"] as Vector3, c["b"] as Vector3, float(c["r"]))
+			area.monitorable = true
+		else:
+			area.monitorable = false
+
+
+## 为靶场 1:1 真人假人挂载 6 根贴骨手臂+大腿受击胶囊（与实战 PlayerController 100% 同源）
+func _ensure_dummy_limb_capsules() -> void:
+	if _hitbox_root == null or not _extra_limb_capsules.is_empty():
+		return
+	for i in range(6):
+		var hb := RangeTargetHitbox.new()
+		hb.name = "Hitbox_LimbCap_%d" % i
+		hb.setup(self, "limb")
+		hb.monitorable = false
+		var col := CollisionShape3D.new()
+		col.name = "Col"
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.09
+		cap.height = 0.30
+		col.shape = cap
+		hb.add_child(col)
+		_hitbox_root.add_child(hb)
+		_hitboxes.append(hb)
+		_extra_limb_capsules.append({"area": hb, "col": col})
+
+
+func _set_dummy_limb_capsules_enabled(enabled: bool) -> void:
+	for item in _extra_limb_capsules:
+		var hb: RangeTargetHitbox = item["area"]
+		if is_instance_valid(hb):
+			hb.monitorable = enabled
 
 
 ## 生成高对比度「胸口十环靶心」与「头部红粉爆头圆」程序化贴图（仅初始化生成一次）
@@ -560,6 +609,7 @@ func reset_target() -> void:
 			_dummy_avatar.call("play_action", "respawn")
 		_sync_dummy_hitboxes_to_skeleton()
 	else:
+		_set_dummy_limb_capsules_enabled(false)
 		_tilt_tween = create_tween()
 		_tilt_tween.tween_property(_pivot, "rotation_degrees:x", 0.0, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 

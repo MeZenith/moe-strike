@@ -205,7 +205,7 @@ func play_draw() -> void:
 	_play_clip("Draw", SPEED_DRAW)
 
 
-## 播放开火 Fire（0.233s）；remaining_mag > 0 时播完自动无缝衔接 Bolt_Pull
+## 播放开火 Fire（0.233s）；0ms 立即播枪声与灯带脉冲（防止瞬狙极速切枪吃掉枪声！），有余弹时播完自动衔接 Bolt_Pull
 func play_fire(remaining_mag: int) -> void:
 	if not is_mounted():
 		return
@@ -213,6 +213,16 @@ func play_fire(remaining_mag: int) -> void:
 	_pending_bolt_after_reload = false
 	_pending_bolt_after_fire = (remaining_mag > 0)
 	_play_clip("Fire", SPEED_FIRE)
+	# 0ms 瞬发开火枪声、呼吸灯脉冲与微震，确保打瞬狙按下左键后立刻按 Q/4 切枪也不会吞枪声！
+	_triggered_cues["fire_shot"] = true
+	var w: Dictionary = WeaponDB.get_weapon("m200_huanying")
+	var sounds: Dictionary = w.get("sounds", {})
+	fire_sound_requested.emit(sounds.get("fire", []))
+	trigger_emission_pulse()
+	camera_punch_requested.emit(1.15, randf_range(-0.28, 0.28))
+	var mpos := get_muzzle_world_position()
+	if mpos != Vector3.ZERO:
+		muzzle_flash_requested.emit(mpos)
 
 
 ## 播放换弹 Reload_Tactical；was_empty 为 true 时播完自动无缝衔接 Bolt_Pull 上膛

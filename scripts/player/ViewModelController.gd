@@ -83,6 +83,8 @@ var _weapon_pivot: Node3D = null
 var _weapon_instance: Node3D = null
 var _anim_player: AnimationPlayer = null
 var _audio_fire: AudioStreamPlayer = null
+var _audio_fire_pool: Array[AudioStreamPlayer] = []
+var _fire_cursor: int = 0
 var _audio_foley: AudioStreamPlayer = null
 var _audio_foley_pool: Array[AudioStreamPlayer] = []
 var _foley_cursor: int = 0
@@ -147,13 +149,16 @@ func _ensure_nodes() -> void:
 		_weapon_pivot = Node3D.new()
 		_weapon_pivot.name = "WeaponPivot"
 		add_child(_weapon_pivot)
-	if _audio_fire == null:
-		_audio_fire = AudioStreamPlayer.new()
-		_audio_fire.name = "FireAudio"
-		_audio_fire.volume_db = -6.0   # 开火基础音量压低到 -6 dB（再叠加 SFX 总线 -5 dB，连续开火清晰不吵）
-		if SettingsManager != null:
-			SettingsManager.assign_bus(_audio_fire, "SFX")
-		add_child(_audio_fire)
+	if _audio_fire_pool.is_empty():
+		for i in range(2):
+			var af := AudioStreamPlayer.new()
+			af.name = "FireAudio_%d" % i
+			af.volume_db = -6.0   # 开火基础音量压低到 -6 dB（再叠加 SFX 总线，连续开火与极速切枪绝不互相截断）
+			if SettingsManager != null:
+				SettingsManager.assign_bus(af, "SFX")
+			add_child(af)
+			_audio_fire_pool.append(af)
+		_audio_fire = _audio_fire_pool[0]
 	if _audio_foley_pool.is_empty():
 		for i in range(3):
 			var fp := AudioStreamPlayer.new()
@@ -900,9 +905,11 @@ func _play_anim(anim_name: String) -> void:
 
 func _play_fire_sound(paths: Array) -> void:
 	var s := WeaponDB.safe_load_audio_variant(paths)
-	if s != null and _audio_fire != null:
+	if s != null and not _audio_fire_pool.is_empty():
+		var player: AudioStreamPlayer = _audio_fire_pool[_fire_cursor % _audio_fire_pool.size()]
+		_fire_cursor += 1
 		# 本地开火响度回调至自然清脆不刺耳层级（配合 SFX 0.0 dB 总线）：
-		# AWP = +1.5 dB / AK-47 = -2.0 dB / M4 非消音 = -2.0 dB / M4 消音 = -3.0 dB / 匕首 = -2.0 dB
+		# AWP = +1.5 dB / M200 幻樱 = +0.5 dB / AK-47 = -2.0 dB / M4 非消音 = -2.0 dB / M4 消音 = -3.0 dB / 匕首 = -2.0 dB
 		var base_db: float = -2.0
 		if current_weapon_id == "awp":
 			base_db = 1.5
@@ -915,12 +922,12 @@ func _play_fire_sound(paths: Array) -> void:
 		elif current_weapon_id == "knife":
 			base_db = -2.0
 		if SettingsManager != null:
-			_audio_fire.volume_db = SettingsManager.get_sfx_db(base_db)
+			player.volume_db = SettingsManager.get_sfx_db(base_db)
 		else:
-			_audio_fire.volume_db = base_db
-		_audio_fire.pitch_scale = randf_range(0.96, 1.04)
-		_audio_fire.stream = s
-		_audio_fire.play()
+			player.volume_db = base_db
+		player.pitch_scale = randf_range(0.96, 1.04)
+		player.stream = s
+		player.play()
 
 
 ## 播放机械/拉栓/换弹/切枪音效（同时兼容单条路径 String 与多变体 Array，带微幅音高自然起伏）

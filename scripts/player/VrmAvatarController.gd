@@ -81,6 +81,8 @@ var _hip_bone_idx: int = -1
 var _chest_bone_idx: int = -1
 var _head_bone_idx: int = -1
 var _hip_parent_idx: int = -1
+## 四肢受击盒贴骨追踪索引缓存（左右上臂/前臂/手 + 左右大腿/小腿，彻底消灭打手臂与打大腿无伤害）
+var _limb_bone_indices: Dictionary = {}
 ## 双脚自动贴地缓存：4 根脚部骨骼索引与 Rest Pose 鞋底基准偏置（彻底消除站/蹲/跑浮空）
 var _foot_bone_indices: Array[int] = []
 var _foot_sole_offsets: Array[float] = []
@@ -2076,6 +2078,7 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 		_chest_bone_idx = -1
 		_head_bone_idx = -1
 		_hip_parent_idx = -1
+		_limb_bone_indices.clear()
 		return
 	_hip_bone_idx = skel.find_bone("CC_Base_Hip")
 	if _hip_bone_idx < 0:
@@ -2091,6 +2094,20 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 	_head_bone_idx = skel.find_bone("CC_Base_Head")
 	if _head_bone_idx < 0:
 		_head_bone_idx = _find_alias_bone(skel, "head")
+
+	# 缓存左右手臂与左右大腿骨骼索引（供物理帧贴骨生成手臂 + 大腿受击胶囊）
+	_limb_bone_indices = {
+		"l_arm": _find_alias_bone(skel, "leftarm"),
+		"l_fore": _find_alias_bone(skel, "leftforearm"),
+		"l_hand": _find_alias_bone(skel, "lefthand"),
+		"r_arm": _find_alias_bone(skel, "rightarm"),
+		"r_fore": _find_alias_bone(skel, "rightforearm"),
+		"r_hand": _find_alias_bone(skel, "righthand"),
+		"l_thigh": _find_alias_bone(skel, "leftupleg"),
+		"l_calf": _find_alias_bone(skel, "leftleg"),
+		"r_thigh": _find_alias_bone(skel, "rightupleg"),
+		"r_calf": _find_alias_bone(skel, "rightleg"),
+	}
 
 	# 缓存双脚（脚踝 + 脚趾）骨骼索引与 Rest Pose 鞋底基准偏置，供物理帧末自动贴地对齐 Y = 0
 	_foot_bone_indices.clear()
@@ -2175,13 +2192,55 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 
 	# CC_Base_Head 骨根位于颈顶与后脑交界，沿世界 Y 上移 0.08m 精准落到头颅几何中心（配合 r=0.19m 球盒全包裹头部）
 	var head_world: Vector3 = head_base_world + Vector3(0.0, 0.08, 0.0)
-	# 胸腹受击盒：XZ 紧跟 CC_Base_Spine02，高度自适应蹲/站姿态无缝衔接腰腹与头颈
-	var chest_h: float = clampf((head_base_world.y - hip_world.y) * 0.98, 0.42, 0.62)
-	var chest_world := Vector3(spine2_world.x, lerpf(hip_world.y, spine2_world.y, 0.72), spine2_world.z)
-	# 下肢受击盒：XZ 紧跟 CC_Base_Hip，高度严格匹配脚底到骨盆实际落差（蹲下时同步压低，绝不穿地或上顶躯干）
-	var hip_rel_h: float = maxf(0.32, hip_world.y - feet_world_y)
-	var limb_h: float = clampf(hip_rel_h * 0.88, 0.36, 0.72)
+	# 胸腹受击盒：从骨盆上沿无缝延伸到头颈交界，绝不在腰腹/大腿根留出真空断层！
+	var chest_bottom_y: float = hip_world.y - 0.02
+	var chest_top_y: float = maxf(chest_bottom_y + 0.36, head_base_world.y - 0.02)
+	var chest_h: float = clampf(chest_top_y - chest_bottom_y, 0.38, 0.68)
+	var chest_world := Vector3(spine2_world.x, (chest_bottom_y + chest_top_y) * 0.5, spine2_world.z)
+	# 下肢主受击盒：从脚底无缝顶到骨盆中心上方 +0.04m，彻底消除原先 Y=0.72~0.96m 的 24cm 大腿真空带！
+	var hip_rel_h: float = maxf(0.38, (hip_world.y + 0.04) - feet_world_y)
+	var limb_h: float = clampf(hip_rel_h, 0.42, 1.06)
 	var limb_world := Vector3(hip_world.x, feet_world_y + limb_h * 0.5, hip_world.z)
+
+	# 贴骨四肢胶囊列表（4 根弯曲手臂胶囊 + 2 根跨步大腿胶囊）：解决侧身托枪手臂与迈步大腿漏判！
+	var limb_capsules: Array[Dictionary] = []
+	var l_arm_i: int = int(_limb_bone_indices.get("l_arm", -1))
+	var l_fore_i: int = int(_limb_bone_indices.get("l_fore", -1))
+	var l_hand_i: int = int(_limb_bone_indices.get("l_hand", -1))
+	if l_arm_i >= 0 and l_fore_i >= 0:
+		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_arm_i).origin
+		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_fore_i).origin
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.090})
+		if l_hand_i >= 0:
+			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_hand_i).origin
+			var ext: Vector3 = (ph - pf).normalized() * 0.10 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.088})
+
+	var r_arm_i: int = int(_limb_bone_indices.get("r_arm", -1))
+	var r_fore_i: int = int(_limb_bone_indices.get("r_fore", -1))
+	var r_hand_i: int = int(_limb_bone_indices.get("r_hand", -1))
+	if r_arm_i >= 0 and r_fore_i >= 0:
+		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_arm_i).origin
+		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_fore_i).origin
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.090})
+		if r_hand_i >= 0:
+			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_hand_i).origin
+			var ext: Vector3 = (ph - pf).normalized() * 0.10 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.088})
+
+	var l_th_i: int = int(_limb_bone_indices.get("l_thigh", -1))
+	var l_ca_i: int = int(_limb_bone_indices.get("l_calf", -1))
+	if l_th_i >= 0 and l_ca_i >= 0:
+		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_th_i).origin
+		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ca_i).origin
+		limb_capsules.append({"a": pt, "b": pc, "r": 0.125})
+
+	var r_th_i: int = int(_limb_bone_indices.get("r_thigh", -1))
+	var r_ca_i: int = int(_limb_bone_indices.get("r_calf", -1))
+	if r_th_i >= 0 and r_ca_i >= 0:
+		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_th_i).origin
+		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ca_i).origin
+		limb_capsules.append({"a": pt, "b": pc, "r": 0.125})
 
 	return {
 		"valid": true,
@@ -2191,4 +2250,23 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 		"hip": hip_world,
 		"chest_height": chest_h,
 		"limb_height": limb_h,
+		"limb_capsules": limb_capsules,
 	}
+
+
+## 通用辅助：把一个带 CapsuleShape3D 的受击盒精准对齐到两个骨骼世界坐标点之间（Y 轴沿连线方向）
+static func align_capsule_between(area_node: Node3D, col_node: CollisionShape3D, p_a: Vector3, p_b: Vector3, radius: float) -> void:
+	if area_node == null or col_node == null or not (col_node.shape is CapsuleShape3D):
+		return
+	var cap := col_node.shape as CapsuleShape3D
+	var seg: Vector3 = p_b - p_a
+	var seg_len: float = seg.length()
+	var mid: Vector3 = (p_a + p_b) * 0.5
+	cap.radius = radius
+	cap.height = maxf(radius * 2.0 + 0.02, seg_len + radius * 1.4)
+
+	var y_axis: Vector3 = seg / seg_len if seg_len > 0.005 else Vector3.UP
+	var ref_v: Vector3 = Vector3.RIGHT if absf(y_axis.dot(Vector3.UP)) > 0.95 else Vector3.UP
+	var x_axis: Vector3 = ref_v.cross(y_axis).normalized()
+	var z_axis: Vector3 = x_axis.cross(y_axis).normalized()
+	area_node.global_transform = Transform3D(Basis(x_axis, y_axis, z_axis), mid)
