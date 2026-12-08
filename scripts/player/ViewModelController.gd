@@ -841,15 +841,15 @@ func _play_anim(anim_name: String) -> void:
 func _play_fire_sound(paths: Array) -> void:
 	var s := WeaponDB.safe_load_audio_variant(paths)
 	if s != null and _audio_fire != null:
-		# 本地开火响度永远是全场主角（配合 SFX 0.0 dB 总线，扎实有力且远高于远端 BOT 枪声）：
-		# AWP = +3.5 dB / AK-47 = +1.5 dB / M4 非消音 = +1.0 dB / M4 消音 = -1.5 dB / 匕首 = -2.0 dB
-		var base_db: float = 1.5
+		# 本地开火响度回调至自然清脆不刺耳层级（配合 SFX 0.0 dB 总线）：
+		# AWP = +1.5 dB / AK-47 = -2.0 dB / M4 非消音 = -2.0 dB / M4 消音 = -3.0 dB / 匕首 = -2.0 dB
+		var base_db: float = -2.0
 		if current_weapon_id == "awp":
-			base_db = 3.5
-		elif current_weapon_id == "ak47":
 			base_db = 1.5
+		elif current_weapon_id == "ak47":
+			base_db = -2.0
 		elif current_weapon_id == "m4a1":
-			base_db = -1.5 if is_silenced else 1.0
+			base_db = -3.0 if is_silenced else -2.0
 		elif current_weapon_id == "knife":
 			base_db = -2.0
 		if SettingsManager != null:

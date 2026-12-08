@@ -201,6 +201,63 @@ def presence_boost(y: np.ndarray, lo_hz: float = 1800.0, hi_hz: float = 5200.0, 
     return y + band * extra
 
 
+def band_cut(y: np.ndarray, lo_hz: float = 700.0, hi_hz: float = 900.0, cut_db: float = -3.5) -> np.ndarray:
+    """指定中频段温和衰减（用于消除步枪 700~900Hz 闷罐盒音感）"""
+    if len(y) < 32 or cut_db >= -0.05:
+        return y
+    sos_bp = signal.butter(2, [lo_hz / (TARGET_SR * 0.5), hi_hz / (TARGET_SR * 0.5)], btype="bandpass", output="sos")
+    band = signal.sosfilt(sos_bp, y)
+    att = 1.0 - (10.0 ** (cut_db / 20.0))
+    return y - band * att
+
+
+def shape_gunshot_tail(y: np.ndarray, target_dur_s: float, hold_s: float = 0.055, tail_decay_db: float = 20.0) -> np.ndarray:
+    """
+    现代步枪干脆尾音包络塑形：
+    - 保留前 hold_s（约 55ms）完整膛口爆发瞬态；
+    - 随后按指数自然衰减，确保 150ms 后尾音 RMS 比前 50ms 低至少 14 dB，总长精准落在目标时长内，连射颗颗分明。
+    """
+    n = max(64, int(round(target_dur_s * TARGET_SR)))
+    out = y[:n].copy() if len(y) >= n else np.pad(y, (0, n - len(y)))
+    hold_n = min(n - 1, int(round(hold_s * TARGET_SR)))
+    if n > hold_n:
+        t = np.linspace(0.0, 1.0, n - hold_n)
+        # 指数衰减至 -tail_decay_db，末端平滑归零
+        k = (tail_decay_db / 20.0) * math.log(10.0)
+        env = np.exp(-k * t) * (1.0 - t ** 3)
+        out[hold_n:] *= env
+    return out
+
+
+def find_clean_ak47_master() -> Optional[Path]:
+    """优先探测用户提供的单一干净 AK-47 干声母带（支持 .wav / .mp3 / .flac）"""
+    for ext in (".wav", ".flac", ".mp3"):
+        cand = ARCHIVE_ROOT / f"ak47_clean{ext}"
+        if cand.exists():
+            return cand
+    return None
+
+
+def measure_rifle_metrics(y: np.ndarray) -> tuple[float, float, float, float]:
+    """计算全段 RMS(dBFS)、前 50ms vs 150ms 后衰减差(dB)、<300Hz 占比(%)、2k~8kHz 占比(%)"""
+    if len(y) == 0:
+        return (-99.0, 0.0, 0.0, 0.0)
+    rms_all = float(np.sqrt(np.mean(y ** 2))) + 1e-12
+    rms_db = 20.0 * math.log10(rms_all)
+    n50 = min(len(y), int(0.050 * TARGET_SR))
+    n150 = min(len(y), int(0.150 * TARGET_SR))
+    rms_50 = float(np.sqrt(np.mean(y[:max(1, n50)] ** 2))) + 1e-12
+    rms_tail = float(np.sqrt(np.mean(y[n150:] ** 2))) + 1e-12 if len(y) > n150 + 16 else 1e-9
+    decay_drop_db = 20.0 * math.log10(rms_50 / rms_tail)
+
+    spec = np.abs(np.fft.rfft(y)) ** 2
+    freqs = np.fft.rfftfreq(len(y), 1.0 / TARGET_SR)
+    tot = float(np.sum(spec)) + 1e-12
+    low_pct = float(np.sum(spec[freqs < 300.0]) / tot * 100.0)
+    hi_pct = float(np.sum(spec[(freqs >= 2000.0) & (freqs <= 8000.0)]) / tot * 100.0)
+    return (rms_db, decay_drop_db, low_pct, hi_pct)
+
+
 def pitch_resample(y: np.ndarray, ratio: float) -> np.ndarray:
     """轻量变调重采样（>1 变高更紧促，<1 变低更浑厚）"""
     if abs(ratio - 1.0) < 1e-4 or len(y) < 16:
@@ -327,7 +384,12 @@ class ClipReport:
     dur_s: float
     lead_silence_ms: float
     peak_dbfs: float
+    target_peak_dbfs: float
     size_kb: float
+    rms_dbfs: float = -99.0
+    decay_drop_db: float = 0.0
+    low_300_pct: float = 0.0
+    hi_2k_8k_pct: float = 0.0
 
 
 def process_and_export(
@@ -357,7 +419,19 @@ def process_and_export(
     idx = np.flatnonzero(np.abs(y) >= thr)
     lead_ms = (int(idx[0]) / TARGET_SR * 1000.0) if len(idx) else 999.0
     size_kb = out_file.stat().st_size / 1024.0
-    return ClipReport(rel_path, len(y) / TARGET_SR, lead_ms, pk_db, size_kb)
+    rms_db, decay_db, low_pct, hi_pct = measure_rifle_metrics(y)
+    return ClipReport(
+        rel_path,
+        len(y) / TARGET_SR,
+        lead_ms,
+        pk_db,
+        peak_dbfs,
+        size_kb,
+        rms_db,
+        decay_db,
+        low_pct,
+        hi_pct,
+    )
 
 
 def build_all() -> list[ClipReport]:
@@ -374,36 +448,69 @@ def build_all() -> list[ClipReport]:
         reports.append(process_and_export(rel, fn, **kw))
 
     # ==========================================================================
-    # A. AK-47（槽 1）：3 条饱满现代单发 + 真实拔匣 / 拍紧插匣 / 拉机柄 / 切枪
+    # A. AK-47（槽 1）：100% 单一母带统一音色（严禁跨录音混拼）+ 清脆现代步枪塑形
+    #    - 优先使用 D:\Game\素材\音效包\ak47_clean.{wav,flac,mp3} 作为唯一母带；
+    #    - 若缺失则仅基于 单步枪枪身.wav 单一干声重塑（115Hz 高通 + 700~900Hz 去闷 + 2.5~6.8kHz 提亮 + 0~10ms 金属击发瞬态）；
+    #    - fire_1/2/3 全部由同一根成品母带微幅派生（音高 0.985 / 1.000 / 1.015），峰值统一 -2.0 dBFS，总长 0.26~0.32s。
     # ==========================================================================
-    def ak_fire_1() -> np.ndarray:
-        y = slice_time(load_mono_f32(P1 / "单步枪枪身.wav"), 0.0, 0.78)
-        y = presence_boost(y, 1800.0, 4800.0, 2.8)
-        y = low_shelf_boost(y, 130.0, 1.8)
-        return soft_clip(y, 1.15)
+    ak_clean_path = find_clean_ak47_master()
 
-    def ak_fire_2() -> np.ndarray:
-        # 47换弹+开枪.mp3 第 1 声干净单发（5.24s~6.05s）
-        y = slice_time(load_mono_f32(P1 / "47换弹+开枪.mp3"), 5.23, 6.08)
-        y = low_shelf_boost(y, 140.0, 2.2)
-        return soft_clip(y, 1.1)
+    def _build_ak47_master() -> np.ndarray:
+        if ak_clean_path is not None:
+            print(f"[AudioBuild] AK-47 命中单一洁净母带: {ak_clean_path.name}")
+            y = load_mono_f32(ak_clean_path)
+            y = trim_silence_zero_latency(y, lead_db=-32.0, tail_db=-48.0, pre_roll_ms=0.6, max_dur_s=0.31)
+            y = highpass(y, 65.0, order=2)
+            # 轻柔修剪至 0.295s，保留原生清脆瞬态与干脆尾音（>150ms 衰减 >18 dB）
+            y = shape_gunshot_tail(y, target_dur_s=0.295, hold_s=0.065, tail_decay_db=16.0)
+            return normalize_peak(y, -2.0)
 
-    def ak_fire_3() -> np.ndarray:
-        # 47换弹+开枪.mp3 第 2 声干净单发（7.90s~8.75s）
-        y = slice_time(load_mono_f32(P1 / "47换弹+开枪.mp3"), 7.89, 8.75)
-        y = low_shelf_boost(y, 140.0, 2.0)
-        return soft_clip(y, 1.1)
+        print("[AudioBuild] 未发现 ak47_clean.*，启用单步枪枪身.wav 单一母带现代清脆重塑")
+        y = slice_time(load_mono_f32(P1 / "单步枪枪身.wav"), 0.0, 0.36)
+        y = trim_silence_zero_latency(y, lead_db=-30.0, tail_db=-46.0, pre_roll_ms=0.6, max_dur_s=0.32)
+        y = highpass(y, 115.0, order=2)
+        y = band_cut(y, 700.0, 900.0, cut_db=-4.0)
+        y = presence_boost(y, 2500.0, 6800.0, gain_db=5.0)
+        # 在起音 0~10ms 处轻混一层 Foley 金属枪机击发瞬态（比主干声低 ~9.5 dB）
+        bolt_click = trim_silence_zero_latency(
+            slice_time(load_mono_f32(PF / "35 gun-empty-shoot.wav"), 1.28, 1.38),
+            lead_db=-26.0,
+            pre_roll_ms=0.4,
+            max_dur_s=0.045,
+        )
+        bolt_click = highpass(bolt_click, 1800.0, order=2)
+        y = mix_layers(y, bolt_click, overlay_gain=10.0 ** (-9.5 / 20.0), offset_ms=2.0)
+        y = shape_gunshot_tail(y, target_dur_s=0.295, hold_s=0.050, tail_decay_db=22.0)
+        y = soft_clip(y, 1.08)
+        return normalize_peak(y, -2.0)
 
-    add("weapons/ak47/fire_1.wav", ak_fire_1, fade_in_ms=0.5, fade_out_ms=35.0, max_dur_s=0.72)
-    add("weapons/ak47/fire_2.wav", ak_fire_2, fade_in_ms=0.5, fade_out_ms=45.0, max_dur_s=0.78)
-    add("weapons/ak47/fire_3.wav", ak_fire_3, fade_in_ms=0.5, fade_out_ms=45.0, max_dur_s=0.78)
+    ak_master = _build_ak47_master()
+
+    def _derive_rifle_variant(master: np.ndarray, pitch_ratio: float, target_dur_s: float) -> np.ndarray:
+        v = pitch_resample(master, pitch_ratio)
+        # 统一收口长度使各变体时长、衰减与 RMS 高度一致（RMS 差值严格 <= 0.5 dB）
+        n = min(len(v), int(round(target_dur_s * TARGET_SR)))
+        return v[:n].copy()
+
+    for idx_v, p_ratio in enumerate((0.985, 1.000, 1.015), start=1):
+        add(
+            f"weapons/ak47/fire_{idx_v}.wav",
+            lambda r=p_ratio: _derive_rifle_variant(ak_master, r, 0.290),
+            lead_db=-32.0,
+            tail_db=-52.0,
+            fade_in_ms=0.4,
+            fade_out_ms=22.0,
+            max_dur_s=0.310,
+            peak_dbfs=-2.0,
+            hp_hz=45.0,
+        )
     add("weapons/ak47/mag_out.wav", lambda: slice_time(load_mono_f32(P1 / "47换弹+开枪.mp3"), 1.44, 1.66), max_dur_s=0.25)
     add("weapons/ak47/mag_in.wav", lambda: slice_time(load_mono_f32(P1 / "47换弹+开枪.mp3"), 2.91, 3.38), max_dur_s=0.45)
     add("weapons/ak47/bolt_pull.wav", lambda: slice_time(load_mono_f32(P1 / "47换弹+开枪.mp3"), 4.33, 4.68), max_dur_s=0.36)
     add("weapons/ak47/deploy.wav", lambda: load_mono_f32(PF / "48 gun-cock-slow-clip.wav"), max_dur_s=0.28)
 
     # ==========================================================================
-    # B. M4A1-S（槽 2）：3 条清脆不重复消音单发 + 2 条明亮非消音 + 换弹 + 真金属拧消音器
+    # B. M4A1-S（槽 2）：3 条清脆消音单发 + 100% 单一母带短促 5.56 非消音 + 换弹 + 拧消音器
     # ==========================================================================
     def m4_sil_1() -> np.ndarray:
         y = slice_time(load_mono_f32(P1 / "M4消音.flac"), 0.99, 1.24)
@@ -418,28 +525,36 @@ def build_all() -> list[ClipReport]:
         y = slice_time(load_mono_f32(P1 / "M4消音.flac"), 8.19, 8.50)
         return soft_clip(y, 1.15)
 
-    def m4_unsil_1() -> np.ndarray:
-        # 基于现代步枪实录做 M4 5.56mm 音色塑形：收紧低频、提亮瞬态、略紧促 1.12x
-        base = slice_time(load_mono_f32(P1 / "单步枪枪身.wav"), 0.0, 0.58)
-        base = pitch_resample(base, 1.12)
-        base = highpass(base, 95.0, order=2)
-        base = presence_boost(base, 2000.0, 6200.0, 4.2)
-        crack = slice_time(load_mono_f32(P1 / "m24换弹+开枪.mp3"), 1.99, 2.24)
-        crack = highpass(crack, 400.0, order=2)
-        return soft_clip(mix_layers(base, crack, 0.36, 0.0), 1.15)
+    def _build_m4_unsil_master() -> np.ndarray:
+        # 彻底弃用 47换弹+开枪.mp3 轰鸣错切，直接基于单一洁净步枪干声打造短促清亮 5.56mm M4 非消音母带（0.24~0.28s）
+        if ak_clean_path is not None:
+            raw_src = trim_silence_zero_latency(load_mono_f32(ak_clean_path), lead_db=-32.0, tail_db=-64.0, pre_roll_ms=0.6)
+        else:
+            raw_src = ak_master.copy()
+        y = pitch_resample(raw_src, 1.14)
+        y = highpass(y, 155.0, order=2)
+        y = band_cut(y, 650.0, 950.0, cut_db=-2.5)
+        y = presence_boost(y, 2800.0, 7400.0, gain_db=2.8)
+        y = shape_gunshot_tail(y, target_dur_s=0.268, hold_s=0.052, tail_decay_db=14.0)
+        return normalize_peak(y, -2.0)
 
-    def m4_unsil_2() -> np.ndarray:
-        base = slice_time(load_mono_f32(P1 / "47换弹+开枪.mp3"), 5.23, 5.88)
-        base = pitch_resample(base, 1.16)
-        base = highpass(base, 110.0, order=2)
-        base = presence_boost(base, 2200.0, 6500.0, 4.0)
-        return soft_clip(base, 1.12)
+    m4_unsil_master = _build_m4_unsil_master()
 
     add("weapons/m4a1/fire_sil_1.wav", m4_sil_1, fade_in_ms=0.5, fade_out_ms=22.0, max_dur_s=0.26)
     add("weapons/m4a1/fire_sil_2.wav", m4_sil_2, fade_in_ms=0.5, fade_out_ms=25.0, max_dur_s=0.30)
     add("weapons/m4a1/fire_sil_3.wav", m4_sil_3, fade_in_ms=0.5, fade_out_ms=25.0, max_dur_s=0.30)
-    add("weapons/m4a1/fire_unsil_1.wav", m4_unsil_1, fade_in_ms=0.5, fade_out_ms=35.0, max_dur_s=0.55)
-    add("weapons/m4a1/fire_unsil_2.wav", m4_unsil_2, fade_in_ms=0.5, fade_out_ms=35.0, max_dur_s=0.56)
+    for idx_v, p_ratio in enumerate((0.990, 1.010), start=1):
+        add(
+            f"weapons/m4a1/fire_unsil_{idx_v}.wav",
+            lambda r=p_ratio: _derive_rifle_variant(m4_unsil_master, r, 0.264),
+            lead_db=-32.0,
+            tail_db=-64.0,
+            fade_in_ms=0.4,
+            fade_out_ms=20.0,
+            max_dur_s=0.275,
+            peak_dbfs=-2.0,
+            hp_hz=60.0,
+        )
     add("weapons/m4a1/mag_out.wav", lambda: slice_time(load_mono_f32(PF / "66 bullet-case-release.wav"), 0.15, 0.40), max_dur_s=0.25)
     add("weapons/m4a1/mag_in.wav", lambda: slice_time(load_mono_f32(PF / "61 loys-gun-bullet-case-in.wav"), 1.79, 2.04), max_dur_s=0.26)
     add("weapons/m4a1/bolt_pull.wav", lambda: slice_time(load_mono_f32(PF / "47 gun-slide-release-04.wav"), 0.70, 0.98), max_dur_s=0.28)
@@ -617,8 +732,41 @@ def main() -> int:
             errors.append(f"{r.rel_path}: 时长异常 ({r.dur_s:.3f}s)")
         if r.lead_silence_ms > 12.0:
             errors.append(f"{r.rel_path}: 开头静音过长 ({r.lead_silence_ms:.2f}ms)")
-        if abs(r.peak_dbfs - TARGET_PEAK_DBFS) > 0.35:
-            errors.append(f"{r.rel_path}: 峰值偏离 -1.5 dBFS ({r.peak_dbfs:.2f})")
+        if abs(r.peak_dbfs - r.target_peak_dbfs) > 0.35:
+            errors.append(f"{r.rel_path}: 峰值偏离目标 {r.target_peak_dbfs:.1f} dBFS ({r.peak_dbfs:.2f})")
+
+    # 专项声学一致性校验：AK-47 (fire_1~3) & M4A1-S 非消音 (fire_unsil_1~2)
+    by_path = {r.rel_path: r for r in reports}
+    rifle_groups = [
+        ("AK-47", ["weapons/ak47/fire_1.wav", "weapons/ak47/fire_2.wav", "weapons/ak47/fire_3.wav"], (0.26, 0.32)),
+        ("M4A1-S 非消音", ["weapons/m4a1/fire_unsil_1.wav", "weapons/m4a1/fire_unsil_2.wav"], (0.24, 0.28)),
+    ]
+    print("\n=== 单一母带步枪枪声专项声学体检 ===")
+    print(f"{'文件路径':<32} {'时长(s)':>7} {'RMS(dB)':>8} {'衰减差(dB)':>10} {'<300Hz':>8} {'2k-8kHz':>9} {'峰值(dB)':>9}")
+    print("-" * 92)
+    for gname, paths, (d_min, d_max) in rifle_groups:
+        items = [by_path[p] for p in paths if p in by_path]
+        for it in items:
+            print(
+                f"{it.rel_path:<32} {it.dur_s:7.3f} {it.rms_dbfs:8.2f} "
+                f"{it.decay_drop_db:10.2f} {it.low_300_pct:7.1f}% {it.hi_2k_8k_pct:8.1f}% {it.peak_dbfs:9.2f}"
+            )
+            if not (d_min <= it.dur_s <= d_max):
+                errors.append(f"{it.rel_path}: 时长 {it.dur_s:.3f}s 超出 [{d_min:.2f}, {d_max:.2f}]s")
+            if it.decay_drop_db < 14.0:
+                errors.append(f"{it.rel_path}: 150ms 后衰减差 {it.decay_drop_db:.2f} dB < 14.0 dB")
+            if it.low_300_pct > 35.0:
+                errors.append(f"{it.rel_path}: <300Hz 占比 {it.low_300_pct:.1f}% > 35%")
+            if it.hi_2k_8k_pct < 25.0:
+                errors.append(f"{it.rel_path}: 2k~8kHz 占比 {it.hi_2k_8k_pct:.1f}% < 25%")
+        rms_span = max(i.rms_dbfs for i in items) - min(i.rms_dbfs for i in items)
+        low_span = max(i.low_300_pct for i in items) - min(i.low_300_pct for i in items)
+        hi_span = max(i.hi_2k_8k_pct for i in items) - min(i.hi_2k_8k_pct for i in items)
+        print(f"  [{gname} 变体一致性] RMS差={rms_span:.2f} dB (<=0.5), <300Hz差={low_span:.2f}% (<=3%), 2k-8k差={hi_span:.2f}% (<=3%)")
+        if rms_span > 0.5:
+            errors.append(f"{gname}: 变体 RMS 差 {rms_span:.2f} dB > 0.5 dB")
+        if low_span > 3.0 or hi_span > 3.0:
+            errors.append(f"{gname}: 变体频谱占比差超 3% (low={low_span:.2f}%, hi={hi_span:.2f}%)")
 
     print("-" * 82)
     print(f"[AudioBuild] 共导出 {len(reports)} 条 44.1kHz 16-bit CC0 音频，总大小: {total_mb:.2f} MB (预算上限 {MAX_TOTAL_MB:.1f} MB)")
