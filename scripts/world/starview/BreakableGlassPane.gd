@@ -15,13 +15,49 @@ extends StaticBody3D
 
 var is_broken: bool = false
 
+const SHARD_POOL_SIZE: int = 20
+
 var _mesh_inst: MeshInstance3D = null
 var _col_shape: CollisionShape3D = null
 var _frame_node: Node3D = null
 var _shard_root: Node3D = null
-var _shards: Array[Dictionary] = []
+var _shard_pool: Array[Dictionary] = []
+var _active_shard_count: int = 0
+var _shatter_audio: AudioStreamPlayer3D = null
+var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 
 static var _cached_shatter_wav: AudioStreamWAV = null
+static var _shared_shard_mesh: BoxMesh = null
+static var _shared_shard_mat: StandardMaterial3D = null
+
+
+## 静态共享碎片资源预构建（供 ImpactFx 开局预热 Shader 与消除首次碎玻璃卡顿）
+static func ensure_shared_assets() -> void:
+	if _shared_shard_mesh == null:
+		var bm := BoxMesh.new()
+		bm.size = Vector3.ONE
+		_shared_shard_mesh = bm
+	if _shared_shard_mat == null:
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.18, 0.70, 0.96, 0.88)
+		mat.emission_enabled = true
+		mat.emission = Color(0.24, 0.78, 1.0)
+		mat.emission_energy_multiplier = 0.65
+		mat.roughness = 0.08
+		_shared_shard_mat = mat
+	if _cached_shatter_wav == null:
+		_cached_shatter_wav = _build_shatter_wav()
+
+
+static func get_shared_shard_mesh() -> BoxMesh:
+	ensure_shared_assets()
+	return _shared_shard_mesh
+
+
+static func get_shared_shard_mat() -> StandardMaterial3D:
+	ensure_shared_assets()
+	return _shared_shard_mat
 
 
 func _ready() -> void:
@@ -34,8 +70,47 @@ func _ready() -> void:
 		_frame_node = get_node_or_null("WindowFrame") as Node3D
 	if _shard_root == null:
 		_shard_root = get_node_or_null("Shards") as Node3D
+		if _shard_root == null:
+			_shard_root = Node3D.new()
+			_shard_root.name = "Shards"
+			add_child(_shard_root)
 	add_to_group("breakable_glass")
+	_rng.randomize()
+	if not NetworkManager.is_headless_mode():
+		ensure_shared_assets()
+		_init_shard_and_audio_pool()
 	set_process(false)
+
+
+## 预创建 20 块复用碎片网格与 1 个 3D 碎裂音效播放器（打碎瞬间零 new() 零帧时间尖峰）
+func _init_shard_and_audio_pool() -> void:
+	if _shard_root != null and _shard_pool.is_empty():
+		for i in range(SHARD_POOL_SIZE):
+			var mi := MeshInstance3D.new()
+			mi.name = "Shard_%d" % i
+			mi.mesh = _shared_shard_mesh
+			mi.material_override = _shared_shard_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.visible = false
+			_shard_root.add_child(mi)
+			_shard_pool.append({
+				"node": mi,
+				"active": false,
+				"base_scale": Vector3(0.14, 0.16, 0.03),
+				"vel": Vector3.ZERO,
+				"rot_vel": Vector3.ZERO,
+				"life": 0.0,
+			})
+	if _shatter_audio == null:
+		_shatter_audio = AudioStreamPlayer3D.new()
+		_shatter_audio.name = "ShatterAudio3D"
+		_shatter_audio.stream = _cached_shatter_wav
+		_shatter_audio.unit_size = 14.0
+		_shatter_audio.max_distance = 55.0
+		_shatter_audio.volume_db = -3.0
+		if AudioServer.get_bus_index("SFX") >= 0:
+			_shatter_audio.bus = "SFX"
+		add_child(_shatter_audio)
 
 
 func setup(size_vec: Vector3, glass_mat: Material, frame_mat: Material) -> void:
@@ -138,115 +213,108 @@ func reset_glass() -> void:
 
 
 func _spawn_shards(hit_pos: Vector3, hit_dir: Vector3) -> void:
+	if _shard_pool.is_empty():
+		ensure_shared_assets()
+		_init_shard_and_audio_pool()
 	_clear_shards()
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-
-	var shard_mat := StandardMaterial3D.new()
-	shard_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	shard_mat.albedo_color = Color(0.18, 0.70, 0.96, 0.88)
-	shard_mat.emission_enabled = true
-	shard_mat.emission = Color(0.24, 0.78, 1.0)
-	shard_mat.emission_energy_multiplier = 0.65
-	shard_mat.roughness = 0.08
 
 	var push_dir: Vector3 = hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(1.0, 0.15, 0.0)
 	var origin_local: Vector3 = to_local(hit_pos) if hit_pos != Vector3.ZERO else Vector3.ZERO
 
-	for i in range(20):
-		var mi := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(
-			rng.randf_range(0.06, 0.24),
-			rng.randf_range(0.08, 0.28),
-			rng.randf_range(0.02, 0.05)
+	for s in _shard_pool:
+		var mi: MeshInstance3D = s["node"]
+		if not is_instance_valid(mi):
+			continue
+		var base_scale := Vector3(
+			_rng.randf_range(0.06, 0.24),
+			_rng.randf_range(0.08, 0.28),
+			_rng.randf_range(0.02, 0.05)
 		)
-		mi.mesh = bm
-		mi.material_override = shard_mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
 		var offset := Vector3(
-			rng.randf_range(-pane_size.x * 0.45, pane_size.x * 0.45),
-			rng.randf_range(-pane_size.y * 0.45, pane_size.y * 0.45),
-			rng.randf_range(-pane_size.z * 0.45, pane_size.z * 0.45)
+			_rng.randf_range(-pane_size.x * 0.45, pane_size.x * 0.45),
+			_rng.randf_range(-pane_size.y * 0.45, pane_size.y * 0.45),
+			_rng.randf_range(-pane_size.z * 0.45, pane_size.z * 0.45)
 		)
 		mi.position = offset.lerp(origin_local, 0.25)
-		mi.rotation = Vector3(rng.randf_range(0, TAU), rng.randf_range(0, TAU), rng.randf_range(0, TAU))
-		_shard_root.add_child(mi)
+		mi.rotation = Vector3(_rng.randf_range(0, TAU), _rng.randf_range(0, TAU), _rng.randf_range(0, TAU))
+		mi.scale = base_scale
+		mi.visible = true
 
-		var vel := push_dir * rng.randf_range(2.2, 5.8) + Vector3(
-			rng.randf_range(-2.4, 2.4),
-			rng.randf_range(0.8, 3.6),
-			rng.randf_range(-2.4, 2.4)
+		s["active"] = true
+		s["base_scale"] = base_scale
+		s["vel"] = push_dir * _rng.randf_range(2.2, 5.8) + Vector3(
+			_rng.randf_range(-2.4, 2.4),
+			_rng.randf_range(0.8, 3.6),
+			_rng.randf_range(-2.4, 2.4)
 		)
-		var rot_vel := Vector3(rng.randf_range(-10.0, 10.0), rng.randf_range(-10.0, 10.0), rng.randf_range(-10.0, 10.0))
-		_shards.append({
-			"node": mi,
-			"vel": vel,
-			"rot_vel": rot_vel,
-			"life": rng.randf_range(1.6, 2.5),
-		})
+		s["rot_vel"] = Vector3(_rng.randf_range(-10.0, 10.0), _rng.randf_range(-10.0, 10.0), _rng.randf_range(-10.0, 10.0))
+		s["life"] = _rng.randf_range(1.6, 2.5)
+		_active_shard_count += 1
 
-	set_process(true)
+	set_process(_active_shard_count > 0)
 
 
 func _process(delta: float) -> void:
-	if _shards.is_empty():
+	if _active_shard_count <= 0:
 		set_process(false)
 		return
 
-	for i in range(_shards.size() - 1, -1, -1):
-		var s: Dictionary = _shards[i]
+	var alive_now: int = 0
+	var floor_y: float = -pane_size.y * 0.5 - 2.6
+	for s in _shard_pool:
+		if not bool(s["active"]):
+			continue
 		var life: float = float(s["life"]) - delta
 		var mi: MeshInstance3D = s["node"]
 		if life <= 0.0 or not is_instance_valid(mi):
+			s["active"] = false
 			if is_instance_valid(mi):
-				mi.queue_free()
-			_shards.remove_at(i)
+				mi.visible = false
 			continue
 
+		alive_now += 1
 		var vel: Vector3 = s["vel"]
 		vel.y -= 16.5 * delta
 		mi.position += vel * delta
 		mi.rotation += (s["rot_vel"] as Vector3) * delta
 		# 简易落地小反弹，让碎片看起来落在连廊或中路地上
-		if mi.position.y < -pane_size.y * 0.5 - 2.6:
-			mi.position.y = -pane_size.y * 0.5 - 2.6
+		if mi.position.y < floor_y:
+			mi.position.y = floor_y
 			vel.y = absf(vel.y) * 0.32
 			vel.x *= 0.65
 			vel.z *= 0.65
 		if life < 0.45:
 			var sc: float = clampf(life / 0.45, 0.01, 1.0)
-			mi.scale = Vector3.ONE * sc
+			mi.scale = (s["base_scale"] as Vector3) * sc
 		s["vel"] = vel
 		s["life"] = life
 
+	_active_shard_count = alive_now
+	if _active_shard_count <= 0:
+		set_process(false)
+
 
 func _clear_shards() -> void:
-	for s in _shards:
+	for s in _shard_pool:
+		s["active"] = false
 		var mi: MeshInstance3D = s["node"]
 		if is_instance_valid(mi):
-			mi.queue_free()
-	_shards.clear()
+			mi.visible = false
+	_active_shard_count = 0
 	set_process(false)
 
 
-## 播放清脆的 3D 玻璃碎裂音效（纯数学波形合成，无需外部音频文件）
+## 播放清脆的 3D 玻璃碎裂音效（复用预创建的 AudioStreamPlayer3D，零瞬时创建开销）
 func _play_shatter_sfx(world_pos: Vector3) -> void:
-	if _cached_shatter_wav == null:
-		_cached_shatter_wav = _build_shatter_wav()
-	var player := AudioStreamPlayer3D.new()
-	player.stream = _cached_shatter_wav
-	player.unit_size = 14.0
-	player.max_distance = 55.0
-	player.volume_db = -3.0
-	if AudioServer.get_bus_index("SFX") >= 0:
-		player.bus = "SFX"
-	var host: Node = get_tree().current_scene if get_tree().current_scene != null else get_tree().root
-	host.add_child(player)
-	player.global_position = world_pos
-	player.play()
-	player.finished.connect(player.queue_free)
+	if _shatter_audio == null or not is_instance_valid(_shatter_audio):
+		ensure_shared_assets()
+		_init_shard_and_audio_pool()
+	if _shatter_audio == null:
+		return
+	_shatter_audio.stop()
+	_shatter_audio.global_position = world_pos
+	_shatter_audio.volume_db = SettingsManager.get_sfx_db(-3.0) if SettingsManager != null else -3.0
+	_shatter_audio.play()
 
 
 static func _build_shatter_wav() -> AudioStreamWAV:

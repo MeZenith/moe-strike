@@ -70,6 +70,14 @@ var _tp_distance: float = TP_DEFAULT_DISTANCE  # 绕身相机与角色的距离�
 
 var _movement := GoldSrcMovement.new()
 var _is_crouching: bool = false
+var _was_on_floor_prev: bool = true
+var _was_crouching_prev: bool = false
+var _jump_buffer_timer: float = 0.0           # 空格预输入窗口（0.18s，触地自动秒弹）
+var _ghost_hop_grace_timer: float = 0.0       # 蹲跳落地宽容窗口（0.18s，窗口内续跳不掉速）
+var _ghost_hop_chain: int = 0                 # 当前静音鬼跳连续段数（0=常态，>=1=鬼跳中）
+var _air_saved_horiz_vel: Vector3 = Vector3.ZERO  # 空中最后水平动量缓存（供宽容窗无缝续跳）
+var _air_time: float = 0.0                    # 当前离地滞空时长（秒）
+var _air_double_jump_used: bool = false       # 单次起跳是否已触发过 CF 跳蹲二段上箱跳
 var _fire_cd: float = 0.0
 var _reload_timer: float = 0.0
 var _kick_active_timer: float = 0.0
@@ -318,8 +326,9 @@ func _exit_third_person_debug() -> void:
 
 ## 每帧刷新绕身相机：绕角色胸口旋转 + Layer 1 防穿墙拉近
 func _update_third_person_camera() -> void:
-	# 旋转中心：角色胸口高度（比眼高略低，能同时看到头、手和整把枪）
-	var pivot: Vector3 = global_position + Vector3(0.0, TP_PIVOT_HEIGHT, 0.0)
+	# 旋转中心：站立取胸口高度，蹲下平滑下移重心，保证全身与双脚完整居中入镜
+	var pivot_h: float = 0.86 if _is_crouching else TP_PIVOT_HEIGHT
+	var pivot: Vector3 = global_position + Vector3(0.0, pivot_h, 0.0)
 	# 由轨道角算出「从相机指向旋转中心」的单位向量
 	var cp: float = cos(_tp_orbit_pitch)
 	var to_center: Vector3 = Vector3(-sin(_tp_orbit_yaw) * cp, sin(_tp_orbit_pitch), -cos(_tp_orbit_yaw) * cp).normalized()
@@ -448,19 +457,20 @@ func _process_local_player(delta: float) -> void:
 		max_spd = float(w.get("scoped_speed", 3.81))
 
 	var is_walking: bool = Input.is_action_pressed("walk")
-	var jump_pressed: bool = (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and Input.is_action_just_pressed("jump")
+	var jump_just_pressed: bool = (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and Input.is_action_just_pressed("jump")
+	var crouch_just_pressed: bool = _is_crouching and not _was_crouching_prev
 	var was_on_floor: bool = is_on_floor()
 
-	# 调用纯 GDScript GoldSrc 核心算法！
-	velocity = _movement.step(velocity, wish_dir, max_spd, was_on_floor, jump_pressed, _is_crouching, is_walking, delta)
-	if was_on_floor and jump_pressed:
-		_play_player_sound("jump")
+	# 调用封装好的 GoldSrc + CF 身法（亲民静音鬼跳 + 跳蹲二段高跳）推进速度
+	_step_cf_movement_and_jumps(wish_dir, max_spd, was_on_floor, jump_just_pressed, crouch_just_pressed, is_walking, delta)
 
 	move_and_slide()
+	_was_on_floor_prev = was_on_floor
+	_was_crouching_prev = _is_crouching
 
-	# 脚步声触发（静步或蹲走保持安静）
+	# 脚步声触发（静步或蹲走/静音鬼跳全程保持完全静音！）
 	var horiz_speed := Vector2(velocity.x, velocity.z).length()
-	if is_on_floor() and horiz_speed > 1.2 and not is_walking and not _is_crouching:
+	if is_on_floor() and horiz_speed > 1.2 and not is_walking and not _is_crouching and _ghost_hop_chain == 0:
 		_step_distance += horiz_speed * delta
 		if _step_distance >= 2.1:
 			_step_distance = 0.0
@@ -553,22 +563,179 @@ func _update_crouch_geometry(delta: float) -> void:
 		body_col.position.y = cap.height * 0.5
 
 
+## GoldSrc 精准移动 + 亲民版 CF 静音鬼跳 + CF 跳蹲二段高跳上箱（独立辅助函数）
+## 严格保证：常态走跑急停、反方向拉停与步枪弹道 100% 保持原版 CS1.6 手感，绝不破坏地图边界
+func _step_cf_movement_and_jumps(
+	wish_dir: Vector3,
+	max_spd: float,
+	was_on_floor: bool,
+	jump_just_pressed: bool,
+	crouch_just_pressed: bool,
+	is_walking: bool,
+	delta: float
+) -> void:
+	# 1. 更新空格预输入（Jump Buffer = 0.18s）
+	if jump_just_pressed:
+		_jump_buffer_timer = GoldSrcMovement.JUMP_BUFFER_WINDOW
+	else:
+		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+
+	# 2. 落地瞬间状态切换
+	if was_on_floor and not _was_on_floor_prev:
+		_air_double_jump_used = false
+		_air_time = 0.0
+		if _is_crouching:
+			# 蹲姿着陆开启 0.18s 宽容衔接窗口，保留落前水平动量供续跳不掉速
+			_ghost_hop_grace_timer = GoldSrcMovement.GHOST_HOP_GRACE_WINDOW
+		else:
+			_ghost_hop_grace_timer = 0.0
+			_ghost_hop_chain = 0
+			_air_saved_horiz_vel = Vector3.ZERO
+
+	# 3. 地面状态处理
+	if was_on_floor:
+		if _jump_buffer_timer > 0.0:
+			_jump_buffer_timer = 0.0
+			if _is_crouching:
+				# 亲民静音鬼跳起跳：无视地面短暂摩擦掉速，平滑维持至 1.22x 移速上限且全程完全静音
+				_ghost_hop_chain = mini(_ghost_hop_chain + 1, 8)
+				var saved_v: Vector3 = _air_saved_horiz_vel if _ghost_hop_grace_timer > 0.0 else Vector3(velocity.x, 0.0, velocity.z)
+				velocity = _movement.apply_ghost_hop_takeoff(velocity, saved_v, wish_dir, max_spd, _ghost_hop_chain)
+				_ghost_hop_grace_timer = 0.0
+				_air_saved_horiz_vel = Vector3(velocity.x, 0.0, velocity.z)
+				return
+			else:
+				# 普通站立起跳（完全沿用原版 GoldSrc 算法）
+				_ghost_hop_chain = 0
+				_ghost_hop_grace_timer = 0.0
+				_air_saved_horiz_vel = Vector3.ZERO
+				velocity = _movement.step(velocity, wish_dir, max_spd, true, true, false, is_walking, delta)
+				_play_player_sound("jump")
+				return
+
+		# 地面未起跳：推进 0.18s 宽容窗口，同时走原版 GoldSrc 摩擦与加速（精准急停 100% 不变）
+		if _ghost_hop_grace_timer > 0.0:
+			_ghost_hop_grace_timer = maxf(0.0, _ghost_hop_grace_timer - delta)
+			if _ghost_hop_grace_timer <= 0.0 or not _is_crouching:
+				_ghost_hop_chain = 0
+				_air_saved_horiz_vel = Vector3.ZERO
+		elif _ghost_hop_chain > 0 and not _is_crouching:
+			_ghost_hop_chain = 0
+
+		velocity = _movement.step(velocity, wish_dir, max_spd, true, false, _is_crouching, is_walking, delta)
+		return
+
+	# 4. 空中状态处理
+	_air_time += delta
+	# 静音鬼跳空中保留完整空中微调响应（不吃蹲行 0.34x 限速），随后严格钳制到 1.22x 上限
+	var air_crouch_penalty: bool = _is_crouching and _ghost_hop_chain == 0
+	velocity = _movement.step(velocity, wish_dir, max_spd, false, false, air_crouch_penalty, is_walking, delta)
+	if _ghost_hop_chain > 0:
+		velocity = _movement.clamp_ghost_hop_air_speed(velocity, max_spd)
+	_air_saved_horiz_vel = Vector3(velocity.x, 0.0, velocity.z)
+
+	# 5. CF 跳蹲二段高跳上箱（严格限制单次起跳仅能触发 1 次 + 高墙检测防越界！）
+	if not _air_double_jump_used and _is_crouching and _air_time >= 0.08:
+		var want_vault_jump: bool = jump_just_pressed or (crouch_just_pressed and velocity.y <= 3.2)
+		if want_vault_jump and _can_trigger_ledge_double_jump(wish_dir):
+			_air_double_jump_used = true
+			_jump_buffer_timer = 0.0
+			velocity.y = maxf(velocity.y, GoldSrcMovement.DOUBLE_JUMP_LEDGE_VEL)
+			# 轻微贴箱前推速度，帮助稳稳收脚落到 1.30m~1.45m 高箱或小巴车顶
+			var probe_dir := _resolve_vault_probe_dir(wish_dir)
+			var fwd_spd: float = velocity.x * probe_dir.x + velocity.z * probe_dir.z
+			if fwd_spd < 2.2:
+				velocity.x += probe_dir.x * (2.2 - fwd_spd)
+				velocity.z += probe_dir.z * (2.2 - fwd_spd)
+
+
+## 检测玩家是否紧贴可跃上的战术高箱/小巴车顶（1.30m~1.45m），且上方开阔绝非地图高墙/空气墙
+func _can_trigger_ledge_double_jump(wish_dir: Vector3) -> bool:
+	var world := get_world_3d()
+	if world == null or world.direct_space_state == null:
+		return false
+	var space := world.direct_space_state
+	var probe_dir := _resolve_vault_probe_dir(wish_dir)
+	var probe_dist: float = 0.85
+
+	# A. 中低位（相对当前脚底 0.15m~0.95m）至少有一条射线贴近障碍物侧面
+	var hit_obstacle: bool = false
+	for h_off in [0.20, 0.55, 0.90]:
+		var p_from := global_position + Vector3(0.0, float(h_off), 0.0)
+		var p_to := p_from + probe_dir * probe_dist
+		var q := PhysicsRayQueryParameters3D.create(p_from, p_to, 1)
+		q.collide_with_areas = false
+		q.collide_with_bodies = true
+		if not space.intersect_ray(q).is_empty():
+			hit_obstacle = true
+			break
+	if not hit_obstacle:
+		return false
+
+	# B. 高位防越界安全锁：若相对当前脚底 1.35m 或 1.75m 处仍有实体墙（高墙/边界墙），禁止二段高跳！
+	for hi_off in [1.35, 1.75]:
+		var hi_from := global_position + Vector3(0.0, float(hi_off), 0.0)
+		var hi_to := hi_from + probe_dir * (probe_dist + 0.18)
+		var q_hi := PhysicsRayQueryParameters3D.create(hi_from, hi_to, 1)
+		q_hi.collide_with_areas = false
+		q_hi.collide_with_bodies = true
+		if not space.intersect_ray(q_hi).is_empty():
+			return false
+
+	return true
+
+
+func _resolve_vault_probe_dir(wish_dir: Vector3) -> Vector3:
+	var flat_w := Vector3(wish_dir.x, 0.0, wish_dir.z)
+	if flat_w.length_squared() > 0.01:
+		return flat_w.normalized()
+	var fwd := -global_transform.basis.z
+	fwd.y = 0.0
+	return fwd.normalized() if fwd.length_squared() > 0.01 else Vector3.FORWARD
+
+
+func get_ghost_hop_chain() -> int:
+	return _ghost_hop_chain
+
+
+func is_air_double_jump_used() -> bool:
+	return _air_double_jump_used
+
+
 ## 物理帧动态追踪角色真实骨骼世界坐标（CC_Base_Head / CC_Base_Spine02 / CC_Base_Hip）
-## 确保“准星打中角色身体哪块，就 100% 精准判定哪块”；无骨架（如无头专用服/占位人偶）时自动回退默认坐标
+## 确保“准星打中角色身体哪块，就 100% 精准判定哪块”；蹲姿下同步压低 Chest/Limb 碰撞盒高度贴紧低矮骨骼
 func _sync_hitboxes_to_skeleton() -> void:
 	if hitbox_head == null or hitbox_chest == null or hitbox_limb == null:
 		return
+	# 独立化每个玩家的 Chest / Limb BoxShape3D，避免蹲下缩放影响其他玩家共享 SubResource
+	var chest_col := hitbox_chest.get_node_or_null("ChestCol") as CollisionShape3D
+	var limb_col := hitbox_limb.get_node_or_null("LimbCol") as CollisionShape3D
+	if chest_col != null and chest_col.shape is BoxShape3D and not chest_col.has_meta("_unique_box"):
+		chest_col.shape = chest_col.shape.duplicate()
+		chest_col.set_meta("_unique_box", true)
+	if limb_col != null and limb_col.shape is BoxShape3D and not limb_col.has_meta("_unique_box"):
+		limb_col.shape = limb_col.shape.duplicate()
+		limb_col.set_meta("_unique_box", true)
+
 	if vrm_avatar != null and vrm_avatar.has_method("get_hitbox_bone_world_positions"):
 		var bone_pos: Dictionary = vrm_avatar.get_hitbox_bone_world_positions(global_position.y)
 		if bool(bone_pos.get("valid", false)):
 			hitbox_head.global_position = bone_pos["head"]
 			hitbox_chest.global_position = bone_pos["chest"]
 			hitbox_limb.global_position = bone_pos["limb"]
+			if chest_col != null and chest_col.shape is BoxShape3D and bone_pos.has("chest_height"):
+				(chest_col.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
+			if limb_col != null and limb_col.shape is BoxShape3D and bone_pos.has("limb_height"):
+				(limb_col.shape as BoxShape3D).size.y = float(bone_pos["limb_height"])
 			return
 	# 无可用骨架时安全回退默认站/蹲局部坐标
 	hitbox_head.position = Vector3(0.0, head_pivot.position.y + 0.04, 0.0)
 	hitbox_chest.position = Vector3(0.0, head_pivot.position.y * 0.68, 0.0)
-	hitbox_limb.position = Vector3(0.0, 0.28 if _is_crouching else 0.38, 0.0)
+	hitbox_limb.position = Vector3(0.0, 0.24 if _is_crouching else 0.38, 0.0)
+	if chest_col != null and chest_col.shape is BoxShape3D:
+		(chest_col.shape as BoxShape3D).size.y = 0.46 if _is_crouching else 0.62
+	if limb_col != null and limb_col.shape is BoxShape3D:
+		(limb_col.shape as BoxShape3D).size.y = 0.44 if _is_crouching else 0.72
 
 
 func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
@@ -996,6 +1163,11 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	_respawn_left = 0.0
 	is_reloading = false
 	scope_level = 0
+	_ghost_hop_chain = 0
+	_ghost_hop_grace_timer = 0.0
+	_jump_buffer_timer = 0.0
+	_air_double_jump_used = false
+	_air_saved_horiz_vel = Vector3.ZERO
 	# 重生补满所有武器弹药
 	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0}
 	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}

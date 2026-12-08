@@ -350,6 +350,7 @@ func build_festive_banners(parent: Node3D, start_pos: Vector3, end_pos: Vector3,
 		rbox.size = Vector3(0.05, 0.05, seg_len + 0.04)
 		rope.mesh = rbox
 		rope.material_override = mats.get_mat("metal_frame")
+		rope.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		g.add_child(rope)
 		rope.look_at_from_position((p0 + p1) * 0.5 + Vector3(0.0, 0.34, 0.0), p1 + Vector3(0.0, 0.34, 0.0), Vector3.UP)
 
@@ -358,6 +359,7 @@ func build_festive_banners(parent: Node3D, start_pos: Vector3, end_pos: Vector3,
 		var p := start_pos.lerp(end_pos, t)
 		p.y -= sin(t * PI) * 0.45
 		var flag := _add_solid_box(g, "Flag_%d" % i, p, Vector3(0.06, 0.65, 0.52), mats.get_mat(palette[i % palette.size()]), false)
+		flag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flag.rotation = Vector3(0.0, yaw, 0.0)
 	return g
 
@@ -370,7 +372,8 @@ func build_shrub_planter(parent: Node3D, pos: Vector3, size_xz: Vector2) -> Node
 	parent.add_child(pl)
 
 	_add_solid_box(pl, "StoneBase", Vector3(0.0, 0.28, 0.0), Vector3(size_xz.x, 0.56, size_xz.y), mats.get_mat("stone_planter"), true)
-	_add_solid_box(pl, "Bush", Vector3(0.0, 0.66, 0.0), Vector3(size_xz.x - 0.24, 0.34, size_xz.y - 0.24), mats.get_mat("foliage_green"), false)
+	var bush := _add_solid_box(pl, "Bush", Vector3(0.0, 0.66, 0.0), Vector3(size_xz.x - 0.24, 0.34, size_xz.y - 0.24), mats.get_mat("foliage_green"), false)
+	bush.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return pl
 
 
@@ -382,14 +385,17 @@ func build_street_lamp(parent: Node3D, pos: Vector3, yaw_deg: float = 0.0) -> No
 	lamp.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
 	parent.add_child(lamp)
 
-	_add_solid_box(lamp, "Pole", Vector3(0.0, 2.6, 0.0), Vector3(0.16, 5.2, 0.16), mats.get_mat("metal_frame"), false)
-	_add_solid_box(lamp, "Arm", Vector3(0.0, 5.1, 0.55), Vector3(0.14, 0.14, 1.15), mats.get_mat("metal_frame"), false)
+	var pole := _add_solid_box(lamp, "Pole", Vector3(0.0, 2.6, 0.0), Vector3(0.16, 5.2, 0.16), mats.get_mat("metal_frame"), false)
+	pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var arm := _add_solid_box(lamp, "Arm", Vector3(0.0, 5.1, 0.55), Vector3(0.14, 0.14, 1.15), mats.get_mat("metal_frame"), false)
+	arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var bulb := StandardMaterial3D.new()
 	bulb.albedo_color = Color(1.0, 0.98, 0.92)
 	bulb.emission_enabled = true
 	bulb.emission = Color(0.95, 0.98, 1.0)
 	bulb.emission_energy_multiplier = 0.9
-	_add_solid_box(lamp, "Head", Vector3(0.0, 5.02, 1.02), Vector3(0.32, 0.10, 0.52), bulb, false)
+	var head := _add_solid_box(lamp, "Head", Vector3(0.0, 5.02, 1.02), Vector3(0.32, 0.10, 0.52), bulb, false)
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return lamp
 
 
@@ -402,9 +408,12 @@ func build_ac_unit(parent: Node3D, pos: Vector3, yaw_deg: float = 0.0) -> Node3D
 	parent.add_child(ac)
 
 	_add_solid_box(ac, "Chassis", Vector3(0.0, 0.64, 0.0), Vector3(1.85, 1.28, 0.92), mats.get_mat("metal_white"), true)
-	_add_solid_box(ac, "TopCap", Vector3(0.0, 1.27, 0.0), Vector3(1.89, 0.06, 0.96), mats.get_mat("metal_frame"), false)
-	_add_solid_box(ac, "GrilleL", Vector3(-0.45, 0.64, 0.47), Vector3(0.68, 0.88, 0.04), mats.get_mat("metal_dark"), false)
-	_add_solid_box(ac, "GrilleR", Vector3(0.45, 0.64, 0.47), Vector3(0.68, 0.88, 0.04), mats.get_mat("metal_dark"), false)
+	var cap := _add_solid_box(ac, "TopCap", Vector3(0.0, 1.27, 0.0), Vector3(1.89, 0.06, 0.96), mats.get_mat("metal_frame"), false)
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var gl := _add_solid_box(ac, "GrilleL", Vector3(-0.45, 0.64, 0.47), Vector3(0.68, 0.88, 0.04), mats.get_mat("metal_dark"), false)
+	gl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var gr := _add_solid_box(ac, "GrilleR", Vector3(0.45, 0.64, 0.47), Vector3(0.68, 0.88, 0.04), mats.get_mat("metal_dark"), false)
+	gr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return ac
 
 

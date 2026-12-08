@@ -17,6 +17,8 @@ const TARGET_SCRIPT: Script = preload("res://scripts/world/RangeTarget.gd")
 
 var _targets: Array[RangeTarget] = []
 var _moving_speed_mult: float = 1.0
+var _use_dummy_targets: bool = true       # 默认启用 1:1 原创真人假人（凌雪/桃奈/青岚）
+var _target_armor_enabled: bool = true    # 默认启用 100AC 全甲测试
 var _console_open: bool = false
 
 # 练枪实时统计（连上本地玩家 weapon_fired 信号计算真实命中率）
@@ -40,6 +42,8 @@ var _interact_lbl: Label = null
 var _console_backdrop: ColorRect = null
 var _console_panel: PanelContainer = null
 var _inf_ammo_chk: CheckButton = null
+var _dummy_mode_chk: CheckButton = null
+var _armor_chk: CheckButton = null
 var _speed_buttons: Array[Button] = []
 
 
@@ -598,8 +602,13 @@ func _generate_spray_grid_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-## 生成近/中/远三排固定人形靶 + 2 个横向移动靶
+## 生成近/中/远三排固定靶 + 2 个横向移动靶（默认加载 1.80m 原创三姐妹 1:1 实时骨骼真人假人）
 func _spawn_range_targets() -> void:
+	var roster: Array = [
+		{"id": "lingxue", "cn": "凌雪", "weapon": "ak47"},
+		{"id": "taonai",  "cn": "桃奈", "weapon": "m4a1"},
+		{"id": "qinglan", "cn": "青岚", "weapon": "awp"},
+	]
 	var fixed_layout := [
 		# 近排 10m（错位排布，确保三排视线互不遮挡、标签零重叠）
 		{"label": "10m 固定靶 A", "pos": Vector3(-4.2, 0.0, -10.0), "dist": 10.0},
@@ -613,11 +622,18 @@ func _spawn_range_targets() -> void:
 		{"label": "35m 狙击靶 A", "pos": Vector3(-5.2, 0.0, -35.0), "dist": 35.0},
 		{"label": "35m 狙击靶 B", "pos": Vector3(5.2, 0.0, -35.0),  "dist": 35.0},
 	]
+	var r_idx: int = 0
 	for cfg in fixed_layout:
+		var ch: Dictionary = roster[r_idx % roster.size()]
+		r_idx += 1
 		var t: RangeTarget = TARGET_SCRIPT.new()
 		t.position = cfg["pos"]
 		targets_root.add_child(t)
-		t.setup_target(String(cfg["label"]), float(cfg["dist"]), false)
+		t.setup_target(
+			String(cfg["label"]), float(cfg["dist"]), false, 5.5, 2.6,
+			_use_dummy_targets, _target_armor_enabled,
+			String(ch["id"]), String(ch["cn"]), String(ch["weapon"])
+		)
 		t.target_hit.connect(_on_target_hit)
 		t.target_knocked_down.connect(_on_target_knocked_down)
 		_targets.append(t)
@@ -628,10 +644,16 @@ func _spawn_range_targets() -> void:
 		{"label": "27m 移动靶", "pos": Vector3(0.0, 0.0, -27.0), "dist": 27.0, "span": 7.2, "spd": 3.2},
 	]
 	for mcfg in movers:
+		var ch: Dictionary = roster[r_idx % roster.size()]
+		r_idx += 1
 		var mt: RangeTarget = TARGET_SCRIPT.new()
 		mt.position = mcfg["pos"]
 		targets_root.add_child(mt)
-		mt.setup_target(String(mcfg["label"]), float(mcfg["dist"]), true, float(mcfg["span"]), float(mcfg["spd"]))
+		mt.setup_target(
+			String(mcfg["label"]), float(mcfg["dist"]), true, float(mcfg["span"]), float(mcfg["spd"]),
+			_use_dummy_targets, _target_armor_enabled,
+			String(ch["id"]), String(ch["cn"]), String(ch["weapon"])
+		)
 		mt.target_hit.connect(_on_target_hit)
 		mt.target_knocked_down.connect(_on_target_knocked_down)
 		_targets.append(mt)
@@ -687,6 +709,28 @@ func set_moving_speed_multiplier(mult: float) -> void:
 	for t in _targets:
 		if is_instance_valid(t):
 			t.speed_multiplier = mult
+	_refresh_stats_ui()
+
+
+## 切换全场靶位模式（true = 1:1 真人假人，false = 传统十环纸片靶）
+func set_dummy_targets_enabled(enabled: bool) -> void:
+	_use_dummy_targets = enabled
+	for t in _targets:
+		if is_instance_valid(t):
+			t.set_dummy_mode(enabled)
+	if _dummy_mode_chk != null and _dummy_mode_chk.button_pressed != enabled:
+		_dummy_mode_chk.set_pressed_no_signal(enabled)
+	_refresh_stats_ui()
+
+
+## 切换全场靶位护甲状态（true = 100AC 全甲，false = 0AC 无甲）
+func set_target_armor_enabled(enabled: bool) -> void:
+	_target_armor_enabled = enabled
+	for t in _targets:
+		if is_instance_valid(t):
+			t.set_armor_enabled(enabled)
+	if _armor_chk != null and _armor_chk.button_pressed != enabled:
+		_armor_chk.set_pressed_no_signal(enabled)
 	_refresh_stats_ui()
 
 
@@ -774,7 +818,7 @@ func _build_range_ui() -> void:
 	_ui_layer.add_child(center)
 
 	_console_panel = PanelContainer.new()
-	_console_panel.custom_minimum_size = Vector2(620, 440)
+	_console_panel.custom_minimum_size = Vector2(640, 510)
 	_console_panel.visible = false
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.96, 0.98, 1.0, 0.94)
@@ -854,6 +898,34 @@ func _build_range_ui() -> void:
 	)
 	vbox.add_child(_inf_ammo_chk)
 
+	# 区块 B2：1:1 真人假人 / 纸片靶 切换开关
+	_dummy_mode_chk = CheckButton.new()
+	_dummy_mode_chk.text = "目标形态：1:1 真人假人（开启=凌雪/桃奈/青岚实时骨骼受击盒 · 关闭=纸片靶）"
+	_dummy_mode_chk.button_pressed = _use_dummy_targets
+	_dummy_mode_chk.add_theme_color_override("font_color", dark_ink)
+	_dummy_mode_chk.add_theme_color_override("font_pressed_color", dark_ink)
+	_dummy_mode_chk.add_theme_color_override("font_hover_color", Color(0.04, 0.45, 0.78, 1.0))
+	_dummy_mode_chk.add_theme_color_override("font_hover_pressed_color", Color(0.04, 0.45, 0.78, 1.0))
+	_dummy_mode_chk.add_theme_color_override("font_focus_color", dark_ink)
+	_dummy_mode_chk.toggled.connect(func(on: bool) -> void:
+		set_dummy_targets_enabled(on)
+	)
+	vbox.add_child(_dummy_mode_chk)
+
+	# 区块 B3：护甲开关（100AC / 0AC）
+	_armor_chk = CheckButton.new()
+	_armor_chk.text = "目标护甲：100AC 全甲（开启=100AC 正统护甲穿透测试 · 关闭=0AC 无甲）"
+	_armor_chk.button_pressed = _target_armor_enabled
+	_armor_chk.add_theme_color_override("font_color", dark_ink)
+	_armor_chk.add_theme_color_override("font_pressed_color", dark_ink)
+	_armor_chk.add_theme_color_override("font_hover_color", Color(0.04, 0.45, 0.78, 1.0))
+	_armor_chk.add_theme_color_override("font_hover_pressed_color", Color(0.04, 0.45, 0.78, 1.0))
+	_armor_chk.add_theme_color_override("font_focus_color", dark_ink)
+	_armor_chk.toggled.connect(func(on: bool) -> void:
+		set_target_armor_enabled(on)
+	)
+	vbox.add_child(_armor_chk)
+
 	# 区块 C：移动靶速度档位
 	var lbl_s := Label.new()
 	lbl_s.text = "横向移动靶速度调节"
@@ -928,7 +1000,9 @@ func _refresh_stats_ui() -> void:
 		return
 	var acc_rate: int = 0 if _total_shots <= 0 else mini(100, int(round((float(_total_hits) / float(_total_shots)) * 100.0)))
 	var hs_rate: int = 0 if _total_hits <= 0 else int(round((float(_total_headshots) / float(_total_hits)) * 100.0))
-	_stats_top_lbl.text = "靶场训练  ·  命中率 %d%%  ·  爆头率 %d%%  ·  击倒 %d" % [acc_rate, hs_rate, _total_knockdowns]
+	var mode_tag: String = "真人假人" if _use_dummy_targets else "纸片靶"
+	var ac_tag: String = "100AC" if _target_armor_enabled else "0AC"
+	_stats_top_lbl.text = "靶场[%s·%s]  ·  命中率 %d%%  ·  爆头率 %d%%  ·  击倒 %d" % [mode_tag, ac_tag, acc_rate, hs_rate, _total_knockdowns]
 	_stats_hit_lbl.text = "最近：%s" % _last_hit_summary
 
 

@@ -70,6 +70,71 @@ func _ready() -> void:
 	_init_shared_resources()
 	_init_pools()
 	GameManager.shot_fx_received.connect(_on_shot_fx_received)
+	# 开局 0.2s 预热所有特效/抛壳/碎玻璃/GPU 粒子 Shader，彻底消除首次开火或碎窗编译卡顿
+	get_tree().create_timer(0.2).timeout.connect(_prewarm_fx_shaders)
+
+
+## 开局 0.2s 静默预热材质与 GPU 粒子管线：把极小样本置于相机视野内渲染 2 帧后立刻回收
+func _prewarm_fx_shaders() -> void:
+	if NetworkManager.is_headless_mode() or not is_inside_tree():
+		return
+	var cam := get_viewport().get_camera_3d()
+	var anchor: Vector3 = Vector3(0.0, 1.5, -2.0)
+	if cam != null and is_instance_valid(cam):
+		anchor = cam.global_position - cam.global_transform.basis.z * 2.2
+
+	var temp_nodes: Array[Node] = []
+	var tiny := Vector3.ONE * 0.0006
+
+	# 1. 预热弹孔 / 星焰 / 冰晶星芒 / 气环 / 彗星曳光 / AWP 气浪材质
+	var prewarm_pairs: Array = [
+		[_mesh_hole, _mat_hole],
+		[_mesh_quad, _flare_pool[0]["mat"] if not _flare_pool.is_empty() else null],
+		[_mesh_quad, _ring_pool[0]["mat"] if not _ring_pool.is_empty() else null],
+		[_mesh_comet_cross, _tracer_pool[0]["mat"] if not _tracer_pool.is_empty() else null],
+		[_mesh_comet_cross, _vapor_pool[0]["mat"] if not _vapor_pool.is_empty() else null],
+		[FpShellCasingFx.get_shared_mesh(), FpShellCasingFx.get_shared_mat()],
+		[BreakableGlassPane.get_shared_shard_mesh(), BreakableGlassPane.get_shared_shard_mat()],
+	]
+	for pair in prewarm_pairs:
+		if pair[0] == null or pair[1] == null:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = pair[0]
+		mi.material_override = pair[1]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.scale = tiny
+		add_child(mi)
+		mi.global_position = anchor
+		temp_nodes.append(mi)
+
+	# 2. 预热火星与爆头冰晶碎片 GPUParticles3D 管线（缩极小触发一次 GPU 计算着色器编译）
+	var warmed_gpus: Array[GPUParticles3D] = []
+	if not _spark_gpu_pool.is_empty():
+		warmed_gpus.append(_spark_gpu_pool[0])
+	if not _ice_shard_gpu_pool.is_empty():
+		warmed_gpus.append(_ice_shard_gpu_pool[0])
+	for gp in warmed_gpus:
+		gp.global_position = anchor
+		gp.scale = tiny
+		gp.restart()
+		gp.emitting = true
+
+	# 等待 2 个渲染帧让 Forward+ 完成管线编译与缓存落盘
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+
+	for n in temp_nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	for gp in warmed_gpus:
+		if is_instance_valid(gp):
+			gp.emitting = false
+			gp.scale = Vector3.ONE
 
 
 func _process(delta: float) -> void:

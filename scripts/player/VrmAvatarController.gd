@@ -81,6 +81,11 @@ var _hip_bone_idx: int = -1
 var _chest_bone_idx: int = -1
 var _head_bone_idx: int = -1
 var _hip_parent_idx: int = -1
+## 双脚自动贴地缓存：4 根脚部骨骼索引与 Rest Pose 鞋底基准偏置（彻底消除站/蹲/跑浮空）
+var _foot_bone_indices: Array[int] = []
+var _foot_sole_offsets: Array[float] = []
+var _last_on_floor: bool = true
+var _last_is_crouching: bool = false
 var _is_cc_base: bool = false   # 当前角色是否使用 AccuRIG CC_Base_* 101 骨（含 5 指骨骼）
 var _is_showcase: bool = false # 是否处于大厅/仓库看板展示模式（使用挺拔轻松斜端低持枪站姿，绝不影响局内战斗姿态）
 var _showcase_rhand_model_xf: Transform3D = Transform3D.IDENTITY
@@ -241,8 +246,9 @@ func _ensure_pivot() -> void:
 func _process(delta: float) -> void:
 	if _override_timer > 0.0:
 		_override_timer = maxf(0.0, _override_timer - delta)
-	# 局内每帧末尾强制锁定根骨骼水平 XZ=0，杜绝任何动作或混播把角色视觉模型带离逻辑原点
+	# 局内每帧末尾强制锁定根骨骼水平 XZ=0 并自动贴地对齐双脚 Y=0，杜绝漂移与浮空
 	lock_hip_xz_runtime()
+	align_feet_to_ground()
 
 
 ## 初始化角色外观与动画库（is_showcase=true 时用于 3D 主界面看板，不挂局内战术袖标；全局已移除头顶光环）
@@ -268,6 +274,10 @@ func setup_avatar(team: int, is_local_player: bool, enable_mixamo: bool = true, 
 		_chest_bone_idx = -1
 		_head_bone_idx = -1
 		_hip_parent_idx = -1
+		_foot_bone_indices.clear()
+		_foot_sole_offsets.clear()
+		if _avatar_pivot != null:
+			_avatar_pivot.position.y = 0.0
 
 	# 1. 优先尝试加载外置自定义皮肤（user://characters/blue.vrm 或 red.vrm），其次内置红蓝 VRM
 	var custom_path: String = "user://characters/blue.vrm" if team == NetworkManager.TEAM_BLUE else "user://characters/red.vrm"
@@ -1076,13 +1086,14 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 				lib.remove_animation(cname)
 				lib.add_animation(cname, upright_c)
 				retargeted_map[cname] = upright_c
-		# 顺手以挺拔化后的 rifle_crouch_fwd 第 0 帧生成 2.0s 循环呼吸半蹲待机（rifle_crouch_idle）
-		if retargeted_map.has("rifle_crouch_fwd"):
-			var c_idle: Animation = _build_crouch_idle_from_walk(retargeted_map["rifle_crouch_fwd"] as Animation, skel, skel_rel_path)
-			if lib.has_animation("rifle_crouch_idle"):
-				lib.remove_animation("rifle_crouch_idle")
-			lib.add_animation("rifle_crouch_idle", c_idle)
-			mapped_count += 1
+		# 基于双脚稳稳着地的 Slim rifle_aim_idle 生成 2.0s 循环呼吸战术深蹲待机（rifle_crouch_idle）：
+		# 彻底避免取蹲走第 0 帧迈步瞬间导致的“左脚悬空翘起”，确保左右双脚同时踏实踩地 Y=0、头顶高度 ~1.25m！
+		var c_idle: Animation = _build_crouch_idle_from_walk(idle_anim, skel, skel_rel_path)
+		_calibrate_deep_crouch_legs_and_ground(c_idle, skel, String(skel_rel_path))
+		if lib.has_animation("rifle_crouch_idle"):
+			lib.remove_animation("rifle_crouch_idle")
+		lib.add_animation("rifle_crouch_idle", c_idle)
+		mapped_count += 1
 
 	if mapped_count > 0:
 		_anim_player.add_animation_library("", lib)
@@ -1371,9 +1382,232 @@ func _build_upright_crouch_anim(crouch_anim: Animation, idle_anim: Animation, sk
 			var q_cur: Quaternion = dst.track_get_key_value(spine_rot_track, k) as Quaternion
 			dst.track_set_key_value(spine_rot_track, k, q_cur.slerp(q_spine_upright, 0.92).normalized())
 
-	# 确保骨骼路径前缀合法
-	var _unused := skel_prefix
+	# 4. 深度屈膝压低重心 + 双脚贴地校准（解决拉直上半身后蹲姿过高与双脚浮空根因，头顶高度由 1.80m 真实压至 ~1.25m）
+	_calibrate_deep_crouch_legs_and_ground(dst, skel, skel_prefix)
 	return dst
+
+
+## 蹲姿双腿真实屈膝校准：按角色真实骨骼坐标系施加屈髋/屈膝/踝回平，把视觉头顶高度从 1.80m 精准压至 ~1.25m，并将 Hips 贴地对齐 Y=0
+func _calibrate_deep_crouch_legs_and_ground(dst: Animation, skel: Skeleton3D, skel_prefix: String) -> void:
+	var idx_hips: int = _find_alias_bone(skel, "hips")
+	var idx_head: int = _find_alias_bone(skel, "head")
+	var idx_l_thigh: int = _find_alias_bone(skel, "leftupleg")
+	var idx_l_calf: int = _find_alias_bone(skel, "leftleg")
+	var idx_l_foot: int = _find_alias_bone(skel, "leftfoot")
+	var idx_r_thigh: int = _find_alias_bone(skel, "rightupleg")
+	var idx_r_calf: int = _find_alias_bone(skel, "rightleg")
+	var idx_r_foot: int = _find_alias_bone(skel, "rightfoot")
+	if idx_hips < 0 or idx_head < 0 or idx_l_thigh < 0 or idx_l_calf < 0 or idx_r_thigh < 0 or idx_r_calf < 0:
+		return
+
+	# 计算 Skeleton 模型空间 -> VrmAvatar 局部空间（1.0 米制、Y-up、面朝 -Z）的转换矩阵
+	var skel_to_avatar: Transform3D = _compute_skel_to_avatar_rest(skel)
+	var avatar_to_skel: Transform3D = skel_to_avatar.affine_inverse()
+
+	# 在 Rest Pose 下测出头顶余量与各脚骨鞋底基准高度（零硬编码）
+	skel.reset_bone_poses()
+	var rest_head_y: float = (skel_to_avatar * skel.get_bone_global_pose(idx_head).origin).y
+	var head_crown_extra: float = clampf(1.80 - rest_head_y, 0.16, 0.30)
+
+	var foot_indices: Array[int] = []
+	var foot_sole_offs: Array[float] = []
+	for ak in ["leftfoot", "rightfoot", "lefttoebase", "righttoebase"]:
+		var fi: int = _find_alias_bone(skel, ak)
+		if fi >= 0:
+			var fy: float = (skel_to_avatar * skel.get_bone_global_pose(fi).origin).y
+			foot_indices.append(fi)
+			foot_sole_offs.append(maxf(0.0, fy))
+	if foot_indices.is_empty():
+		return
+
+	# 将 VrmAvatar 空间正右轴 (+X) 与正前轴 (-Z) 映回 Skeleton 空间（兼容 Y-up VRM 与 Z-up AccuRIG）
+	var skel_right_axis: Vector3 = (avatar_to_skel.basis * Vector3.RIGHT).normalized()
+	var skel_fwd_axis: Vector3 = (avatar_to_skel.basis * Vector3.FORWARD).normalized()
+
+	# 收集动画中所有已有轨道索引，便于按时间评估完整姿势
+	var rot_tracks_by_bone: Dictionary = {}  # bone_idx -> track_idx
+	var hips_pos_track: int = -1
+	var hips_name: String = skel.get_bone_name(idx_hips)
+	for t in range(dst.get_track_count()):
+		var p: String = String(dst.track_get_path(t))
+		var ci: int = p.find(":")
+		if ci < 0:
+			continue
+		var bn: String = p.substr(ci + 1)
+		if dst.track_get_type(t) == Animation.TYPE_ROTATION_3D:
+			var bi: int = skel.find_bone(bn)
+			if bi >= 0:
+				rot_tracks_by_bone[bi] = t
+		elif dst.track_get_type(t) == Animation.TYPE_POSITION_3D and bn == hips_name:
+			hips_pos_track = t
+
+	# 为需要写入的 6 根腿骨与 Hips 位置准备统一关键帧时间表
+	var sample_times: Array[float] = []
+	var sample_count: int = 16
+	var anim_len: float = maxf(0.1, dst.length)
+	for si in range(sample_count + 1):
+		sample_times.append(anim_len * float(si) / float(sample_count))
+
+	var leg_bones: Array[int] = [idx_l_thigh, idx_l_calf, idx_r_thigh, idx_r_calf]
+	if idx_l_foot >= 0:
+		leg_bones.append(idx_l_foot)
+	if idx_r_foot >= 0:
+		leg_bones.append(idx_r_foot)
+
+	var new_leg_keys: Dictionary = {}   # bone_idx -> Array[Quaternion]
+	for lb in leg_bones:
+		new_leg_keys[lb] = []
+	var new_hips_pos_keys: Array[Vector3] = []
+
+	var hips_parent_idx: int = skel.get_bone_parent(idx_hips)
+	const TARGET_CROUCH_CROWN_Y: float = 1.22
+
+	for st_t in sample_times:
+		skel.reset_bone_poses()
+		for bi_var in rot_tracks_by_bone.keys():
+			var bi: int = int(bi_var)
+			var qv: Quaternion = dst.rotation_track_interpolate(int(rot_tracks_by_bone[bi]), st_t)
+			skel.set_bone_pose_rotation(bi, qv)
+		if hips_pos_track >= 0:
+			skel.set_bone_pose_position(idx_hips, dst.position_track_interpolate(hips_pos_track, st_t))
+
+		# 先备份本帧 6 根腿骨的原始局部旋转
+		var base_leg_q: Dictionary = {}
+		for lb in leg_bones:
+			base_leg_q[lb] = skel.get_bone_pose_rotation(lb)
+
+		# 测量当前蹲姿视觉净身高（头顶 - 双脚最低鞋底）
+		var cur_span: float = _measure_visual_height(skel, skel_to_avatar, idx_head, head_crown_extra, foot_indices, foot_sole_offs)
+		if cur_span > TARGET_CROUCH_CROWN_Y + 0.01:
+			# 二分查找精准额外屈膝角 theta ∈ [0°, 68°]，把头顶真实压低到 ~1.25m
+			var lo: float = 0.0
+			var hi: float = deg_to_rad(68.0)
+			for _iter in range(7):
+				var mid: float = (lo + hi) * 0.5
+				_apply_extra_crouch_bend(skel, base_leg_q, idx_l_thigh, idx_l_calf, idx_l_foot, idx_r_thigh, idx_r_calf, idx_r_foot, skel_right_axis, skel_fwd_axis, mid)
+				var h_mid: float = _measure_visual_height(skel, skel_to_avatar, idx_head, head_crown_extra, foot_indices, foot_sole_offs)
+				if h_mid > TARGET_CROUCH_CROWN_Y:
+					lo = mid
+				else:
+					hi = mid
+			var best_theta: float = (lo + hi) * 0.5
+			_apply_extra_crouch_bend(skel, base_leg_q, idx_l_thigh, idx_l_calf, idx_l_foot, idx_r_thigh, idx_r_calf, idx_r_foot, skel_right_axis, skel_fwd_axis, best_theta)
+
+		# 记录校准后的 6 根腿骨旋转
+		for lb in leg_bones:
+			(new_leg_keys[lb] as Array).append(skel.get_bone_pose_rotation(lb))
+
+		# 算出当前双脚最低鞋底 Y，下移 Hips 使双脚鞋底严格贴齐地面 Y = 0，同时锁死水平 XZ = 0
+		var min_sole_y: float = _measure_min_sole_y(skel, skel_to_avatar, foot_indices, foot_sole_offs)
+		var hip_av: Vector3 = skel_to_avatar * skel.get_bone_global_pose(idx_hips).origin
+		var grounded_hip_av := Vector3(0.0, hip_av.y - min_sole_y, 0.0)
+		var grounded_hip_skel: Vector3 = avatar_to_skel * grounded_hip_av
+		var local_hip_pos: Vector3 = grounded_hip_skel
+		if hips_parent_idx >= 0:
+			local_hip_pos = skel.get_bone_global_pose(hips_parent_idx).affine_inverse() * grounded_hip_skel
+		new_hips_pos_keys.append(local_hip_pos)
+
+	skel.reset_bone_poses()
+
+	# 将重算后的腿骨旋转轨与贴地 Hips 位置轨写回动画
+	for lb in leg_bones:
+		var track_i: int = int(rot_tracks_by_bone.get(lb, -1))
+		if track_i < 0:
+			track_i = dst.add_track(Animation.TYPE_ROTATION_3D)
+			dst.track_set_path(track_i, NodePath("%s:%s" % [skel_prefix, skel.get_bone_name(lb)]))
+		else:
+			for k in range(dst.track_get_key_count(track_i) - 1, -1, -1):
+				dst.track_remove_key(track_i, k)
+		dst.track_set_interpolation_type(track_i, Animation.INTERPOLATION_LINEAR)
+		var arr: Array = new_leg_keys[lb]
+		for si in range(sample_times.size()):
+			dst.rotation_track_insert_key(track_i, sample_times[si], arr[si] as Quaternion)
+
+	if hips_pos_track < 0:
+		hips_pos_track = dst.add_track(Animation.TYPE_POSITION_3D)
+		dst.track_set_path(hips_pos_track, NodePath("%s:%s" % [skel_prefix, hips_name]))
+	else:
+		for k in range(dst.track_get_key_count(hips_pos_track) - 1, -1, -1):
+			dst.track_remove_key(hips_pos_track, k)
+	dst.track_set_interpolation_type(hips_pos_track, Animation.INTERPOLATION_LINEAR)
+	for si in range(sample_times.size()):
+		dst.position_track_insert_key(hips_pos_track, sample_times[si], new_hips_pos_keys[si])
+
+
+## 按父->子顺序施加坐标系无关的屈髋(Thigh) + 屈膝(Calf) + 脚掌回平(Foot)增量旋转
+func _apply_extra_crouch_bend(
+	skel: Skeleton3D,
+	base_leg_q: Dictionary,
+	idx_l_thigh: int, idx_l_calf: int, idx_l_foot: int,
+	idx_r_thigh: int, idx_r_calf: int, idx_r_foot: int,
+	skel_right_axis: Vector3,
+	skel_fwd_axis: Vector3,
+	theta: float
+) -> void:
+	for lb_var in base_leg_q.keys():
+		skel.set_bone_pose_rotation(int(lb_var), base_leg_q[lb_var] as Quaternion)
+
+	var q_thigh_l := (Quaternion(skel_right_axis, theta) * Quaternion(skel_fwd_axis, -theta * 0.12)).normalized()
+	var q_thigh_r := (Quaternion(skel_right_axis, theta) * Quaternion(skel_fwd_axis, theta * 0.12)).normalized()
+	var q_calf := Quaternion(skel_right_axis, -theta * 1.92).normalized()
+	var q_foot := Quaternion(skel_right_axis, theta * 0.92).normalized()
+
+	_rotate_bone_in_model_space(skel, idx_l_thigh, q_thigh_l)
+	_rotate_bone_in_model_space(skel, idx_r_thigh, q_thigh_r)
+	_rotate_bone_in_model_space(skel, idx_l_calf, q_calf)
+	_rotate_bone_in_model_space(skel, idx_r_calf, q_calf)
+	if idx_l_foot >= 0:
+		_rotate_bone_in_model_space(skel, idx_l_foot, q_foot)
+	if idx_r_foot >= 0:
+		_rotate_bone_in_model_space(skel, idx_r_foot, q_foot)
+
+
+## 在 Skeleton 模型空间给指定骨骼叠加一次 delta_model_q 旋转并换算回该骨局部旋转
+func _rotate_bone_in_model_space(skel: Skeleton3D, bone_idx: int, delta_model_q: Quaternion) -> void:
+	if bone_idx < 0:
+		return
+	var g_cur: Quaternion = skel.get_bone_global_pose(bone_idx).basis.get_rotation_quaternion().normalized()
+	var g_new: Quaternion = (delta_model_q * g_cur).normalized()
+	var par_idx: int = skel.get_bone_parent(bone_idx)
+	if par_idx >= 0:
+		var g_par: Quaternion = skel.get_bone_global_pose(par_idx).basis.get_rotation_quaternion().normalized()
+		skel.set_bone_pose_rotation(bone_idx, (g_par.inverse() * g_new).normalized())
+	else:
+		skel.set_bone_pose_rotation(bone_idx, g_new)
+
+
+func _measure_min_sole_y(skel: Skeleton3D, skel_to_avatar: Transform3D, foot_indices: Array[int], foot_sole_offs: Array[float]) -> float:
+	var min_y: float = INF
+	for i in range(foot_indices.size()):
+		var fy: float = (skel_to_avatar * skel.get_bone_global_pose(foot_indices[i]).origin).y - foot_sole_offs[i]
+		if fy < min_y:
+			min_y = fy
+	return min_y if min_y < INF * 0.5 else 0.0
+
+
+func _measure_visual_height(skel: Skeleton3D, skel_to_avatar: Transform3D, idx_head: int, head_crown_extra: float, foot_indices: Array[int], foot_sole_offs: Array[float]) -> float:
+	var head_y: float = (skel_to_avatar * skel.get_bone_global_pose(idx_head).origin).y + head_crown_extra
+	var min_sole_y: float = _measure_min_sole_y(skel, skel_to_avatar, foot_indices, foot_sole_offs)
+	return head_y - min_sole_y
+
+
+## 计算 Skeleton 相对 VrmAvatar（不含 _avatar_pivot.position.y 动态偏移）的静态转换矩阵
+func _compute_skel_to_avatar_rest(skel: Skeleton3D) -> Transform3D:
+	if is_inside_tree() and skel.is_inside_tree():
+		var xf: Transform3D = global_transform.affine_inverse() * skel.global_transform
+		if _avatar_pivot != null:
+			xf.origin.y -= _avatar_pivot.position.y
+		return xf
+	var chain: Transform3D = Transform3D.IDENTITY
+	var cur: Node = skel
+	while cur != null and cur != self:
+		if cur is Node3D:
+			var t3: Transform3D = (cur as Node3D).transform
+			if cur == _avatar_pivot:
+				t3.origin.y = 0.0
+			chain = t3 * chain
+		cur = cur.get_parent()
+	return chain
 
 
 ## 从挺拔化后的蹲走动画第 0 帧生成 2.0s 循环自然呼吸的战术半蹲待机（rifle_crouch_idle）
@@ -1478,6 +1712,8 @@ func _match_vrm_bone(norm_key: String, bone_lookup: Dictionary) -> String:
 
 ## 由 PlayerController 每帧驱动移动状态机动画（接入 Slim Shooter Pack 挺拔待机/奔跑/横移/蹲姿）
 func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool, is_firing: bool) -> void:
+	_last_on_floor = is_on_floor
+	_last_is_crouching = is_crouching
 	if _is_dead or _override_timer > 0.0:
 		return
 
@@ -1787,6 +2023,42 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 	if _head_bone_idx < 0:
 		_head_bone_idx = _find_alias_bone(skel, "head")
 
+	# 缓存双脚（脚踝 + 脚趾）骨骼索引与 Rest Pose 鞋底基准偏置，供物理帧末自动贴地对齐 Y = 0
+	_foot_bone_indices.clear()
+	_foot_sole_offsets.clear()
+	var skel_to_avatar: Transform3D = _compute_skel_to_avatar_rest(skel)
+	for ak in ["leftfoot", "rightfoot", "lefttoebase", "righttoebase"]:
+		var fi: int = _find_alias_bone(skel, ak)
+		if fi >= 0:
+			var rest_y: float = (skel_to_avatar * skel.get_bone_global_rest(fi).origin).y
+			_foot_bone_indices.append(fi)
+			_foot_sole_offsets.append(maxf(0.0, rest_y))
+
+
+## 运行时物理帧末自动贴地对齐：根据双脚骨骼最低点实时校准 _avatar_pivot.position.y，彻底消除站/蹲/走浮空与穿地
+func align_feet_to_ground() -> void:
+	if _avatar_pivot == null:
+		return
+	if _is_showcase or _is_dead or _current_anim == "ultra_flying_kick" or not _last_on_floor:
+		if absf(_avatar_pivot.position.y) > 0.001:
+			_avatar_pivot.position.y = lerpf(_avatar_pivot.position.y, 0.0, 0.35)
+		return
+	if _skeleton == null or not is_instance_valid(_skeleton) or _foot_bone_indices.is_empty():
+		return
+	if not is_inside_tree() or not _skeleton.is_inside_tree():
+		return
+
+	# 剥离当前 _avatar_pivot.position.y 后，计算骨架双脚相对地面的真实最低鞋底 Y
+	var skel_to_avatar_base: Transform3D = global_transform.affine_inverse() * _skeleton.global_transform
+	skel_to_avatar_base.origin.y -= _avatar_pivot.position.y
+	var min_sole_y: float = INF
+	for i in range(_foot_bone_indices.size()):
+		var fy: float = (skel_to_avatar_base * _skeleton.get_bone_global_pose(_foot_bone_indices[i]).origin).y - _foot_sole_offsets[i]
+		if fy < min_sole_y:
+			min_sole_y = fy
+	if min_sole_y < INF * 0.5:
+		_avatar_pivot.position.y = clampf(-min_sole_y, -0.85, 0.35)
+
 
 ## 运行时强制锁定根骨骼（CC_Base_Hip / Hips）在玩家局部坐标系中的水平 XZ 偏移为 0，仅保留垂直 Y 起伏
 ## 无论动画切换、混播还是新导入 FBX，角色躯干轴线始终精准居中在玩家逻辑坐标轴上
@@ -1822,8 +2094,9 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	if _head_bone_idx < 0 or _chest_bone_idx < 0 or _hip_bone_idx < 0:
 		return {"valid": false}
 
-	# 读取前先锁死根骨水平 XZ，确保视觉骨架与受击盒世界坐标 100% 同步
+	# 读取前先锁死根骨水平 XZ 并完成双脚贴地对齐，确保视觉骨架与受击盒世界坐标 100% 同步
 	lock_hip_xz_runtime()
+	align_feet_to_ground()
 
 	var skel_xf: Transform3D = _skeleton.global_transform
 	var hip_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_hip_bone_idx).origin
@@ -1832,11 +2105,13 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 
 	# CC_Base_Head 骨根位于颈顶与后脑交界，沿世界 Y 上移 0.08m 精准落到头颅几何中心（配合 r=0.19m 球盒全包裹头部）
 	var head_world: Vector3 = head_base_world + Vector3(0.0, 0.08, 0.0)
-	# 胸腹受击盒（高 0.62m）：XZ 紧跟 CC_Base_Spine02，高度取骨盆到上胸 76% 处以无缝衔接腰腹与头颈
-	var chest_world := Vector3(spine2_world.x, lerpf(hip_world.y, spine2_world.y, 0.76), spine2_world.z)
-	# 下肢受击盒（高 0.72m）：XZ 紧跟 CC_Base_Hip，高度自动随脚底到骨盆中点缩放（下蹲时自然下沉不穿地）
-	var limb_y: float = clampf(lerpf(feet_world_y, hip_world.y, 0.46), feet_world_y + 0.24, hip_world.y - 0.10)
-	var limb_world := Vector3(hip_world.x, limb_y, hip_world.z)
+	# 胸腹受击盒：XZ 紧跟 CC_Base_Spine02，高度自适应蹲/站姿态无缝衔接腰腹与头颈
+	var chest_h: float = clampf((head_base_world.y - hip_world.y) * 0.98, 0.42, 0.62)
+	var chest_world := Vector3(spine2_world.x, lerpf(hip_world.y, spine2_world.y, 0.72), spine2_world.z)
+	# 下肢受击盒：XZ 紧跟 CC_Base_Hip，高度严格匹配脚底到骨盆实际落差（蹲下时同步压低，绝不穿地或上顶躯干）
+	var hip_rel_h: float = maxf(0.32, hip_world.y - feet_world_y)
+	var limb_h: float = clampf(hip_rel_h * 0.88, 0.36, 0.72)
+	var limb_world := Vector3(hip_world.x, feet_world_y + limb_h * 0.5, hip_world.z)
 
 	return {
 		"valid": true,
@@ -1844,4 +2119,6 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 		"chest": chest_world,
 		"limb": limb_world,
 		"hip": hip_world,
+		"chest_height": chest_h,
+		"limb_height": limb_h,
 	}

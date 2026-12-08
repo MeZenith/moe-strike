@@ -15,6 +15,7 @@ const SHELL_RADIUS: float = 0.0085
 static var _shared_mesh: ArrayMesh = null
 static var _shared_mat: StandardMaterial3D = null
 static var _shared_clink_wav: AudioStreamWAV = null
+static var _cached_self_script: GDScript = null
 
 var _vel: Vector3 = Vector3.ZERO
 var _ang_vel_deg: Vector3 = Vector3.ZERO
@@ -23,14 +24,25 @@ var _bounced: bool = false
 var _mesh_node: MeshInstance3D = null
 
 
+static func get_shared_mesh() -> ArrayMesh:
+	_ensure_shared_assets()
+	return _shared_mesh
+
+
+static func get_shared_mat() -> StandardMaterial3D:
+	_ensure_shared_assets()
+	return _shared_mat
+
+
 ## 在世界坐标系生成一枚旋转飞出的黄铜狙击弹壳
 static func spawn_casing(world_root: Node, spawn_world_pos: Vector3, cam_basis: Basis, player_vel: Vector3) -> void:
 	if world_root == null or NetworkManager.is_headless_mode():
 		return
 	_ensure_shared_assets()
+	if _cached_self_script == null:
+		_cached_self_script = load("res://scripts/player/FpShellCasingFx.gd") as GDScript
 
-	var self_cls := load("res://scripts/player/FpShellCasingFx.gd") as GDScript
-	var casing: FpShellCasingFx = self_cls.new()
+	var casing: FpShellCasingFx = _cached_self_script.new()
 	casing.name = "AwpBrassShell"
 	world_root.add_child(casing)
 	casing.global_position = spawn_world_pos

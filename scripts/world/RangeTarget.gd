@@ -14,7 +14,9 @@ signal target_hit(info: Dictionary)
 signal target_knocked_down(info: Dictionary)
 
 const MAX_HP: int = 100
+const MAX_ARMOR: int = 100
 const RESET_DELAY: float = 1.65
+const VRM_AVATAR_SCRIPT: Script = preload("res://scripts/player/VrmAvatarController.gd")
 
 var target_label: String = "10m 固定靶"
 var distance_m: float = 10.0
@@ -23,51 +25,118 @@ var move_half_span: float = 5.5
 var base_move_speed: float = 2.6
 var speed_multiplier: float = 1.0
 
+# 1:1 真人假人模式（默认启用）与护甲开关（默认 100AC）
+var is_dummy_mode: bool = true
+var armor_enabled: bool = true
+var character_id: String = "lingxue"
+var character_cn: String = "凌雪"
+var weapon_display_id: String = "ak47"
+
 var hp: int = MAX_HP
+var armor: int = MAX_ARMOR
 var is_down: bool = false
 
 var _origin_x: float = 0.0
 var _move_dir: float = 1.0
+var _paper_root: Node3D = null
 var _pivot: Node3D = null
+var _dummy_avatar: Node3D = null
+var _hitbox_root: Node3D = null
 var _hp_label: Label3D = null
 var _hitboxes: Array[RangeTargetHitbox] = []
-var _body_meshes: Dictionary = {}   # zone -> MeshInstance3D
-var _base_colors: Dictionary = {}   # zone -> Color
+var _hitbox_by_zone: Dictionary = {}   # zone -> RangeTargetHitbox
+var _body_meshes: Dictionary = {}      # zone -> MeshInstance3D
+var _base_colors: Dictionary = {}      # zone -> Color
 var _tilt_tween: Tween = null
+var _reset_timer: SceneTreeTimer = null
 
 ## 静态缓存高对比度十环靶心贴图（全靶共享，零额外内存开销）
 static var _chest_bullseye_tex: ImageTexture = null
 static var _head_bullseye_tex: ImageTexture = null
 
 
-func setup_target(label_text: String, dist_m: float, moving: bool = false, half_span: float = 5.5, base_spd: float = 2.6) -> void:
+func setup_target(
+	label_text: String,
+	dist_m: float,
+	moving: bool = false,
+	half_span: float = 5.5,
+	base_spd: float = 2.6,
+	use_dummy: bool = true,
+	with_armor: bool = true,
+	char_id: String = "lingxue",
+	char_cn: String = "凌雪",
+	hold_weapon_id: String = "ak47"
+) -> void:
 	target_label = label_text
 	distance_m = dist_m
 	is_moving = moving
 	move_half_span = half_span
 	base_move_speed = base_spd
+	is_dummy_mode = use_dummy
+	armor_enabled = with_armor
+	armor = MAX_ARMOR if armor_enabled else 0
+	character_id = char_id
+	character_cn = char_cn
+	weapon_display_id = hold_weapon_id
 	_origin_x = position.x
 	_move_dir = 1.0 if randf() > 0.5 else -1.0
 	_build_target_visuals_and_hitboxes()
+	_apply_visual_mode()
+	_refresh_hp_label()
+
+
+func get_current_armor() -> int:
+	return armor if armor_enabled else 0
+
+
+## 实时切换「1:1 真人假人 / 纸片靶」模式，并无缝切换对应受击盒形状
+func set_dummy_mode(enabled: bool) -> void:
+	is_dummy_mode = enabled
+	_apply_visual_mode()
+	reset_target()
+
+
+## 实时切换护甲（100AC / 0AC）
+func set_armor_enabled(enabled: bool) -> void:
+	armor_enabled = enabled
+	armor = MAX_ARMOR if armor_enabled else 0
 	_refresh_hp_label()
 
 
 func _process(delta: float) -> void:
-	if not is_moving or is_down or speed_multiplier <= 0.01:
-		return
-	position.x += _move_dir * base_move_speed * speed_multiplier * delta
-	if position.x >= _origin_x + move_half_span:
-		position.x = _origin_x + move_half_span
-		_move_dir = -1.0
-	elif position.x <= _origin_x - move_half_span:
-		position.x = _origin_x - move_half_span
-		_move_dir = 1.0
+	var move_vx: float = 0.0
+	if is_moving and not is_down and speed_multiplier > 0.01:
+		move_vx = _move_dir * base_move_speed * speed_multiplier
+		position.x += move_vx * delta
+		if position.x >= _origin_x + move_half_span:
+			position.x = _origin_x + move_half_span
+			_move_dir = -1.0
+		elif position.x <= _origin_x - move_half_span:
+			position.x = _origin_x - move_half_span
+			_move_dir = 1.0
+
+	# 真人假人同步驱动站立待机 / 横移步态动画
+	if is_dummy_mode and _dummy_avatar != null and is_instance_valid(_dummy_avatar) and not is_down:
+		# 假人面向 +Z（rotation.y = PI），世界 +X 方向在假人局部坐标系中对应 -X
+		var local_vel := Vector3(-move_vx, 0.0, 0.0)
+		if _dummy_avatar.has_method("update_locomotion"):
+			_dummy_avatar.update_locomotion(local_vel, true, false, false)
+
+
+func _physics_process(_delta: float) -> void:
+	if is_dummy_mode and not is_down:
+		_sync_dummy_hitboxes_to_skeleton()
 
 
 ## 程序化构建高对比度标准战术人形靶与 3 个精准分区 Area3D 受击盒
 ## 视觉设计：深炭蓝靶板 + 亮白轮廓勾边 + 胸口十环同心靶心 + 鲜明红/粉爆头圆，在深午夜蓝背墙下 35m 外也能一眼锁头！
 func _build_target_visuals_and_hitboxes() -> void:
 	_ensure_bullseye_textures()
+
+	# 传统纸片靶视觉容器（切换真人假人时一键隐藏）
+	_paper_root = Node3D.new()
+	_paper_root.name = "PaperTargetVisuals"
+	add_child(_paper_root)
 
 	# 底座滑块（深金属炭蓝，不随靶板倒下）
 	var base := MeshInstance3D.new()
@@ -76,13 +145,18 @@ func _build_target_visuals_and_hitboxes() -> void:
 	base.mesh = base_box
 	base.position = Vector3(0.0, 0.05, 0.0)
 	base.material_override = _make_mat(Color(0.12, 0.17, 0.26, 1.0), 0.50)
-	add_child(base)
+	_paper_root.add_child(base)
 
-	# 铰链翻转轴（击倒时绕 X 轴向后倾倒 84°）
+	# 铰链翻转轴（纸片靶击倒时绕 X 轴向后倾倒 84°）
 	_pivot = Node3D.new()
 	_pivot.name = "BoardPivot"
 	_pivot.position = Vector3(0.0, 0.10, 0.0)
-	add_child(_pivot)
+	_paper_root.add_child(_pivot)
+
+	# 独立受击盒容器（挂载在靶位根节点，真人假人模式下每物理帧紧跟真实骨骼坐标）
+	_hitbox_root = Node3D.new()
+	_hitbox_root.name = "Hitboxes"
+	add_child(_hitbox_root)
 
 	# 支架柱
 	var pole := MeshInstance3D.new()
@@ -104,7 +178,7 @@ func _build_target_visuals_and_hitboxes() -> void:
 	_pivot.add_child(limb_mesh)
 	_body_meshes["limb"] = limb_mesh
 	_base_colors["limb"] = limb_col
-	_add_zone_hitbox("limb", Vector3(0.0, 0.52, 0.0), Vector3(0.56, 0.60, 0.28))
+	_add_zone_hitbox("limb", Vector3(0.0, 0.62, 0.0), Vector3(0.56, 0.60, 0.28))
 
 	# 2. 躯干靶区（亮白勾边外框 + 胸口高清十环靶心板，高度 0.80..1.40）
 	var frame_mesh := MeshInstance3D.new()
@@ -130,7 +204,7 @@ func _build_target_visuals_and_hitboxes() -> void:
 	_pivot.add_child(chest_mesh)
 	_body_meshes["chest"] = chest_mesh
 	_base_colors["chest"] = chest_col
-	_add_zone_hitbox("chest", Vector3(0.0, 1.10, 0.0), Vector3(0.60, 0.62, 0.30))
+	_add_zone_hitbox("chest", Vector3(0.0, 1.20, 0.0), Vector3(0.60, 0.62, 0.30))
 
 	# 3. 头部靶区（高对比亮白外环 + 鲜明红/樱粉爆头圆靶心，35m 也能一眼锁定爆头线！）
 	var head_col := Color(1.0, 1.0, 1.0, 1.0)
@@ -150,7 +224,7 @@ func _build_target_visuals_and_hitboxes() -> void:
 	_pivot.add_child(head_mesh)
 	_body_meshes["head"] = head_mesh
 	_base_colors["head"] = head_col
-	_add_zone_hitbox("head", Vector3(0.0, 1.56, 0.0), Vector3(0.36, 0.36, 0.34))
+	_add_zone_hitbox("head", Vector3(0.0, 1.66, 0.0), Vector3(0.36, 0.36, 0.34))
 
 	# 头部正面红/粉高对比圆靶贴片（直接朝向 +Z 射击位，确保纹理正对玩家不旋转变形）
 	var head_face := MeshInstance3D.new()
@@ -165,15 +239,116 @@ func _build_target_visuals_and_hitboxes() -> void:
 	head_face.material_override = hf_mat
 	_pivot.add_child(head_face)
 
-	# 靶顶精简距离与血量标（紧凑不遮挡相邻靶位）
+	# 靶顶距离、角色名与血甲标（挂在根节点上方，纸片靶与 1.80m 真人假人共用）
 	_hp_label = Label3D.new()
-	_hp_label.position = Vector3(0.0, 1.94, 0.0)
+	_hp_label.position = Vector3(0.0, 2.04, 0.0)
 	_hp_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_hp_label.font_size = 24
 	_hp_label.outline_size = 7
 	_hp_label.outline_modulate = Color(0.04, 0.08, 0.16, 0.96)
 	_hp_label.modulate = Color(0.95, 0.98, 1.0, 1.0)
-	_pivot.add_child(_hp_label)
+	add_child(_hp_label)
+
+
+## 懒加载 1:1 实战角色模型（1.80m 凌雪/桃奈/青岚，挂接完整骨骼、手持步枪与敌方赤红菲涅尔轮廓）
+func _ensure_dummy_avatar() -> void:
+	if _dummy_avatar != null and is_instance_valid(_dummy_avatar):
+		return
+	if NetworkManager.is_headless_mode():
+		return
+	var av: Node3D = VRM_AVATAR_SCRIPT.new()
+	av.name = "RealDummyAvatar"
+	# VrmAvatarController 默认面向 -Z，旋转 180° 正对位于 +Z 射击台的测试玩家
+	av.rotation.y = PI
+	add_child(av)
+	var model_path: String = SkinDB.get_character_model_path(character_id, NetworkManager.TEAM_RED) if SkinDB != null else ""
+	av.call("setup_avatar", NetworkManager.TEAM_RED, false, true, false, model_path)
+	if av.has_method("equip_third_person_weapon"):
+		av.call("equip_third_person_weapon", weapon_display_id, weapon_display_id == "m4a1")
+	if av.has_method("set_combat_rim_mode"):
+		av.call("set_combat_rim_mode", "enemy")
+	_dummy_avatar = av
+
+
+## 按当前模式切换视觉显示与 1:1 实战受击盒尺寸
+func _apply_visual_mode() -> void:
+	if is_dummy_mode:
+		_ensure_dummy_avatar()
+	if _paper_root != null:
+		_paper_root.visible = not is_dummy_mode
+	if _dummy_avatar != null and is_instance_valid(_dummy_avatar):
+		_dummy_avatar.visible = is_dummy_mode
+
+	# 按模式精准配置 Head / Chest / Limb 受击盒形状：
+	# 真人假人模式 100% 对齐 Player.tscn（Head 球 r=0.19 / Chest 0.46x0.62x0.32 / Limb 0.42x0.72x0.32）
+	var hb_head: RangeTargetHitbox = _hitbox_by_zone.get("head", null)
+	var hb_chest: RangeTargetHitbox = _hitbox_by_zone.get("chest", null)
+	var hb_limb: RangeTargetHitbox = _hitbox_by_zone.get("limb", null)
+	if is_dummy_mode:
+		if hb_head != null:
+			var col_h := hb_head.get_node_or_null("Col") as CollisionShape3D
+			if col_h != null:
+				var sph := SphereShape3D.new()
+				sph.radius = 0.19
+				col_h.shape = sph
+			hb_head.position = Vector3(0.0, 1.66, 0.0)
+		if hb_chest != null:
+			var col_c := hb_chest.get_node_or_null("Col") as CollisionShape3D
+			if col_c != null:
+				var bx := BoxShape3D.new()
+				bx.size = Vector3(0.46, 0.62, 0.32)
+				col_c.shape = bx
+			hb_chest.position = Vector3(0.0, 1.10, 0.0)
+		if hb_limb != null:
+			var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
+			if col_l != null:
+				var bl := BoxShape3D.new()
+				bl.size = Vector3(0.42, 0.72, 0.32)
+				col_l.shape = bl
+			hb_limb.position = Vector3(0.0, 0.38, 0.0)
+		_sync_dummy_hitboxes_to_skeleton()
+	else:
+		if hb_head != null:
+			var col_h := hb_head.get_node_or_null("Col") as CollisionShape3D
+			if col_h != null:
+				var bh := BoxShape3D.new()
+				bh.size = Vector3(0.36, 0.36, 0.34)
+				col_h.shape = bh
+			hb_head.position = Vector3(0.0, 1.66, 0.0)
+		if hb_chest != null:
+			var col_c := hb_chest.get_node_or_null("Col") as CollisionShape3D
+			if col_c != null:
+				var bc := BoxShape3D.new()
+				bc.size = Vector3(0.60, 0.62, 0.30)
+				col_c.shape = bc
+			hb_chest.position = Vector3(0.0, 1.20, 0.0)
+		if hb_limb != null:
+			var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
+			if col_l != null:
+				var bl := BoxShape3D.new()
+				bl.size = Vector3(0.56, 0.60, 0.28)
+				col_l.shape = bl
+			hb_limb.position = Vector3(0.0, 0.62, 0.0)
+
+
+## 物理帧同步真人假人 Head/Chest/Limb 受击盒到真实骨骼坐标（与实战 PlayerController 100% 同源）
+func _sync_dummy_hitboxes_to_skeleton() -> void:
+	if _dummy_avatar == null or not is_instance_valid(_dummy_avatar):
+		return
+	if not _dummy_avatar.has_method("get_hitbox_bone_world_positions"):
+		return
+	var bone_pos: Dictionary = _dummy_avatar.call("get_hitbox_bone_world_positions", global_position.y)
+	if not bool(bone_pos.get("valid", false)):
+		return
+	var hb_head: RangeTargetHitbox = _hitbox_by_zone.get("head", null)
+	var hb_chest: RangeTargetHitbox = _hitbox_by_zone.get("chest", null)
+	var hb_limb: RangeTargetHitbox = _hitbox_by_zone.get("limb", null)
+	if hb_head != null:
+		hb_head.global_position = bone_pos["head"]
+	if hb_chest != null:
+		hb_chest.global_position = bone_pos["chest"]
+	if hb_limb != null:
+		hb_limb.global_position = bone_pos["limb"]
 
 
 ## 生成高对比度「胸口十环靶心」与「头部红粉爆头圆」程序化贴图（仅初始化生成一次）
@@ -236,12 +411,14 @@ func _add_zone_hitbox(zone: String, local_pos: Vector3, box_size: Vector3) -> vo
 	hb.position = local_pos
 	hb.setup(self, zone)
 	var col := CollisionShape3D.new()
+	col.name = "Col"
 	var shape := BoxShape3D.new()
 	shape.size = box_size
 	col.shape = shape
 	hb.add_child(col)
-	_pivot.add_child(hb)
+	_hitbox_root.add_child(hb)
 	_hitboxes.append(hb)
+	_hitbox_by_zone[zone] = hb
 
 
 func _make_mat(col: Color, rough: float) -> StandardMaterial3D:
@@ -251,22 +428,29 @@ func _make_mat(col: Color, rough: float) -> StandardMaterial3D:
 	return m
 
 
-## 接收来自 GameManager 权威射线的命中：扣血、闪烁、弹出 3D 部位伤害浮字、击倒触发三玖徽章与冰晶音效
-func apply_hit(damage: int, zone: String, hit_pos: Vector3, weapon_id: String, attacker_id: int) -> void:
+## 接收来自 GameManager 权威射线的命中：扣血/扣甲、闪烁、弹出 3D 部位伤害浮字、击倒触发连杀徽章与破冰音效
+func apply_hit(damage: int, zone: String, hit_pos: Vector3, weapon_id: String, attacker_id: int, armor_dmg: int = 0) -> void:
 	if is_down:
 		return
 
 	var is_hs: bool = (zone == "head")
 	hp = maxi(0, hp - damage)
+	if armor_enabled and armor_dmg > 0:
+		armor = maxi(0, armor - armor_dmg)
 	_refresh_hp_label()
-	_flash_zone(zone)
-	_spawn_floating_damage_text(hit_pos, damage, zone, is_hs)
+	if is_dummy_mode:
+		if _dummy_avatar != null and is_instance_valid(_dummy_avatar) and _dummy_avatar.has_method("trigger_hit_flash"):
+			_dummy_avatar.call("trigger_hit_flash", is_hs)
+	else:
+		_flash_zone(zone)
+	_spawn_floating_damage_text(hit_pos, damage, zone, is_hs, armor_dmg)
 
 	var hit_info := {
-		"target_label": target_label,
+		"target_label": "%dm %s" % [int(distance_m), character_cn] if is_dummy_mode else target_label,
 		"distance_m": distance_m,
 		"zone": zone,
 		"damage": damage,
+		"armor_dmg": armor_dmg,
 		"is_headshot": is_hs,
 		"weapon_id": weapon_id,
 		"knocked_down": hp <= 0,
@@ -278,10 +462,11 @@ func apply_hit(damage: int, zone: String, hit_pos: Vector3, weapon_id: String, a
 		target_knocked_down.emit(hit_info)
 
 
-## 命中点上方生成 3D 浮字（清晰显示 部位 + 伤害 + 爆头标识）
-func _spawn_floating_damage_text(world_pos: Vector3, damage: int, zone: String, is_hs: bool) -> void:
+## 命中点上方生成 3D 浮字（清晰显示 部位 + 伤害 + 护甲消耗 + 爆头标识）
+func _spawn_floating_damage_text(world_pos: Vector3, damage: int, zone: String, is_hs: bool, armor_dmg: int = 0) -> void:
 	var zone_cn := "头部" if zone == "head" else ("躯干" if zone == "chest" else "四肢")
-	var txt := "%s -%d [爆头]" % [zone_cn, damage] if is_hs else "%s -%d" % [zone_cn, damage]
+	var armor_tag := " (-%d甲)" % armor_dmg if armor_dmg > 0 else ""
+	var txt := "%s -%d%s [爆头]" % [zone_cn, damage, armor_tag] if is_hs else "%s -%d%s" % [zone_cn, damage, armor_tag]
 
 	var lbl := Label3D.new()
 	lbl.text = txt
@@ -293,7 +478,7 @@ func _spawn_floating_damage_text(world_pos: Vector3, damage: int, zone: String, 
 	lbl.modulate = Color(1.0, 0.56, 0.86, 1.0) if is_hs else (Color(0.38, 0.90, 1.0, 1.0) if zone == "chest" else Color(1.0, 1.0, 1.0, 1.0))
 
 	get_parent().add_child(lbl)
-	var jitter := Vector3(randf_range(-0.14, 0.14), 0.38 if is_hs else 0.24, 0.12)
+	var jitter := Vector3(randf_range(-0.34, 0.34), (0.48 if is_hs else 0.32) + randf_range(0.0, 0.16), 0.14)
 	lbl.global_position = world_pos + jitter
 	lbl.scale = Vector3.ONE * (1.28 if is_hs else 1.05)
 
@@ -345,14 +530,21 @@ func _knock_down(weapon_id: String, is_hs: bool, attacker_id: int) -> void:
 	if _tilt_tween != null and _tilt_tween.is_valid():
 		_tilt_tween.kill()
 	_tilt_tween = create_tween()
-	_tilt_tween.tween_property(_pivot, "rotation_degrees:x", -84.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	_tilt_tween.tween_interval(RESET_DELAY)
-	_tilt_tween.tween_callback(reset_target)
+	if is_dummy_mode:
+		if _dummy_avatar != null and is_instance_valid(_dummy_avatar) and _dummy_avatar.has_method("play_action"):
+			_dummy_avatar.call("play_action", "death")
+		_tilt_tween.tween_interval(RESET_DELAY)
+		_tilt_tween.tween_callback(reset_target)
+	else:
+		_tilt_tween.tween_property(_pivot, "rotation_degrees:x", -84.0, 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		_tilt_tween.tween_interval(RESET_DELAY)
+		_tilt_tween.tween_callback(reset_target)
 
 
-## 立刻扶正靶板并补满 100 HP（自动计时或控台一键重置都会调用）
+## 立刻扶正靶板/复活真人假人并补满 100 HP 与对应护甲（自动计时或控台一键重置都会调用）
 func reset_target() -> void:
 	hp = MAX_HP
+	armor = MAX_ARMOR if armor_enabled else 0
 	is_down = false
 	if _hp_label != null:
 		_hp_label.visible = true
@@ -361,10 +553,19 @@ func reset_target() -> void:
 	_refresh_hp_label()
 	if _tilt_tween != null and _tilt_tween.is_valid():
 		_tilt_tween.kill()
-	_tilt_tween = create_tween()
-	_tilt_tween.tween_property(_pivot, "rotation_degrees:x", 0.0, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	if is_dummy_mode:
+		if _dummy_avatar != null and is_instance_valid(_dummy_avatar) and _dummy_avatar.has_method("play_action"):
+			_dummy_avatar.call("play_action", "respawn")
+		_sync_dummy_hitboxes_to_skeleton()
+	else:
+		_tilt_tween = create_tween()
+		_tilt_tween.tween_property(_pivot, "rotation_degrees:x", 0.0, 0.20).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _refresh_hp_label() -> void:
 	if _hp_label != null:
-		_hp_label.text = "%dm · %d" % [int(distance_m), hp]
+		var ac_txt := "%dAC" % armor if armor_enabled else "0AC"
+		if is_dummy_mode:
+			_hp_label.text = "%dm · %s  HP %d | %s" % [int(distance_m), character_cn, hp, ac_txt]
+		else:
+			_hp_label.text = "%dm · HP %d | %s" % [int(distance_m), hp, ac_txt]

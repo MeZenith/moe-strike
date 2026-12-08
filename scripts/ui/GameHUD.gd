@@ -9,7 +9,23 @@ extends Control
 
 const KILL_FEED_MAX: int = 5
 const KILL_FEED_TTL: float = 5.5
-const RADAR_RANGE_M: float = 55.0
+const RADAR_VIEW_RADIUS_M: float = 34.0   # 战术小地图可视半径（米），与底图旋转平移严格对齐
+const RADAR_FIRE_REVEAL_SEC: float = 2.6  # 敌人开火后在雷达红点暴露时长（秒）
+const RADAR_SPOT_HOLD_SEC: float = 0.45   # 视野内发现敌人的红点保持时长（秒）
+const RADAR_LOS_INTERVAL: float = 0.12    # 敌方视野射线检测节流间隔（秒）
+const RADAR_SHADER_PATH: String = "res://assets/shaders/tactical_radar.gdshader"
+const MINIMAP_CONFIGS: Dictionary = {
+	"starview": {
+		"path": "res://assets/maps/starview_academy/minimap_starview.png",
+		"center": Vector2(0.0, 0.0),
+		"world_size": 88.0,
+	},
+	"dust2": {
+		"path": "res://assets/maps/minimap_dust2.png",
+		"center": Vector2(0.0, 0.0),
+		"world_size": 115.0,
+	},
+}
 
 @onready var top_left_radar: Control = $TopLeftRadar
 @onready var top_center: Control = $TopCenter
@@ -71,11 +87,20 @@ var _hitmarker_canvas: Control = null # 动态命中标记自绘画布（准星�
 var _hitmarker_tween: Tween = null
 var _hitmarker_is_headshot: bool = false
 
+# 战术小地图状态：GPU 旋转平移底图节点 + 敌人开火/视野暴露缓存
+var _radar_map_rect: ColorRect = null
+var _radar_map_mat: ShaderMaterial = null
+var _radar_loaded_map_key: String = ""
+var _enemy_fire_reveal: Dictionary = {}   # peer_id -> { "until": float, "pos": Vector3, "start": float }
+var _enemy_spotted_until: Dictionary = {} # peer_id -> float
+var _radar_los_timer: float = 0.0
+
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
 	_setup_cf_crosshair_canvas()
 	_setup_hitmarker_canvas()
+	_setup_tactical_radar_backdrop()
 	radar_canvas.draw.connect(_on_radar_draw)
 
 	# 靶场训练场模式：自动隐藏顶部联机比分牌、右上角击杀播报条和空联机雷达，彻底消除与右侧压枪墙文字重叠！
@@ -106,6 +131,7 @@ func _ready() -> void:
 	GameManager.local_player_spawned.connect(_bind_local_player)
 	GameManager.kill_feed_received.connect(_on_kill_feed)
 	GameManager.damage_feedback_received.connect(_on_damage_feedback)
+	GameManager.shot_fx_received.connect(_on_radar_shot_fx)
 	GameManager.match_state_updated.connect(_refresh_match_header)
 	NetworkManager.player_list_changed.connect(_refresh_scoreboard)
 
@@ -146,6 +172,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_tactical_radar_state(delta)
 	radar_canvas.queue_redraw()
 	if fps_lbl != null and fps_lbl.visible:
 		fps_lbl.text = _format_perf_text()
@@ -590,49 +617,272 @@ func _refresh_scoreboard() -> void:
 			red_list_box.add_child(row)
 
 
-## 左上角 128×128 轻透动态雷达（底盘透明度 0.32，绝不厚重挡画面）
-func _on_radar_draw() -> void:
-	var size: Vector2 = radar_canvas.size
-	var center: Vector2 = size * 0.5
-	var radius: float = minf(size.x, size.y) * 0.47
-
-	radar_canvas.draw_circle(center, radius, Color(0.05, 0.10, 0.18, 0.32))
-	radar_canvas.draw_arc(center, radius, 0.0, TAU, 48, Color(0.28, 0.82, 1.0, 0.78), 1.8)
-	radar_canvas.draw_arc(center, radius * 0.55, 0.0, TAU, 32, Color(0.50, 0.86, 1.0, 0.22), 1.0)
-	radar_canvas.draw_line(center + Vector2(-radius, 0), center + Vector2(radius, 0), Color(0.6, 0.88, 1.0, 0.18), 1.0)
-	radar_canvas.draw_line(center + Vector2(0, -radius), center + Vector2(0, radius), Color(0.6, 0.88, 1.0, 0.18), 1.0)
-
-	if _local_player == null or not is_instance_valid(_local_player) or multiplayer.multiplayer_peer == null:
+## 初始化正宗 CF / CS 战术小地图 GPU 底图层（放在 RadarCanvas 下方，零锯齿实时旋转与平移）
+func _setup_tactical_radar_backdrop() -> void:
+	if top_left_radar == null or radar_canvas == null:
 		return
+	if not ResourceLoader.exists(RADAR_SHADER_PATH):
+		return
+	var sh := load(RADAR_SHADER_PATH) as Shader
+	if sh == null:
+		return
+	_radar_map_mat = ShaderMaterial.new()
+	_radar_map_mat.shader = sh
+	_radar_map_mat.set_shader_parameter("has_map", false)
+	_radar_map_mat.set_shader_parameter("radar_view_radius", RADAR_VIEW_RADIUS_M)
+	_radar_map_mat.set_shader_parameter("map_opacity", 0.86)
 
-	var my_pos: Vector3 = (_local_player as Node3D).global_position
-	var my_yaw: float = float(_local_player.get("yaw"))
+	_radar_map_rect = ColorRect.new()
+	_radar_map_rect.name = "RadarMapBackdrop"
+	_radar_map_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_radar_map_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_radar_map_rect.material = _radar_map_mat
+	top_left_radar.add_child(_radar_map_rect)
+	# 确保底图在最底层，RadarCanvas 的视野锥、队友蓝点与敌人红点叠在上面
+	top_left_radar.move_child(_radar_map_rect, 0)
+	_ensure_radar_map_loaded()
+
+
+## 自动识别当前战场地图并加载对应的 512×512 战术俯视底图
+func _ensure_radar_map_loaded() -> void:
+	if _radar_map_mat == null:
+		return
+	var map_key: String = "starview"
+	if GameManager.world_root != null and is_instance_valid(GameManager.world_root):
+		var wn: String = GameManager.world_root.name.to_lower()
+		if wn.contains("dust2"):
+			map_key = "dust2"
+		elif wn.contains("starview"):
+			map_key = "starview"
+	if map_key == _radar_loaded_map_key:
+		return
+	_radar_loaded_map_key = map_key
+
+	var cfg: Dictionary = MINIMAP_CONFIGS.get(map_key, {})
+	var tex_path: String = String(cfg.get("path", ""))
+	var tex: Texture2D = null
+	if not tex_path.is_empty():
+		if ResourceLoader.exists(tex_path):
+			tex = load(tex_path) as Texture2D
+		elif FileAccess.file_exists(tex_path):
+			var img := Image.load_from_file(tex_path)
+			if img != null and not img.is_empty():
+				tex = ImageTexture.create_from_image(img)
+	if tex != null:
+		_radar_map_mat.set_shader_parameter("map_tex", tex)
+		_radar_map_mat.set_shader_parameter("has_map", true)
+		_radar_map_mat.set_shader_parameter("map_center", cfg.get("center", Vector2.ZERO))
+		_radar_map_mat.set_shader_parameter("map_world_size", float(cfg.get("world_size", 88.0)))
+	else:
+		_radar_map_mat.set_shader_parameter("has_map", false)
+
+
+## 监听全图开火事件：敌方开火后在雷达暴露 2.6 秒（含开火点位与脉冲波纹）
+func _on_radar_shot_fx(data: Dictionary) -> void:
+	if NetworkManager.is_training_range or multiplayer.multiplayer_peer == null:
+		return
+	var shooter_id: int = int(data.get("shooter_id", -1))
 	var my_id: int = multiplayer.get_unique_id()
+	if shooter_id <= 0 or shooter_id == my_id:
+		return
+	var my_team: int = int(NetworkManager.get_player_info(my_id).get("team", -1))
+	var sh_info: Dictionary = NetworkManager.get_player_info(shooter_id)
+	if int(sh_info.get("team", -2)) == my_team:
+		return
+	var weapon_id: String = String(data.get("weapon_id", "ak47"))
+	if weapon_id == "knife":
+		return
+	var now_sec: float = Time.get_ticks_msec() * 0.001
+	var pos: Vector3 = data.get("start_pos", Vector3.ZERO)
+	if GameManager.player_nodes.has(shooter_id) and is_instance_valid(GameManager.player_nodes[shooter_id]):
+		pos = (GameManager.player_nodes[shooter_id] as Node3D).global_position
+	_enemy_fire_reveal[shooter_id] = {
+		"until": now_sec + RADAR_FIRE_REVEAL_SEC,
+		"start": now_sec,
+		"pos": pos,
+	}
+
+
+## 每帧同步底图旋转平移参数，并节流检测视野内可见敌人
+func _update_tactical_radar_state(delta: float) -> void:
+	if NetworkManager.is_training_range or top_left_radar == null or not top_left_radar.visible:
+		return
+	_ensure_radar_map_loaded()
+	if _local_player == null or not is_instance_valid(_local_player):
+		return
+	var lp_node := _local_player as Node3D
+	var my_pos: Vector3 = lp_node.global_position
+	var my_yaw: float = float(_local_player.get("yaw"))
+	if _radar_map_mat != null:
+		_radar_map_mat.set_shader_parameter("player_xz", Vector2(my_pos.x, my_pos.z))
+		_radar_map_mat.set_shader_parameter("player_yaw", my_yaw)
+
+	_radar_los_timer -= delta
+	if _radar_los_timer <= 0.0:
+		_radar_los_timer = RADAR_LOS_INTERVAL
+		_refresh_radar_enemy_visibility(my_pos, my_yaw)
+
+
+## 检测视野锥内无墙体遮挡的敌方玩家（每 0.12s 一次，避免每帧射线开销）
+func _refresh_radar_enemy_visibility(my_pos: Vector3, my_yaw: float) -> void:
+	if multiplayer.multiplayer_peer == null or GameManager.world_root == null or not is_instance_valid(GameManager.world_root):
+		return
+	var space := GameManager.world_root.get_world_3d().direct_space_state
+	if space == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	var my_team: int = int(NetworkManager.get_player_info(my_id).get("team", -1))
+	var my_fwd := Vector3(-sin(my_yaw), 0.0, -cos(my_yaw)).normalized()
+	var eye_pos := my_pos + Vector3(0.0, 1.55, 0.0)
+	var now_sec: float = Time.get_ticks_msec() * 0.001
 
 	for pid in GameManager.player_nodes.keys():
-		if int(pid) == my_id:
+		var ipid: int = int(pid)
+		if ipid == my_id:
+			continue
+		var info := NetworkManager.get_player_info(ipid)
+		if not bool(info.get("alive", true)) or int(info.get("team", -2)) == my_team:
 			continue
 		var node: Node = GameManager.player_nodes[pid]
 		if not is_instance_valid(node):
 			continue
-		var info := NetworkManager.get_player_info(int(pid))
-		if not bool(info.get("alive", true)):
+		var e_pos: Vector3 = (node as Node3D).global_position
+		var to_e: Vector3 = e_pos - my_pos
+		var flat_dist: float = Vector2(to_e.x, to_e.z).length()
+		if flat_dist > 58.0:
 			continue
-		var rel: Vector3 = (node as Node3D).global_position - my_pos
-		var rot_x: float = rel.x * cos(-my_yaw) - rel.z * sin(-my_yaw)
-		var rot_z: float = rel.x * sin(-my_yaw) + rel.z * cos(-my_yaw)
-		var pt := Vector2(rot_x, rot_z) / RADAR_RANGE_M * (radius - 7.0)
-		if pt.length() > radius - 5.0:
-			pt = pt.normalized() * (radius - 5.0)
-		var dot_col := Color(0.22, 0.84, 1.0) if int(info.get("team", 0)) == NetworkManager.TEAM_BLUE else Color(1.0, 0.42, 0.72)
-		radar_canvas.draw_circle(center + pt, 3.8, dot_col)
+		if flat_dist > 2.2:
+			var flat_dir := Vector3(to_e.x, 0.0, to_e.z).normalized()
+			# 玩家前方约 140° 视野锥内才做可见检测
+			if flat_dir.dot(my_fwd) < 0.32:
+				continue
+		var target_chest := e_pos + Vector3(0.0, 1.25, 0.0)
+		var q := PhysicsRayQueryParameters3D.create(eye_pos, target_chest, 1)
+		q.collide_with_areas = false
+		q.collide_with_bodies = true
+		var hit: Dictionary = space.intersect_ray(q)
+		if hit.is_empty():
+			_enemy_spotted_until[ipid] = now_sec + RADAR_SPOT_HOLD_SEC
 
-	var tri := PackedVector2Array([
-		center + Vector2(0, -6),
-		center + Vector2(-4, 4),
-		center + Vector2(4, 4),
+
+## 左上角 156×156 正宗 CF / CS 战术雷达（底图实时随朝向旋转平移 + 视野扇形锥 + 队友蓝点 + 开火/视野敌人红点）
+func _on_radar_draw() -> void:
+	var sz: Vector2 = radar_canvas.size
+	var center: Vector2 = sz * 0.5
+	var radius: float = minf(sz.x, sz.y) * 0.485
+	var has_map_tex: bool = _radar_map_mat != null and bool(_radar_map_mat.get_shader_parameter("has_map"))
+
+	# 若底图缺失（如未烘焙的地图），回退绘制经典清爽半透战术底盘
+	if not has_map_tex:
+		radar_canvas.draw_circle(center, radius, Color(0.05, 0.10, 0.18, 0.44))
+		radar_canvas.draw_arc(center, radius * 0.55, 0.0, TAU, 32, Color(0.50, 0.86, 1.0, 0.20), 1.0)
+		radar_canvas.draw_line(center + Vector2(-radius, 0), center + Vector2(radius, 0), Color(0.6, 0.88, 1.0, 0.16), 1.0)
+		radar_canvas.draw_line(center + Vector2(0, -radius), center + Vector2(0, radius), Color(0.6, 0.88, 1.0, 0.16), 1.0)
+
+	# 1. 绘制玩家视野扇形锥（72° 朝上锥体，贴合第一人称视场，清爽半透冰白渐变感）
+	var cone_r: float = radius * 0.58
+	var half_fov: float = deg_to_rad(36.0)
+	var cone_pts := PackedVector2Array([center])
+	var cone_cols := PackedColorArray([Color(0.86, 0.96, 1.0, 0.26)])
+	const CONE_SEGS: int = 16
+	for i in range(CONE_SEGS + 1):
+		var a: float = -PI * 0.5 - half_fov + (2.0 * half_fov) * (float(i) / float(CONE_SEGS))
+		cone_pts.append(center + Vector2(cos(a), sin(a)) * cone_r)
+		cone_cols.append(Color(0.75, 0.94, 1.0, 0.04))
+	radar_canvas.draw_polygon(cone_pts, cone_cols)
+	# 视野锥两侧极细边界光线
+	var left_edge := center + Vector2(cos(-PI * 0.5 - half_fov), sin(-PI * 0.5 - half_fov)) * cone_r
+	var right_edge := center + Vector2(cos(-PI * 0.5 + half_fov), sin(-PI * 0.5 + half_fov)) * cone_r
+	radar_canvas.draw_line(center, left_edge, Color(0.82, 0.96, 1.0, 0.34), 1.0, true)
+	radar_canvas.draw_line(center, right_edge, Color(0.82, 0.96, 1.0, 0.34), 1.0, true)
+
+	if _local_player != null and is_instance_valid(_local_player) and multiplayer.multiplayer_peer != null:
+		var my_pos: Vector3 = (_local_player as Node3D).global_position
+		var my_yaw: float = float(_local_player.get("yaw"))
+		var my_id: int = multiplayer.get_unique_id()
+		var my_team: int = int(NetworkManager.get_player_info(my_id).get("team", NetworkManager.TEAM_BLUE))
+		var now_sec: float = Time.get_ticks_msec() * 0.001
+		var cos_y: float = cos(my_yaw)
+		var sin_y: float = sin(my_yaw)
+
+		# 2. 绘制队友（常驻醒目天蓝圆点）与敌人（仅开火或视野内显示醒目赤红圆点）
+		for pid in GameManager.player_nodes.keys():
+			var ipid: int = int(pid)
+			if ipid == my_id:
+				continue
+			var node: Node = GameManager.player_nodes[pid]
+			if not is_instance_valid(node):
+				continue
+			var info := NetworkManager.get_player_info(ipid)
+			if not bool(info.get("alive", true)):
+				continue
+
+			var is_ally: bool = int(info.get("team", -1)) == my_team
+			var target_pos: Vector3 = (node as Node3D).global_position
+			var is_firing_ping: bool = false
+			var fire_age: float = 0.0
+
+			if not is_ally:
+				var spotted_until: float = float(_enemy_spotted_until.get(ipid, 0.0))
+				var fire_rec: Dictionary = _enemy_fire_reveal.get(ipid, {})
+				var fire_until: float = float(fire_rec.get("until", 0.0))
+				var is_spotted: bool = now_sec <= spotted_until
+				var is_fire_revealed: bool = now_sec <= fire_until
+				if not is_spotted and not is_fire_revealed:
+					continue
+				if is_fire_revealed:
+					is_firing_ping = true
+					fire_age = now_sec - float(fire_rec.get("start", now_sec))
+					# 未直视仅靠枪声暴露时，显示最后开火点位置（防隔墙实时跟踪透视）
+					if not is_spotted:
+						target_pos = fire_rec.get("pos", target_pos)
+
+			var rel: Vector3 = target_pos - my_pos
+			# 精确投影到玩家局部空间：屏幕右 = 玩家 +X，屏幕下 = 玩家 +Z，屏幕上 = 玩家 -Z
+			var local_x: float = rel.x * cos_y - rel.z * sin_y
+			var local_z: float = rel.x * sin_y + rel.z * cos_y
+			var pt := Vector2(local_x, local_z) / RADAR_VIEW_RADIUS_M * radius
+			var clamped: bool = false
+			if pt.length() > radius - 6.0:
+				pt = pt.normalized() * (radius - 6.0)
+				clamped = true
+
+			var draw_pos: Vector2 = center + pt
+			if is_ally:
+				var alpha: float = 0.72 if clamped else 1.0
+				radar_canvas.draw_circle(draw_pos, 4.8, Color(0.04, 0.12, 0.22, 0.90 * alpha))
+				radar_canvas.draw_circle(draw_pos, 3.6, Color(0.20, 0.86, 1.0, alpha))
+			else:
+				if is_firing_ping and fire_age < 0.85:
+					var pulse_t: float = clampf(fire_age / 0.85, 0.0, 1.0)
+					radar_canvas.draw_arc(draw_pos, lerpf(4.5, 13.5, pulse_t), 0.0, TAU, 24, Color(1.0, 0.24, 0.36, (1.0 - pulse_t) * 0.85), 1.6, true)
+				var e_alpha: float = 0.78 if clamped else 1.0
+				radar_canvas.draw_circle(draw_pos, 5.2, Color(1.0, 1.0, 1.0, 0.92 * e_alpha))
+				radar_canvas.draw_circle(draw_pos, 3.9, Color(1.0, 0.18, 0.30, e_alpha))
+
+		# 3. 边缘正北 N 方位指针（随玩家朝向转动，辨识东西南北方向）
+		var north_dir := Vector2(sin_y, -cos_y)
+		var north_pt: Vector2 = center + north_dir * (radius - 2.0)
+		radar_canvas.draw_circle(north_pt, 3.0, Color(1.0, 0.82, 0.28, 0.92))
+
+	# 4. 精致双层雷达外环与正中心本机白色战术箭头
+	radar_canvas.draw_arc(center, radius, 0.0, TAU, 64, Color(0.32, 0.84, 1.0, 0.84), 2.0, true)
+	radar_canvas.draw_arc(center, radius - 2.2, 0.0, TAU, 64, Color(0.05, 0.10, 0.18, 0.55), 1.2, true)
+
+	var tri_outline := PackedVector2Array([
+		center + Vector2(0, -8.0),
+		center + Vector2(-5.8, 5.5),
+		center + Vector2(0, 2.4),
+		center + Vector2(5.8, 5.5),
 	])
-	radar_canvas.draw_colored_polygon(tri, Color(1.0, 1.0, 1.0, 0.95))
+	radar_canvas.draw_colored_polygon(tri_outline, Color(0.05, 0.10, 0.18, 0.92))
+	var tri := PackedVector2Array([
+		center + Vector2(0, -6.2),
+		center + Vector2(-4.2, 4.2),
+		center + Vector2(0, 1.8),
+		center + Vector2(4.2, 4.2),
+	])
+	radar_canvas.draw_colored_polygon(tri, Color(1.0, 1.0, 1.0, 0.98))
 
 
 ## 无黑框全透明样式 + 统一 3px 深色半透明描边与轻投影

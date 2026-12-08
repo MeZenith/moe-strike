@@ -30,6 +30,16 @@ const CROUCH_MULT: float = 0.34
 # 静步移动倍率（约 52%）。
 const WALK_MULT: float = 0.52
 
+# —— CF 身法调参区（亲民静音鬼跳 + 跳蹲二段上箱高跳，绝不破坏常态 CS1.6 急停）——
+# 鬼跳连跳水平移速平滑上限倍率（约 1.22 倍武器基础移速，既爽快又不超音速破坏竞技）
+const GHOST_HOP_MAX_SPEED_MULT: float = 1.22
+# 蹲姿连续跳跃的宽容落地衔接窗口（秒）：落地 0.18s 内补按空格仍可无缝保留速度不掉速
+const GHOST_HOP_GRACE_WINDOW: float = 0.18
+# 落地前提前按空格的跳跃预输入窗口（秒）：落前 0.18s 内按空格一触地自动起跳
+const JUMP_BUFFER_WINDOW: float = 0.18
+# CF 跳蹲贴近高箱触发二段上箱跳时的竖直初速（m/s，稳定跃上 1.30m~1.45m 高箱/小巴车顶）
+const DOUBLE_JUMP_LEDGE_VEL: float = 5.15
+
 # 输入方向接近 0 时直接视为没有输入，避免 normalize() 出现 NaN。
 const WISH_DIR_EPSILON_SQ: float = 0.000001
 # 水平速度低于 10cm/s 时直接归零，避免角色永远在“微微滑动”。
@@ -157,4 +167,48 @@ func _air_accelerate(velocity: Vector3, wish_dir: Vector3, wish_speed: float, de
 	var accel_speed := minf(AIR_ACCEL * capped_wish_speed * delta, add_speed)
 	velocity.x += accel_speed * wish_dir.x
 	velocity.z += accel_speed * wish_dir.z
+	return velocity
+
+
+## 亲民版 CF 静音鬼跳起跳结算（纯算法，不修改常态走跑急停）
+## - 保留落地前 0.18s 宽容窗口内的空中水平动量，防止轻微晚按被地面摩擦刹死
+## - 按连跳段数平滑将速度推至 1.22x 上限，并支持前后左右与经典背跳转向
+func apply_ghost_hop_takeoff(current_vel: Vector3, saved_air_vel: Vector3, wish_dir: Vector3, max_speed: float, chain_count: int) -> Vector3:
+	var base_max: float = maxf(max_speed, 0.1)
+	var cap_speed: float = base_max * GHOST_HOP_MAX_SPEED_MULT
+
+	var cur_h := Vector3(current_vel.x, 0.0, current_vel.z)
+	var saved_h := Vector3(saved_air_vel.x, 0.0, saved_air_vel.z)
+	var horiz := saved_h if saved_h.length_squared() > cur_h.length_squared() else cur_h
+	var horiz_spd: float = horiz.length()
+
+	var flat_wish := Vector3(wish_dir.x, 0.0, wish_dir.z)
+	if flat_wish.length_squared() > WISH_DIR_EPSILON_SQ:
+		var wish_n := flat_wish.normalized()
+		# 第 1 跳顺畅起步(0.96x) -> 第 2 跳提速(1.12x) -> 第 3 跳起稳稳维持 1.22x 鬼跳满速
+		var stage_target: float = base_max * (0.96 if chain_count <= 1 else (1.12 if chain_count == 2 else GHOST_HOP_MAX_SPEED_MULT))
+		var target_spd: float = clampf(maxf(horiz_spd * 1.04, stage_target), 0.0, cap_speed)
+		if horiz_spd < 0.35:
+			horiz = wish_n * target_spd
+		else:
+			# 允许空中/落地瞬间柔顺变向（支持 CF 经典 S 背跳与斜向绕点）
+			var blended_dir := horiz.normalized().lerp(wish_n, 0.42).normalized()
+			horiz = blended_dir * target_spd
+	else:
+		# 无方向键输入时保持惯性并温和限制在上限内
+		if horiz_spd > cap_speed:
+			horiz = horiz.normalized() * cap_speed
+
+	return Vector3(horiz.x, JUMP_VELOCITY, horiz.z)
+
+
+## 鬼跳空中水平速度上限钳制（严格锁在 1.22x，避免空中甩鼠无限超速）
+func clamp_ghost_hop_air_speed(velocity: Vector3, max_speed: float) -> Vector3:
+	var cap_speed: float = maxf(max_speed, 0.1) * GHOST_HOP_MAX_SPEED_MULT
+	var horiz := Vector3(velocity.x, 0.0, velocity.z)
+	var spd: float = horiz.length()
+	if spd > cap_speed and spd > 0.001:
+		horiz = horiz * (cap_speed / spd)
+		velocity.x = horiz.x
+		velocity.z = horiz.z
 	return velocity

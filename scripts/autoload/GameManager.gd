@@ -229,59 +229,81 @@ func _execute_authoritative_fire(shooter_id: int, origin: Vector3, direction: Ve
 	var end_pos: Vector3 = origin + dir * max_dist
 
 	var space_state: PhysicsDirectSpaceState3D = world_root.get_world_3d().direct_space_state
-	var query := PhysicsRayQueryParameters3D.create(origin, end_pos, FIRE_MASK)
-	query.collide_with_areas = true
-	query.collide_with_bodies = true
-	query.exclude = _collect_player_rids(shooter_id)
+	var exclude_rids: Array[RID] = _collect_player_rids(shooter_id)
+	var ray_origin: Vector3 = origin
+	var glass_pierced: int = 0
+	const MAX_GLASS_PIERCE: int = 2
 
-	var result: Dictionary = space_state.intersect_ray(query)
-	if result.is_empty():
-		# 未命中任何物体：只广播弹道轨迹
-		if not is_melee:
-			client_on_shot_fx.rpc(shooter_id, weapon_id, origin, end_pos, -dir, "air")
-		return
+	# 支持子弹穿透最多 2 块可碎玻璃：击碎玻璃后排除其 RID 并从 hit_pos + dir * 0.06 继续向前射线
+	while true:
+		var traveled: float = ray_origin.distance_to(origin)
+		var remaining_dist: float = max_dist - traveled
+		if remaining_dist <= 0.05:
+			if not is_melee:
+				client_on_shot_fx.rpc(shooter_id, weapon_id, origin, end_pos, -dir, "air")
+			return
 
-	var hit_pos: Vector3 = result["position"]
-	var hit_normal: Vector3 = result["normal"]
-	var collider: Object = result["collider"]
+		var query := PhysicsRayQueryParameters3D.create(ray_origin, ray_origin + dir * remaining_dist, FIRE_MASK)
+		query.collide_with_areas = true
+		query.collide_with_bodies = true
+		query.exclude = exclude_rids
 
-	# 优先判断是否命中靶场人形靶受击盒（RangeTargetHitbox）
-	if collider != null and collider.has_method("is_range_hitbox") and bool(collider.is_range_hitbox()):
-		var r_zone: String = String(collider.get("hit_zone")) if collider.get("hit_zone") != null else "chest"
-		var r_dmg := _compute_weapon_damage(weapon, r_zone, is_alt, -999, dir, 0)
-		var r_hs: bool = (r_zone == "head")
-		var r_fx: String = "head" if r_hs else "body"
-		client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, r_fx)
-		client_on_damage_feedback.rpc(shooter_id, -999, int(r_dmg["hp_dmg"]), r_hs, origin)
-		if collider.has_method("apply_range_hit"):
-			collider.apply_range_hit(int(r_dmg["hp_dmg"]), r_zone, hit_pos, weapon_id, shooter_id)
-		return
+		var result: Dictionary = space_state.intersect_ray(query)
+		if result.is_empty():
+			# 未命中任何物体：只广播弹道轨迹
+			if not is_melee:
+				client_on_shot_fx.rpc(shooter_id, weapon_id, origin, end_pos, -dir, "air")
+			return
 
-	# 判断是否命中玩家受击盒 HitboxArea
-	if collider != null and collider.has_method("get_owner_peer_id"):
-		var victim_id: int = int(collider.get_owner_peer_id())
-		var hit_zone: String = String(collider.get("hit_zone")) if collider.get("hit_zone") != null else "chest"
+		var hit_pos: Vector3 = result["position"]
+		var hit_normal: Vector3 = result["normal"]
+		var collider: Object = result["collider"]
 
-		if victim_id != shooter_id and NetworkManager.players.has(victim_id):
-			var victim_info: Dictionary = NetworkManager.players[victim_id]
-			var same_team: bool = int(victim_info.get("team", -1)) == int(shooter_info.get("team", -2))
-			if bool(victim_info.get("alive", false)) and not same_team:
-				var dmg_result := _compute_weapon_damage(weapon, hit_zone, is_alt, victim_id, dir, int(victim_info.get("armor", 0)))
-				var is_headshot: bool = (hit_zone == "head")
-				var fx_tag: String = "head" if is_headshot else "body"
-				client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, fx_tag)
-				_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), weapon_id, WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
-				return
+		# 优先判断是否命中靶场人形靶受击盒（RangeTargetHitbox）
+		if collider != null and collider.has_method("is_range_hitbox") and bool(collider.is_range_hitbox()):
+			var r_zone: String = String(collider.get("hit_zone")) if collider.get("hit_zone") != null else "chest"
+			var r_armor: int = int(collider.call("get_target_armor")) if collider.has_method("get_target_armor") else 0
+			var r_dmg := _compute_weapon_damage(weapon, r_zone, is_alt, -999, dir, r_armor)
+			var r_hs: bool = (r_zone == "head")
+			var r_fx: String = "head" if r_hs else "body"
+			client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, r_fx)
+			client_on_damage_feedback.rpc(shooter_id, -999, int(r_dmg["hp_dmg"]), r_hs, origin)
+			if collider.has_method("apply_range_hit"):
+				collider.apply_range_hit(int(r_dmg["hp_dmg"]), r_zone, hit_pos, weapon_id, shooter_id, int(r_dmg["armor_dmg"]))
+			return
 
-	# 命中可打碎地图玻璃（如星见学园二楼天蓝玻璃）：权威击碎并同步广播全端碎裂特效！
-	if collider != null and collider.has_method("shatter") and collider is Node:
-		var pane_path: String = String(world_root.get_path_to(collider as Node))
-		client_on_shatter_glass.rpc(pane_path, hit_pos, dir)
+		# 判断是否命中玩家受击盒 HitboxArea
+		if collider != null and collider.has_method("get_owner_peer_id"):
+			var victim_id: int = int(collider.get_owner_peer_id())
+			var hit_zone: String = String(collider.get("hit_zone")) if collider.get("hit_zone") != null else "chest"
+
+			if victim_id != shooter_id and NetworkManager.players.has(victim_id):
+				var victim_info: Dictionary = NetworkManager.players[victim_id]
+				var same_team: bool = int(victim_info.get("team", -1)) == int(shooter_info.get("team", -2))
+				if bool(victim_info.get("alive", false)) and not same_team:
+					var dmg_result := _compute_weapon_damage(weapon, hit_zone, is_alt, victim_id, dir, int(victim_info.get("armor", 0)))
+					var is_headshot: bool = (hit_zone == "head")
+					var fx_tag: String = "head" if is_headshot else "body"
+					client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, fx_tag)
+					_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), weapon_id, WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
+					return
+
+		# 命中可打碎地图玻璃（如星见学园二楼天蓝玻璃）：权威击碎并穿透继续命中后方目标！
+		if collider != null and collider.has_method("shatter") and collider is Node:
+			var pane_path: String = String(world_root.get_path_to(collider as Node))
+			client_on_shatter_glass.rpc(pane_path, hit_pos, dir)
+			if collider is CollisionObject3D:
+				exclude_rids.append((collider as CollisionObject3D).get_rid())
+			if not is_melee and glass_pierced < MAX_GLASS_PIERCE:
+				glass_pierced += 1
+				ray_origin = hit_pos + dir * 0.06
+				continue
+			client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, "world")
+			return
+
+		# 命中地图墙面/地面
 		client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, "world")
 		return
-
-	# 命中地图墙面/地面
-	client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, "world")
 
 
 func _compute_weapon_damage(weapon: Dictionary, hit_zone: String, is_alt: bool, victim_id: int, attack_dir: Vector3, victim_armor: int) -> Dictionary:

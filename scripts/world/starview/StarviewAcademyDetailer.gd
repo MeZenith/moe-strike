@@ -64,8 +64,10 @@ func _run(scene_root: Node3D) -> void:
 	_upgrade_campus_clocks(scene_root, root)
 	# 7. 隐藏僵硬直线旧彩旗，架设悬链线随风轻摆校园彩旗
 	_upgrade_catenary_banners(scene_root, root)
+	# 8. 性能优化：关闭全图细小装饰件（彩旗/空调小件/灌木/护栏细杆/壁灯等）的动态阴影投射，大幅削减阴影 Draw Calls
+	_optimize_small_prop_shadows(scene_root)
 
-	print("[StarviewDetailer] 星见学园建筑美术精修、悬链线飘动彩旗与新海诚光影已应用。")
+	print("[StarviewDetailer] 星见学园建筑美术精修、悬链线飘动彩旗、阴影减负与新海诚光影已应用。")
 
 
 # ============================================================================
@@ -605,6 +607,8 @@ func _build_rooftop_railing_segment(parent: Node3D, node_name: String, p0: Vecto
 	mi.name = node_name
 	mi.mesh = st.commit()
 	mi.material_override = _mats["steel_galv"]
+	# 细栏杆/楼梯扶手关闭动态阴影投射，减少无谓 Draw Calls 与阴影锯齿闪烁
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 
 
@@ -742,6 +746,8 @@ func _build_sloped_handrail(parent: Node3D, node_name: String, start_pos: Vector
 	mi.name = node_name
 	mi.mesh = st.commit()
 	mi.material_override = _mats["steel_galv"]
+	# 细栏杆/楼梯扶手关闭动态阴影投射，减少无谓 Draw Calls 与阴影锯齿闪烁
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 
 
@@ -980,8 +986,44 @@ func _build_single_catenary_banner(
 	flags_mi.name = "CatenaryFlags"
 	flags_mi.mesh = flags_st.commit()
 	flags_mi.material_override = flag_mat
-	flags_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	# 飘动彩旗关闭动态阴影投射，避免每帧顶点着色器阴影重绘尖峰
+	flags_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(flags_mi)
+
+
+## 性能防尖峰优化：关闭细小装饰件（彩旗、空调小件、灌木、护栏细杆、排水管、壁灯等）的动态阴影投射
+func _optimize_small_prop_shadows(scene_root: Node3D) -> void:
+	var no_shadow_keywords: PackedStringArray = [
+		"banner", "flag", "catenary", "acunit", "detailac", "bush", "shrub",
+		"fence", "railing", "handrail", "rail_", "downspout", "sconce",
+		"lamp", "vent", "fancross", "fanmask", "wallbrk", "clamp", "elbow",
+		"pipedrop", "pipein", "skylightsub", "notice", "petal",
+	]
+	var disabled_cnt: int = 0
+	for n in scene_root.find_children("*", "GeometryInstance3D", true, false):
+		var gi := n as GeometryInstance3D
+		if gi == null or gi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			continue
+		var path_lower: String = String(scene_root.get_path_to(gi)).to_lower()
+		var matched: bool = false
+		for kw in no_shadow_keywords:
+			if path_lower.contains(kw):
+				matched = true
+				break
+		if not matched and gi is MeshInstance3D:
+			var mi := gi as MeshInstance3D
+			if mi.mesh != null:
+				var aabb: AABB = mi.mesh.get_aabb()
+				var ext: Vector3 = aabb.size * mi.scale.abs()
+				# 极细小纯装饰件（任一维 <= 0.08m 且最大边 < 1.8m）不投射阴影
+				var min_dim: float = minf(ext.x, minf(ext.y, ext.z))
+				var max_dim: float = maxf(ext.x, maxf(ext.y, ext.z))
+				if min_dim <= 0.08 and max_dim < 1.8:
+					matched = true
+		if matched:
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			disabled_cnt += 1
+	print("[StarviewDetailer] 已关闭 %d 个细小装饰件的动态阴影投射。" % disabled_cnt)
 
 
 ## 真实双曲余弦悬链线插值（t ∈ [0, 1]，中点下垂量 = sag）

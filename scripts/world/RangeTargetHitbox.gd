@@ -26,7 +26,14 @@ func is_range_hitbox() -> bool:
 	return true
 
 
-## 转发命中结果给所属 RangeTarget（计算扣血、浮字、击倒与三玖击杀徽章）
-func apply_range_hit(damage: int, zone: String, hit_pos: Vector3, weapon_id: String, attacker_id: int) -> void:
+## 返回所属靶标当前剩余护甲（100AC / 0AC），供 GameManager 走与实战 100% 一致的护甲穿透公式
+func get_target_armor() -> int:
+	if target_owner != null and is_instance_valid(target_owner) and target_owner.has_method("get_current_armor"):
+		return int(target_owner.call("get_current_armor"))
+	return 0
+
+
+## 转发命中结果给所属 RangeTarget（计算扣血、扣甲、浮字、击倒与连杀徽章）
+func apply_range_hit(damage: int, zone: String, hit_pos: Vector3, weapon_id: String, attacker_id: int, armor_dmg: int = 0) -> void:
 	if target_owner != null and is_instance_valid(target_owner) and target_owner.has_method("apply_hit"):
-		target_owner.apply_hit(damage, zone, hit_pos, weapon_id, attacker_id)
+		target_owner.apply_hit(damage, zone, hit_pos, weapon_id, attacker_id, armor_dmg)
