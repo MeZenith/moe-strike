@@ -254,9 +254,10 @@ const WEAPONS := {
 		"has_silencer": false,
 		# 右键重刺（背刺）由 GameManager 单独判定：180 伤害
 		"stab_damage": 180.0,
-		"v_model": MODEL_ROOT + "knife/v_knife.glb",
-		"p_model": MODEL_ROOT + "knife/p_knife.glb",
-		"w_model": MODEL_ROOT + "knife/w_knife.glb",
+		# 原创硬表面战术匕首《星见·樱刃》——第一/三/世界模型全部指向自建资产，彻底脱离 CS1.6 匕首
+		"v_model": CUSTOM_MODEL_ROOT + "knife_sakura.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "knife_sakura.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "knife_sakura.glb",
 		"anims": {
 			"draw": "draw",
 			"idle": "idle",
@@ -545,6 +546,9 @@ func get_weapon_label(id: String) -> String:
 
 ## 获取某把武器的第一人称模型路径（优先走 SkinDB 当前装备的皮肤，缺失时回退 cs16_local）
 func resolve_viewmodel_path(id: String) -> String:
+	# 原创匕首《星见·樱刃》：永远使用自建模型，绝不回退 CS1.6 匕首皮肤
+	if id == "knife":
+		return String(get_weapon(id).get("v_model", CUSTOM_MODEL_ROOT + "knife_sakura.glb"))
 	if SkinDB != null:
 		var skin_path: String = SkinDB.get_equipped_model_path(id)
 		if not skin_path.is_empty():

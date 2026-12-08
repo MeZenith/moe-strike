@@ -31,6 +31,15 @@ const M4_DETACH_SUP_START_FRAME: float = 100.0
 const M4_ATTACH_SUP_START_FRAME: float = 165.0
 const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
 
+## 匕首《星见·樱刃》烘焙动画帧段（与 tools/blender_build_fp_knife.py 的帧规划严格一致，30 FPS）
+const KNIFE_CLIP_FRAMES := {
+	"fp_idle": Vector2i(0, 10),
+	"fp_draw": Vector2i(20, 33),
+	"fp_slash": Vector2i(40, 51),
+	"fp_stab": Vector2i(60, 76),
+	"fp_inspect": Vector2i(90, 138),
+}
+
 ## 微调含烘焙双臂 AWP 第一人称资产的屏幕上下露出比例（整体右移 + 下压，让枪身让出中央对枪视野）
 @export var fp_awp_offset := Vector3(0.032, 0.008, -0.030)
 ## 微调含烘焙双臂 AK-47 / M4A1-S 第一人称资产的屏幕位置偏移（CF 风格右下角紧凑构图：右移下压收紧）
@@ -39,6 +48,8 @@ const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
 @export var fp_m200_offset := Vector3(0.025, -0.022, -0.055)
 ## 基础持枪微倾角（度）：微向外侧偏转 + 微低头，消除枪管歪向准星正中的别扭感，营造 CF / CS2 手感
 @export var fp_base_rot_deg := Vector3(-1.2, -2.2, 0.8)
+## 第一人称匕首《星见·樱刃》整体微调偏移（默认 0：构图与 70° FOV 已在 Blender 内对齐）
+@export var fp_knife_offset := Vector3(0.0, 0.0, 0.0)
 
 ## 仓库原创分件枪模位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
 ##
@@ -212,7 +223,7 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
 		_weapon_pivot.rotation_degrees = fp_base_rot_deg + _recoil_rot_deg
 	elif _is_baked_fp_anim:
-		_base_offset = fp_awp_offset if current_weapon_id == "awp" else fp_rifle_offset
+		_base_offset = fp_knife_offset if current_weapon_id == "knife" else (fp_awp_offset if current_weapon_id == "awp" else fp_rifle_offset)
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
 		_weapon_pivot.rotation_degrees = fp_base_rot_deg + _recoil_rot_deg
 	else:
@@ -323,7 +334,7 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 
 ## 按当前武器与仓库所选角色解析第一人称双臂烘焙资产路径（本地 Mod 皮肤时不强行覆盖）
 func _resolve_baked_fp_anim_path(weapon_id: String) -> String:
-	if weapon_id not in ["awp", "ak47", "m4a1"]:
+	if weapon_id not in ["awp", "ak47", "m4a1", "knife"]:
 		return ""
 	if SkinDB != null:
 		var skin: Dictionary = SkinDB.get_equipped_skin(weapon_id)
@@ -342,6 +353,30 @@ func _resolve_baked_fp_anim_path(weapon_id: String) -> String:
 	return ""
 
 
+## 切分匕首 GLB 的 5 段真手动画（GLTF 按对象拆成 Armature / CharacterMesh 两条轨，先合并再按帧段裁切）
+## 复用 FpBakedAnimHelper 已有的合并与裁切实现，保持与 AWP / 步枪完全一致的采样精度
+func _setup_knife_baked_clips(anim_player: AnimationPlayer) -> void:
+	if anim_player == null:
+		return
+	var anim_names: PackedStringArray = anim_player.get_animation_list()
+	if anim_names.is_empty():
+		return
+	var merged: Animation = FpBakedAnimHelper._merge_source_animations(anim_player, anim_names)
+	if merged == null or merged.get_track_count() == 0:
+		return
+	var lib: AnimationLibrary = anim_player.get_animation_library("")
+	if lib == null:
+		lib = AnimationLibrary.new()
+		anim_player.add_animation_library("", lib)
+	for clip_name in KNIFE_CLIP_FRAMES.keys():
+		var span: Vector2i = KNIFE_CLIP_FRAMES[clip_name]
+		var loop_mode: Animation.LoopMode = Animation.LOOP_LINEAR if clip_name == "fp_idle" else Animation.LOOP_NONE
+		var clip: Animation = FpBakedAnimHelper._slice_animation(merged, span.x, span.y, AWP_FP_FPS, loop_mode)
+		if lib.has_animation(clip_name):
+			lib.remove_animation(clip_name)
+		lib.add_animation(clip_name, clip)
+
+
 ## 挂载原创烘焙第一人称场景（支持 AWP 与 AK-47 / M4A1-S；FP_Camera 1:1 逆变换对齐 + 切分 30 FPS 动画）
 func _equip_baked_fp_scene(baked_scene: PackedScene, weapon_id: String) -> void:
 	_weapon_instance = baked_scene.instantiate()
@@ -356,14 +391,18 @@ func _equip_baked_fp_scene(baked_scene: PackedScene, weapon_id: String) -> void:
 
 	_anim_player = _find_animation_player(_weapon_instance)
 	if _anim_player != null:
-		FpBakedAnimHelper.setup_baked_clips(_anim_player, weapon_id, AWP_FP_FPS)
+		if weapon_id == "knife":
+			# 匕首 GLB 是「待机/拔刀/挥砍/重刺/检视」5 段合并轨，按自身帧表切分
+			_setup_knife_baked_clips(_anim_player)
+		else:
+			FpBakedAnimHelper.setup_baked_clips(_anim_player, weapon_id, AWP_FP_FPS)
 		if not _anim_player.animation_finished.is_connected(_on_anim_finished):
 			_anim_player.animation_finished.connect(_on_anim_finished)
 
 	_is_custom_model = true
 	_is_procedural = false
 	_is_baked_fp_anim = true
-	var offset: Vector3 = fp_awp_offset if weapon_id == "awp" else fp_rifle_offset
+	var offset: Vector3 = fp_knife_offset if weapon_id == "knife" else (fp_awp_offset if weapon_id == "awp" else fp_rifle_offset)
 	_base_offset = offset
 	var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get(weapon_id, {})
 	var muzzle_key: String = "muzzle_silenced" if (weapon_id == "m4a1" and is_silenced and cfg.has("muzzle_silenced")) else "muzzle"
@@ -425,7 +464,11 @@ func play_draw() -> void:
 	_play_foley_sound(w.get("sounds", {}).get("deploy", ""))
 
 	if _is_baked_fp_anim:
-		_play_baked_clip("fp_idle")
+		# 匕首：翻腕拔刀入场（fp_draw），其余烘焙武器进入定格待机
+		if current_weapon_id == "knife" and _anim_player != null and _anim_player.has_animation("fp_draw"):
+			_play_baked_clip("fp_draw")
+		else:
+			_play_baked_clip("fp_idle")
 	elif _is_procedural:
 		_proc_pos = Vector3(0.0, -0.18, 0.08)
 		_proc_rot_deg = Vector3(-26.0, 0.0, 12.0)
@@ -454,7 +497,10 @@ func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
 	var sounds: Dictionary = w.get("sounds", {})
 
 	if current_weapon_id == "knife":
-		if not _is_procedural:
+		if _is_baked_fp_anim and _anim_player != null:
+			# 三姐妹真手动画：左键快速斜向挥砍 / 右键蓄力重刺
+			_play_baked_clip("fp_stab" if is_alt else "fp_slash")
+		elif not _is_procedural:
 			_play_anim(String(anims.get("stab", "stab")) if is_alt else _pick_str(anims.get("slash", ["slash1"])))
 		_play_fire_sound(sounds.get("stab", []) if is_alt else sounds.get("fire", []))
 		_recoil_offset = Vector3(-0.03, -0.02, -0.09)
@@ -564,7 +610,12 @@ func play_inspect() -> void:
 	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
 		_m200_driver.play_inspect()
 		return
-	if _is_baked_fp_anim or _weapon_instance == null or _is_inspecting:
+	if _is_baked_fp_anim:
+		# 匕首：1.6s 转腕翻面展示刀身天蓝血槽与樱粉指环
+		if current_weapon_id == "knife" and _anim_player != null and _anim_player.has_animation("fp_inspect"):
+			_play_baked_clip("fp_inspect")
+		return
+	if _weapon_instance == null or _is_inspecting:
 		return
 	_stop_procedural_tweens()
 	_is_inspecting = true
@@ -756,6 +807,9 @@ func _play_baked_clip(clip_name: String) -> void:
 	_triggered_cues.clear()
 	_anim_player.stop()
 	_anim_player.play(clip_name)
+	if clip_name == "fp_idle" and current_weapon_id == "knife":
+		# 匕首待机是循环呼吸动作，保持播放（不像步枪那样定格第 0 帧）
+		return
 	if clip_name == "fp_idle":
 		# 待机精准定格在第 0 帧，严禁循环播放带贝塞尔微颤或越界帧
 		_anim_player.seek(0.0, true)
@@ -871,6 +925,10 @@ func _eject_awp_brass_casing() -> void:
 func _on_anim_finished(anim_name: StringName) -> void:
 	if _is_baked_fp_anim:
 		var done_name: String = String(anim_name)
+		# 匕首单次动作播完自动平滑回待机（挥砍 / 重刺 / 拔刀 / 检视）
+		if done_name in ["fp_slash", "fp_stab", "fp_draw", "fp_inspect"]:
+			_play_baked_clip("fp_idle")
+			return
 		if done_name in ["fp_bolt", "fp_reload", "fp_detach_suppressor", "fp_attach_suppressor"]:
 			# 补检当段尾帧事件（防极端卡帧跳过最后一格）
 			var end_f: float = 90.0
