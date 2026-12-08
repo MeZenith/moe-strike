@@ -15,9 +15,9 @@ const SETTINGS_PATH: String = "user://settings.cfg"
 const BASE_MOUSE_RAD: float = 0.0022   # 灵敏度 = 1.0 时每像素对应的弧度
 
 # === 混音总线基线（对应 default_bus_layout.tres，音量设置在此基础上再整体缩放）===
-const BUS_SFX_BASE_DB: float = -5.0    # 枪声/换弹/脚步总线基线：压低 5 dB，连续开火不吵
-const BUS_HIT_BASE_DB: float = 4.0     # 命中确认与 V4 破冰击杀音总线基线：抬高 4 dB，脆响炸耳
-const BUS_UI_BASE_DB: float = 0.0      # 界面提示音总线基线：与主音量一致
+const BUS_SFX_BASE_DB: float = 0.0     # 枪声/换弹/脚步总线基线：0.0 dB，确保本地枪声与脚步清晰扎实
+const BUS_HIT_BASE_DB: float = -4.0    # 命中确认与 V4 破冰击杀音总线基线：压低至 -4.0 dB，清脆点缀绝不炸耳
+const BUS_UI_BASE_DB: float = -12.0    # 极简界面微哒轻音总线基线：-12.0 dB，轻柔克制绝不突兀
 
 const CROSSHAIR_COLORS: Array[Dictionary] = [
 	{"name": "经典亮绿", "color": Color(0.18, 1.0, 0.38, 0.98)},
@@ -229,7 +229,7 @@ func apply_video_and_audio() -> void:
 		AudioServer.set_bus_volume_db(master_idx, linear_to_db(maxf(master_volume, 0.001)))
 
 	# 2. 分层混音总线：音量设置统一写进总线，避免每个播放器重复叠加衰减
-	#    SFX 基线 -5 dB（枪声/换弹/脚步）、HitFeedback 基线 +4 dB（命中与破冰击杀音）、UI 基线 0 dB
+	#    SFX 基线 0.0 dB（枪声/换弹/脚步）、HitFeedback 基线 -4.0 dB（命中与破冰击杀音）、UI 基线 -12.0 dB（极简轻音）
 	_apply_bus_volume("SFX", sfx_volume, BUS_SFX_BASE_DB)
 	_apply_bus_volume("HitFeedback", hit_volume, BUS_HIT_BASE_DB)
 	_apply_bus_volume("UI", ui_volume, BUS_UI_BASE_DB)
@@ -381,10 +381,10 @@ func _init_ui_sfx_pool() -> void:
 		_ui_sfx_pool.append(p)
 
 
-## 播放一条暗夜战术 UI 交互音效（严格走 UI 混音总线）
-## key 可选: "hover" | "click" | "tab_switch" | "equip_confirm" | "select" | "back"
-func play_ui_sound(key: String, pitch_jitter: float = 0.03) -> void:
-	if DisplayServer.get_name() == "headless":
+## 播放一条极简低通「微哒」UI 交互轻音（严格走 UI -12 dB 混音总线）
+## 注意：已彻底禁用 hover 悬停音，仅用于主按钮点击 / 切换页签 / 装备武器角色
+func play_ui_sound(key: String, pitch_jitter: float = 0.02) -> void:
+	if DisplayServer.get_name() == "headless" or key == "hover":
 		return
 	if _ui_sfx_pool.is_empty():
 		_init_ui_sfx_pool()
@@ -397,52 +397,35 @@ func play_ui_sound(key: String, pitch_jitter: float = 0.03) -> void:
 	var p: AudioStreamPlayer = _ui_sfx_pool[_ui_sfx_cursor % _ui_sfx_pool.size()]
 	_ui_sfx_cursor += 1
 	assign_bus(p, "UI")
-	var base_db: float = -4.5
+	var base_db: float = -2.5
 	match key:
-		"hover":
-			base_db = -11.5   # 悬停微触音保持轻柔克制，快速扫过不吵耳
 		"equip_confirm":
-			base_db = -2.5
-		"select":
-			base_db = -7.0
+			base_db = -1.5
 		"tab_switch":
-			base_db = -5.0
+			base_db = -3.0
+		"select":
+			base_db = -3.5
 		"back":
-			base_db = -5.5
+			base_db = -3.5
 	p.volume_db = base_db
 	p.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter) if pitch_jitter > 0.0 else 1.0
 	p.stream = stream
 	p.play()
 
 
-## 为任意按钮一键绑定悬停与点击 UI 音效（防重复绑定）
-func bind_button_sfx(btn: BaseButton, click_key: String = "click", play_hover: bool = true) -> void:
+## 为主要操作按钮绑定极简点击轻音（彻底取消悬停音，防重复绑定）
+func bind_button_sfx(btn: BaseButton, click_key: String = "click", _play_hover: bool = false) -> void:
 	if btn == null or not is_instance_valid(btn):
 		return
 	if btn.has_meta("_ui_sfx_bound"):
 		return
 	btn.set_meta("_ui_sfx_bound", true)
-	if play_hover:
-		btn.mouse_entered.connect(func() -> void:
-			if not btn.disabled:
-				play_ui_sound("hover", 0.04)
-		)
 	btn.pressed.connect(func() -> void:
-		play_ui_sound(click_key, 0.025)
+		play_ui_sound(click_key, 0.02)
 	)
 
 
-## 为滑块绑定节流刻度音效（拖动时每 90ms 最多轻响一次，细腻不吵耳）
-func bind_slider_sfx(slider: Slider) -> void:
-	if slider == null or not is_instance_valid(slider):
-		return
-	if slider.has_meta("_ui_sfx_bound"):
-		return
-	slider.set_meta("_ui_sfx_bound", true)
-	slider.value_changed.connect(func(_v: float) -> void:
-		var now_ms: int = Time.get_ticks_msec()
-		if now_ms - _ui_slider_last_ms >= 90:
-			_ui_slider_last_ms = now_ms
-			play_ui_sound("select", 0.05)
-	)
+## 滑块拖动已静音（保留空签名兼容旧调用，彻底杜绝拖动连珠炮噪音）
+func bind_slider_sfx(_slider: Slider) -> void:
+	pass
 

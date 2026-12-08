@@ -8,7 +8,7 @@
 - **单位与坐标**：米制（1.0 = 1m，Y 向上，前向 `-Z`）；角色标准身高 `1.80m`，胶囊体站立高 `1.80m`（眼高 `1.62m`），下蹲高 `1.18m`（眼高 `1.06m`），半径 `0.36m`。
 - **注释语言**：关键算法、网络同步、物理公式与配置项一律使用**通俗中文注释**。
 - **版权与 Steam 合规隔离**：`assets/cs16_local/` 与 `assets/mods_local/` 已写入 `.gitignore`，严禁提交原版 CS1.6 提取素材及本地二创 Mod；主线仓库保持 100% 原创/CC0 资产。代码内引用本地资源时需优雅降级（文件缺失时不崩）。
-- **音频混音总线（`default_bus_layout.tres`）**：`Master` 下拆出 `SFX`（枪声/换弹/脚步，压低 ~5 dB）、`HitFeedback`（命中提示与 V4 破冰击杀/爆头音效，抬高 +4 dB）与 `UI` 独立总线。
+- **音频混音总线（`default_bus_layout.tres`）**：`Master` 下拆出 `SFX`（基线 `0.0 dB`，本地开火主角 `+1.0~+3.5 dB`、本地脚步 `-3.5 dB`、敌方 3D 脚步 `+0.5 dB / unit_size 6.5`、远端 BOT 枪声 `-9.0 dB`、墙面弹点 `-14.0 dB`）、`HitFeedback`（基线 `-4.0 dB`，25~35ms 高频战术短嗒 `-6.0 dB`、破盔叮铛 `-3.0 dB`、V4 破冰击杀 `0.0 dB` 清脆点缀不炸耳）与 `UI`（基线 `-12.0 dB`，`<35ms` 低通柔化极简微哒轻音，仅点击主按钮/切页/装备触发，无悬停与滑块噪音）。
 - **无头模式**：`--server` 或 `DisplayServer.get_name() == "headless"` 自动跳过 HUD/大厅/VRM/Shader 视觉渲染，仅跑 ENet 服务端 + 物理地图碰撞 + Hitbox 判定。
 
 ## 2. 物理碰撞层（Collision Layers）
@@ -35,7 +35,7 @@ res://
 │   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
 │   │   └── kill_icons/miku_ak/         # 早期 10 张 Flood Fill 透明三玖连杀/爆头徽章 (备用)
 │   ├── audio/
-│   │   ├── original/                   # 85 条 100% CC0 44.1kHz/-1.5dBFS/0ms 延迟现代音频（weapons/{ak47,m4a1,awp,knife,shells,_shared}, footsteps/{concrete,wood,grass,jump}, impacts/{glass,metal,wood,concrete,body,headshot}, ui/，总计 ~2MB）
+│   │   ├── original/                   # 85 条 100% CC0 44.1kHz/-1.5dBFS/0ms 延迟现代音频（含 25~35ms 高频战术短嗒身体命中、清脆破盔叮铛爆头与 <35ms 低通柔化极简 UI 微哒轻音，总计 ~1.84MB）
 │   │   ├── kill_sfx/v4/                # 10 条全 CC0 48kHz 破冰击杀/爆头音效 (kill_1..5, headshot_1..5)
 │   │   └── kill_sfx/ice/               # 早期冰晶击杀音效 (备用)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）

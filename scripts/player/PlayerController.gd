@@ -401,7 +401,8 @@ func _process_bot_server(delta: float) -> void:
 	velocity = _movement.step(velocity, wish_dir, max_spd, is_on_floor(), jump_pressed, _is_crouching, false, delta)
 	move_and_slide()
 
-	# 房主端直接驱动本地看到的 BOT 美少女动画，同时 20Hz 同步给其余联机客户端
+	# 房主端直接驱动本地看到的 BOT 美少女动画与 3D 敌方脚步声，同时 20Hz 同步给其余联机客户端
+	_step_remote_footstep(velocity, is_on_floor(), _is_crouching, delta)
 	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, firing)
 	_sync_accum += delta
 	if _sync_accum >= SYNC_INTERVAL and multiplayer.multiplayer_peer != null:
@@ -553,7 +554,21 @@ func _process_remote_player(delta: float) -> void:
 	head_pivot.rotation.x = lerpf(head_pivot.rotation.x, _net_target_pitch, minf(1.0, delta * 16.0))
 	_is_crouching = _net_crouching
 	_update_crouch_geometry(delta)
+	_step_remote_footstep(_net_vel, _net_on_floor, _net_crouching, delta)
 	_update_vrm_anim(_net_vel, _net_on_floor, _net_crouching, false)
+
+
+## 远端玩家 / BOT 的 3D 脚步声触发（蹲走或低速静步 <= 2.45m/s 保持 100% 静音；奔跑时 18~22m 内清晰听声辨位）
+func _step_remote_footstep(vel: Vector3, on_floor: bool, crouching: bool, delta: float) -> void:
+	if NetworkManager.is_headless_mode() or not is_alive or not on_floor or crouching:
+		return
+	var horiz_speed: float = Vector2(vel.x, vel.z).length()
+	if horiz_speed <= 2.45:
+		return
+	_step_distance += horiz_speed * delta
+	if _step_distance >= 2.15:
+		_step_distance = 0.0
+		_play_player_sound(_detect_floor_footstep_key())
 
 
 func _update_crouch_geometry(delta: float) -> void:
@@ -1035,23 +1050,37 @@ func _play_player_sound(key: String) -> void:
 	if s == null:
 		return
 
-	# 命中 / 爆头确认音：走独立的 2D 播放器（HitFeedback 总线），彻底与 3D 脚步音分离
+	# 命中 / 爆头确认音：走独立的 2D 播放器（HitFeedback -4.0 dB 总线），干净利落不突兀
+	# - body_hit: 25~35ms 高频战术短「嗒」，基础 -6.0 dB，紧贴枪声尾巴
+	# - headshot: 高音调金属破盔「叮/铛」脆响，基础 -3.0 dB，微抬音高增强破盔辨识度
 	var is_hit_snd := (key == "headshot" or key == "body_hit")
 	if is_hit_snd and _hit_audio != null:
-		var base_db: float = -1.0 if key == "headshot" else -3.0
+		var base_db: float = -3.0 if key == "headshot" else -6.0
 		if SettingsManager != null:
 			base_db = SettingsManager.get_hit_db(base_db)
 		_hit_audio.stream = s
+		_hit_audio.pitch_scale = randf_range(1.04, 1.12) if key == "headshot" else randf_range(0.97, 1.04)
 		_hit_audio.volume_db = base_db
 		_hit_audio.play()
 		return
 
-	# 其余 3D 音效（多材质脚步 / 跳跃 / 痛苦 / 死亡）走脚部播放器（SFX 总线），附轻微音高变化防机械重复
+	# 其余 3D 音效（多材质脚步 / 跳跃 / 痛苦 / 死亡）走脚部播放器（SFX 0.0 dB 总线）
+	# - 本地玩家脚步：-3.5 dB（清晰舒适不吵耳）
+	# - 敌方 / 远端 3D 脚步：+0.5 dB + unit_size=6.5 + max_distance=24m（18~22m 内清晰听声辨位预瞄）
 	if footstep_audio == null:
 		return
 	footstep_audio.stream = s
 	footstep_audio.pitch_scale = randf_range(0.94, 1.06)
-	var step_db: float = -6.0 if key.begins_with("footstep_") else -4.0
+	var step_db: float = -4.5
+	if key.begins_with("footstep_"):
+		if is_local_player():
+			step_db = -3.5
+			footstep_audio.unit_size = 6.5
+			footstep_audio.max_distance = 24.0
+		else:
+			step_db = 0.5
+			footstep_audio.unit_size = 6.5
+			footstep_audio.max_distance = 24.0
 	footstep_audio.volume_db = SettingsManager.get_sfx_db(step_db) if SettingsManager != null else step_db
 	footstep_audio.play()
 

@@ -217,11 +217,11 @@ func _connect_signals() -> void:
 	_bind_lobby_ui_sfx()
 
 
-## 为大厅导航、仓库页签、分类按钮及操作按钮统一绑定轻柔清脆的 UI 音效
+## 仅在真正【点击主按钮 / 切换页签 / 装备武器角色】时播放极简低通「微哒」轻音（无悬停噪音，走 UI -12 dB 总线）
 func _bind_lobby_ui_sfx() -> void:
 	if SettingsManager == null:
 		return
-	# 顶部导航与主功能按钮
+	# 顶部主导航与核心操作主按钮
 	SettingsManager.bind_button_sfx(btn_nav_lobby, "tab_switch")
 	SettingsManager.bind_button_sfx(btn_nav_armory, "tab_switch")
 	SettingsManager.bind_button_sfx(btn_nav_range, "equip_confirm")
@@ -230,25 +230,17 @@ func _bind_lobby_ui_sfx() -> void:
 	SettingsManager.bind_button_sfx(btn_nav_play, "click")
 	SettingsManager.bind_button_sfx(btn_nav_join, "click")
 	SettingsManager.bind_button_sfx(btn_close_warehouse, "back")
-	SettingsManager.bind_button_sfx(btn_profile_team, "select")
 
-	# 个人仓库大标签页 & 6 大武器子分类
+	# 个人仓库大标签页 & 6 大武器子分类切换
 	SettingsManager.bind_button_sfx(btn_tab_weapons, "tab_switch")
 	SettingsManager.bind_button_sfx(btn_tab_characters, "tab_switch")
 	for cat_btn in [btn_cat_rifle, btn_cat_sniper, btn_cat_smg, btn_cat_shotgun, btn_cat_pistol, btn_cat_melee]:
 		SettingsManager.bind_button_sfx(cat_btn, "tab_switch")
 
-	# 建房 / 加入抽屉操作按钮
-	for team_btn in [btn_host_blue, btn_host_red, btn_join_blue, btn_join_red]:
-		SettingsManager.bind_button_sfx(team_btn, "select")
+	# 开战 / 加入核心确认主按钮
 	SettingsManager.bind_button_sfx(btn_start_host, "equip_confirm")
 	SettingsManager.bind_button_sfx(btn_start_dedi, "click")
 	SettingsManager.bind_button_sfx(btn_do_join, "equip_confirm")
-	for opt in [host_size_opt, host_bot_diff_opt]:
-		if opt != null:
-			SettingsManager.bind_button_sfx(opt, "click")
-			opt.item_selected.connect(func(_i: int) -> void: SettingsManager.play_ui_sound("select"))
-	SettingsManager.bind_button_sfx(host_bot_chk, "select")
 
 
 ## 允许玩家在 3D 背景空白处按住鼠标左键拖动，360° 自由旋转天台上的持枪美少女

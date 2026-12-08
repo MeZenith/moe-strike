@@ -841,12 +841,17 @@ func _play_anim(anim_name: String) -> void:
 func _play_fire_sound(paths: Array) -> void:
 	var s := WeaponDB.safe_load_audio_variant(paths)
 	if s != null and _audio_fire != null:
-		# AWP 重狙略抬高 2 dB 增强震撼感，M4 消音略克制保持隐蔽顺耳；随机音高消除连发机械复读感
-		var base_db: float = -6.0
+		# 本地开火响度永远是全场主角（配合 SFX 0.0 dB 总线，扎实有力且远高于远端 BOT 枪声）：
+		# AWP = +3.5 dB / AK-47 = +1.5 dB / M4 非消音 = +1.0 dB / M4 消音 = -1.5 dB / 匕首 = -2.0 dB
+		var base_db: float = 1.5
 		if current_weapon_id == "awp":
-			base_db = -4.0
-		elif current_weapon_id == "m4a1" and is_silenced:
-			base_db = -7.5
+			base_db = 3.5
+		elif current_weapon_id == "ak47":
+			base_db = 1.5
+		elif current_weapon_id == "m4a1":
+			base_db = -1.5 if is_silenced else 1.0
+		elif current_weapon_id == "knife":
+			base_db = -2.0
 		if SettingsManager != null:
 			_audio_fire.volume_db = SettingsManager.get_sfx_db(base_db)
 		else:
@@ -870,9 +875,9 @@ func _play_foley_sound(sound_ref: Variant, pitch_scale: float = 1.0, db_offset: 
 	var player: AudioStreamPlayer = _audio_foley_pool[_foley_cursor % _audio_foley_pool.size()]
 	_foley_cursor += 1
 	if SettingsManager != null:
-		player.volume_db = SettingsManager.get_sfx_db(-6.5 + db_offset)   # 多通道轮询不互砍
+		player.volume_db = SettingsManager.get_sfx_db(-5.0 + db_offset)   # 清晰干脆的机械质感，不盖过主枪声
 	else:
-		player.volume_db = -6.5 + db_offset
+		player.volume_db = -5.0 + db_offset
 	var jitter: float = randf_range(0.98, 1.02)
 	player.pitch_scale = clampf(pitch_scale * jitter, 0.5, 2.0)
 	player.stream = s

@@ -74,5 +74,5 @@ hit_zone = "limb"
 shape = SubResource("Box_limb")
 
 [node name="FootstepAudio" type="AudioStreamPlayer3D" parent="." unique_id=278993790]
-unit_size = 5.0
-max_distance = 28.0
+unit_size = 6.5
+max_distance = 24.0

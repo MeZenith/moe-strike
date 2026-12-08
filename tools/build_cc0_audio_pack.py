@@ -164,6 +164,23 @@ def highpass(y: np.ndarray, cutoff_hz: float = 28.0, order: int = 2) -> np.ndarr
     return signal.sosfilt(sos, y)
 
 
+def lowpass(y: np.ndarray, cutoff_hz: float = 2600.0, order: int = 2) -> np.ndarray:
+    """柔和低通滤波（去除刺耳高频毛刺，打造瓦罗兰特级极简温润 UI 微哒声）"""
+    if len(y) < 32:
+        return y
+    sos = signal.butter(order, cutoff_hz / (TARGET_SR * 0.5), btype="lowpass", output="sos")
+    return signal.sosfilt(sos, y)
+
+
+def shape_snappy_envelope(y: np.ndarray, dur_s: float, decay_pow: float = 1.8) -> np.ndarray:
+    """将短促瞬态音精准收口到指定毫秒数，带自然指数衰减无拖泥带水"""
+    n = max(64, int(round(dur_s * TARGET_SR)))
+    out = y[:n].copy() if len(y) >= n else np.pad(y, (0, n - len(y)))
+    t = np.linspace(0.0, 1.0, len(out))
+    env = (1.0 - t) ** decay_pow
+    return out * env
+
+
 def low_shelf_boost(y: np.ndarray, freq_hz: float = 120.0, gain_db: float = 3.0) -> np.ndarray:
     """温和低频增益（给 AWP 重狙和 AK 步枪补充饱满胸腔冲击力）"""
     if len(y) < 32 or abs(gain_db) < 0.05:
@@ -508,7 +525,7 @@ def build_all() -> list[ClipReport]:
     add("footsteps/jump_2.wav", lambda: load_mono_f32(PK / "Impact Sounds" / "impactSoft_heavy_001.ogg"), max_dur_s=0.24)
 
     # ==========================================================================
-    # G. 多材质命中音效（玻璃 / 金属 / 木箱 / 混凝土 + 受击/爆头提示）
+    # G. 多材质命中音效（玻璃/金属/木箱/混凝土 + 25~35ms 战术短嗒身体命中 + 金属破盔爆头叮铛）
     # ==========================================================================
     for i in range(3):
         idx = i
@@ -516,22 +533,65 @@ def build_all() -> list[ClipReport]:
         add(f"impacts/metal_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactMetal_medium_00{k}.ogg"), max_dur_s=0.38)
         add(f"impacts/wood_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactWood_heavy_00{k}.ogg"), max_dur_s=0.35)
         add(f"impacts/concrete_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactMining_00{k}.ogg"), max_dur_s=0.35)
-        add(f"impacts/body_hit_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactPunch_medium_00{k}.ogg"), max_dur_s=0.26)
+
+    # 废弃沉闷木板感：改用 28~33ms 极短促高频战术短「嗒」反馈（紧贴枪声、干净利落）
+    body_hit_specs = [
+        ("Interface Sounds/tick_001.ogg", 1.08, 0.028),
+        ("Interface Sounds/tick_002.ogg", 1.00, 0.031),
+        ("Interface Sounds/tick_004.ogg", 1.15, 0.033),
+    ]
+    for i, (src_rel, p_ratio, target_dur) in enumerate(body_hit_specs):
+        def _make_body_hit(srel: str = src_rel, pr: float = p_ratio, td: float = target_dur) -> np.ndarray:
+            y = load_mono_f32(PK / srel)
+            y = trim_silence_zero_latency(y, lead_db=-26.0, pre_roll_ms=0.5)
+            y = pitch_resample(y, pr)
+            y = highpass(y, 1550.0, order=2)
+            y = presence_boost(y, 2600.0, 6200.0, 4.5)
+            return shape_snappy_envelope(y, td, decay_pow=1.7)
+        add(f"impacts/body_hit_{i + 1}.wav", _make_body_hit, lead_db=-28.0, fade_in_ms=0.3, fade_out_ms=6.0, max_dur_s=0.035, hp_hz=1200.0)
+
+    # 命中头部未击杀（如 M4 破甲头）：高音调清脆金属破盔「叮/铛」脆响
+    hs_specs = [
+        ("Impact Sounds/impactMetal_light_000.ogg", 1.22, 0.02, 0.18),
+        ("Impact Sounds/impactMetal_light_001.ogg", 1.28, 0.38, 0.56),
+    ]
+    for i, (metal_rel, p_ratio, d0, d1) in enumerate(hs_specs):
+        def _make_hs_dink(mrel: str = metal_rel, pr: float = p_ratio, t0: float = d0, t1: float = d1) -> np.ndarray:
+            base = trim_silence_zero_latency(load_mono_f32(PK / mrel), lead_db=-28.0, pre_roll_ms=0.5)
+            ring = trim_silence_zero_latency(slice_time(load_mono_f32(PF / "20 foley-bullet-drop-ecu.wav"), t0, t1), lead_db=-28.0, pre_roll_ms=0.5)
+            mix = mix_layers(pitch_resample(base, pr), pitch_resample(ring, pr * 1.06), 0.58, 0.0)
+            mix = highpass(mix, 950.0, order=2)
+            mix = presence_boost(mix, 2800.0, 7400.0, 5.2)
+            return soft_clip(mix, 1.12)
+        add(f"impacts/headshot_hit_{i + 1}.wav", _make_hs_dink, fade_in_ms=0.4, fade_out_ms=28.0, max_dur_s=0.19, hp_hz=850.0)
+
     for i in range(2):
         idx = i
-        add(f"impacts/headshot_hit_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactPlate_light_00{k}.ogg"), max_dur_s=0.30)
         add(f"impacts/pain_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactSoft_heavy_00{k + 2}.ogg"), max_dur_s=0.28)
         add(f"impacts/death_{idx + 1}.wav", lambda k=idx: load_mono_f32(PK / "Impact Sounds" / f"impactPunch_heavy_00{k + 2}.ogg"), max_dur_s=0.34)
 
     # ==========================================================================
-    # H. 暗夜战术 UI 音效（悬停 / 点击 / 切页 / 装备确认 / 选项 / 返回）
+    # H. 极简高级现代 UI 交互轻音（< 35ms，低通柔化「微哒」机械轻触，瓦罗兰特级克制质感）
     # ==========================================================================
-    add("ui/hover.wav", lambda: load_mono_f32(PK / "Interface Sounds" / "tick_004.ogg"), max_dur_s=0.14)
-    add("ui/click.wav", lambda: load_mono_f32(PK / "UI Audio" / "click2.ogg"), max_dur_s=0.18)
-    add("ui/tab_switch.wav", lambda: load_mono_f32(PK / "Interface Sounds" / "switch_002.ogg"), max_dur_s=0.22)
-    add("ui/equip_confirm.wav", lambda: load_mono_f32(PK / "Interface Sounds" / "confirmation_002.ogg"), max_dur_s=0.45)
-    add("ui/select.wav", lambda: load_mono_f32(PK / "Interface Sounds" / "select_004.ogg"), max_dur_s=0.24)
-    add("ui/back.wav", lambda: load_mono_f32(PK / "Interface Sounds" / "back_002.ogg"), max_dur_s=0.22)
+    def _make_minimal_ui(src_rel: str, lp_hz: float, p_ratio: float, dur_s: float, double_tap_ms: float = 0.0) -> np.ndarray:
+        y = trim_silence_zero_latency(load_mono_f32(PK / src_rel), lead_db=-26.0, pre_roll_ms=0.4)
+        y = pitch_resample(y, p_ratio)
+        y = highpass(y, 180.0, order=2)
+        y = lowpass(y, lp_hz, order=2)
+        y = shape_snappy_envelope(y, dur_s, decay_pow=1.9)
+        if double_tap_ms > 0.0:
+            # 装备确认音：极短促柔和双微哒（总长严格控制在 ~33ms 内，精致克制不拖尾）
+            tap2 = shape_snappy_envelope(pitch_resample(y, 1.18), max(0.016, dur_s - double_tap_ms * 0.001), decay_pow=2.0)
+            y = mix_layers(y, tap2, 0.55, double_tap_ms)
+            y = shape_snappy_envelope(y, 0.033, decay_pow=1.5)
+        return y
+
+    add("ui/hover.wav", lambda: _make_minimal_ui("Interface Sounds/tick_001.ogg", 2100.0, 1.00, 0.022), lead_db=-28.0, fade_in_ms=0.4, fade_out_ms=6.0, max_dur_s=0.025)
+    add("ui/click.wav", lambda: _make_minimal_ui("Interface Sounds/tick_002.ogg", 2400.0, 0.96, 0.026), lead_db=-28.0, fade_in_ms=0.4, fade_out_ms=7.0, max_dur_s=0.028)
+    add("ui/tab_switch.wav", lambda: _make_minimal_ui("Interface Sounds/tick_001.ogg", 2650.0, 1.08, 0.024), lead_db=-28.0, fade_in_ms=0.4, fade_out_ms=7.0, max_dur_s=0.026)
+    add("ui/equip_confirm.wav", lambda: _make_minimal_ui("Interface Sounds/tick_002.ogg", 2750.0, 1.06, 0.022, double_tap_ms=13.0), lead_db=-28.0, fade_in_ms=0.4, fade_out_ms=7.0, max_dur_s=0.034)
+    add("ui/select.wav", lambda: _make_minimal_ui("Interface Sounds/tick_002.ogg", 2200.0, 0.92, 0.024), lead_db=-28.0, fade_in_ms=0.4, fade_out_ms=6.0, max_dur_s=0.026)
+    add("ui/back.wav", lambda: _make_minimal_ui("Interface Sounds/tick_002.ogg", 1950.0, 0.84, 0.026), lead_db=-28.0, fade_in_ms=0.4, fade_out_ms=7.0, max_dur_s=0.028)
 
     return reports
 
@@ -553,7 +613,7 @@ def main() -> int:
     print("-" * 82)
     for r in reports:
         print(f"{r.rel_path:<38} {r.dur_s:8.3f} {r.lead_silence_ms:10.2f} {r.peak_dbfs:11.2f} {r.size_kb:9.1f}")
-        if r.dur_s < 0.03 or r.dur_s > 1.50:
+        if r.dur_s < 0.018 or r.dur_s > 1.50:
             errors.append(f"{r.rel_path}: 时长异常 ({r.dur_s:.3f}s)")
         if r.lead_silence_ms > 12.0:
             errors.append(f"{r.rel_path}: 开头静音过长 ({r.lead_silence_ms:.2f}ms)")

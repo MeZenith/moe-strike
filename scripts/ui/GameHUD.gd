@@ -123,7 +123,7 @@ func _ready() -> void:
 	# 专属击杀/爆头冰晶音效播放器（2D 立体声直出，不受 3D 距离衰减）
 	_kill_sfx_player = AudioStreamPlayer.new()
 	_kill_sfx_player.name = "KillStreakSfxPlayer"
-	_kill_sfx_player.volume_db = 1.0   # 基础 +1.0 dB（再叠加 HitFeedback 总线 +4 dB，V4 破冰脆响炸耳！）
+	_kill_sfx_player.volume_db = 0.0   # 基础 0.0 dB（叠加 HitFeedback 总线 -4.0 dB = -4.0 dB，清脆点缀绝不炸耳）
 	if SettingsManager != null:
 		SettingsManager.assign_bus(_kill_sfx_player, "HitFeedback")
 	add_child(_kill_sfx_player)
@@ -549,7 +549,7 @@ func show_kill_badge(weapon_id: String, streak: int, is_headshot: bool, fallback
 		var sfx: AudioStream = SkinDB.get_kill_sound_stream(weapon_id, streak, is_headshot)
 		if sfx != null:
 			_kill_sfx_player.stream = sfx
-			_kill_sfx_player.volume_db = SettingsManager.get_hit_db(1.0) if SettingsManager != null else 1.0
+			_kill_sfx_player.volume_db = SettingsManager.get_hit_db(0.0) if SettingsManager != null else 0.0
 			_kill_sfx_player.play()
 
 	var tex: Texture2D = SkinDB.get_kill_icon_texture(weapon_id, streak, is_headshot) if SkinDB != null else null

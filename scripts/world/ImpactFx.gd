@@ -426,23 +426,23 @@ func _init_pools() -> void:
 		add_child(gp)
 		_ice_shard_gpu_pool.append(gp)
 
-	# 8. 远端 3D 枪声音效池（统一挂在 SFX 总线，按武器类型在播放时动态调整最大听距与衰减）
+	# 8. 远端 3D 枪声音效池（基础 -9.0 dB 作为清晰配角，比本地枪声低约 10 dB，绝不盖过玩家自己开枪）
 	for _i in range(POOL_AUDIO_3D):
 		var a := AudioStreamPlayer3D.new()
 		a.max_distance = 92.0
 		a.unit_size = 14.0
-		a.volume_db = -5.5
+		a.volume_db = -9.0
 		if SettingsManager != null:
 			SettingsManager.assign_bus(a, "SFX")
 		add_child(a)
 		_audio_pool.append(a)
 
-	# 9. 弹着点多材质 3D 命中音效池（玻璃 / 金属 / 木箱 / 混凝土，挂在 SFX 总线）
+	# 9. 弹着点多材质 3D 命中音效池（压低至 -14.0 dB 做极轻微环境点缀，绝不抢主枪声风头）
 	for _i in range(POOL_IMPACT_AUDIO_3D):
 		var ia := AudioStreamPlayer3D.new()
-		ia.max_distance = 36.0
-		ia.unit_size = 6.5
-		ia.volume_db = -9.0
+		ia.max_distance = 32.0
+		ia.unit_size = 5.5
+		ia.volume_db = -14.0
 		if SettingsManager != null:
 			SettingsManager.assign_bus(ia, "SFX")
 		add_child(ia)
@@ -650,22 +650,23 @@ func _play_remote_gunshot(weapon_id: String, pos: Vector3, is_silenced: bool) ->
 	_audio_cursor = (_audio_cursor + 1) % POOL_AUDIO_3D
 	audio.stop()
 	audio.stream = stream
-	# 按武器口径设置 3D 远距衰减：AWP 重狙最远最震撼（120m），步枪 92m，M4 消音 62m 战术隐蔽
+	# 按武器口径设置 3D 远距衰减：整体比本地枪声低约 10 dB（配角定位，绝不盖过自己开火）
+	# AK / M4 非消音 = -9.0 dB (92m) | AWP = -7.0 dB (120m) | M4 消音 = -11.5 dB (62m) | 匕首 = -11.0 dB
 	var max_dist: float = 92.0
 	var unit_sz: float = 14.0
-	var base_db: float = -5.5
+	var base_db: float = -9.0
 	if weapon_id == "awp":
 		max_dist = 120.0
 		unit_sz = 18.0
-		base_db = -3.0
+		base_db = -7.0
 	elif weapon_id == "m4a1" and is_silenced:
 		max_dist = 62.0
 		unit_sz = 9.0
-		base_db = -8.5
+		base_db = -11.5
 	elif weapon_id == "knife":
 		max_dist = 22.0
 		unit_sz = 5.0
-		base_db = -6.0
+		base_db = -11.0
 	audio.max_distance = max_dist
 	audio.unit_size = unit_sz
 	audio.pitch_scale = randf_range(0.96, 1.04)
@@ -674,7 +675,7 @@ func _play_remote_gunshot(weapon_id: String, pos: Vector3, is_silenced: bool) ->
 	audio.play()
 
 
-## 子弹命中世界物体时按表面材质播放 3D 物理冲击声（玻璃 / 金属 / 木箱 / 混凝土，40ms 节流防全自动刷爆）
+## 子弹命中世界物体时按表面材质播放 3D 物理冲击声（压低至 -14 dB 做轻微环境点缀，40ms 节流防连发刷爆）
 func _play_world_impact_sound(hit_pos: Vector3, hit_normal: Vector3, weapon_id: String) -> void:
 	if _impact_audio_pool.is_empty() or WeaponDB == null:
 		return
@@ -697,7 +698,7 @@ func _play_world_impact_sound(hit_pos: Vector3, hit_normal: Vector3, weapon_id: 
 	audio.stop()
 	audio.stream = stream
 	audio.pitch_scale = randf_range(0.92, 1.08)
-	var base_db: float = -7.5 if weapon_id == "awp" else -9.5
+	var base_db: float = -12.5 if weapon_id == "awp" else -14.0
 	audio.volume_db = SettingsManager.get_sfx_db(base_db) if SettingsManager != null else base_db
 	audio.global_position = hit_pos
 	audio.play()

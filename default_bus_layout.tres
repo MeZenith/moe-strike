@@ -2,9 +2,9 @@
 
 ; 萌弹反击 音频混音总线配置
 ; Master    : 主总线（全局总音量，由 SettingsManager 写入）
-; SFX       : 枪声 / 换弹 / 脚步 / 远端 3D 枪声（默认 -5 dB，压低不吵）
-; HitFeedback: 命中确认音与 V4 破冰击杀/爆头音效（默认 +4 dB，抬高更脆响）
-; UI        : 界面提示音（默认 0 dB）
+; SFX       : 枪声 / 换弹 / 脚步 / 远端 3D 枪声（基线 0.0 dB，确保本地开火与敌方脚步清晰有力）
+; HitFeedback: 命中确认音与 V4 破冰击杀/爆头音效（基线 -4.0 dB，清脆点缀绝不炸耳）
+; UI        : 极简界面微哒轻音（基线 -12.0 dB，轻柔克制不突兀）
 [resource]
 bus/0/name = &"Master"
 bus/0/solo = false
@@ -16,17 +16,17 @@ bus/1/name = &"SFX"
 bus/1/solo = false
 bus/1/mute = false
 bus/1/bypass_fx = false
-bus/1/volume_db = -5.0
+bus/1/volume_db = 0.0
 bus/1/send = &"Master"
 bus/2/name = &"HitFeedback"
 bus/2/solo = false
 bus/2/mute = false
 bus/2/bypass_fx = false
-bus/2/volume_db = 4.0
+bus/2/volume_db = -4.0
 bus/2/send = &"Master"
 bus/3/name = &"UI"
 bus/3/solo = false
 bus/3/mute = false
 bus/3/bypass_fx = false
-bus/3/volume_db = 0.0
+bus/3/volume_db = -12.0
 bus/3/send = &"Master"
