@@ -40,7 +40,7 @@ const BOT_WAYPOINT_DEFS: Dictionary = {
 	"ct_spawn":        {"pos": Vector3(-1.5, 0.2, -26.0),   "links": ["ct_mid_pass", "ct_to_a_ramp", "b_retake_door"]},
 	"ct_mid_pass":     {"pos": Vector3(-1.0, 0.2, -16.5),   "links": ["ct_spawn", "mid_gate", "b_retake_door"]},
 	"mid_gate":        {"pos": Vector3(-0.85, 0.2, -10.0),  "links": ["ct_mid_pass", "mid_center"]},
-	"mid_center":      {"pos": Vector3(-0.85, 1.0, 2.5),    "links": ["mid_gate", "mid_south", "under_mid_entry", "a_short_stairs"]},
+	"mid_center":      {"pos": Vector3(-0.85, 1.0, 2.5),    "links": ["mid_gate", "mid_south", "under_mid_entry", "a_short_stairs", "t_right_lane"]},
 	"mid_south":       {"pos": Vector3(-0.85, 2.0, 16.5),   "links": ["mid_center", "t_spawn", "t_right_lane"]},
 	"t_spawn":         {"pos": Vector3(-1.0, 2.6, 26.0),    "links": ["mid_south", "t_left_lane", "t_right_lane"]},
 	"t_left_lane":     {"pos": Vector3(-22.0, 2.5, 22.0),   "links": ["t_spawn", "b_tunnel_south"]},
@@ -48,7 +48,7 @@ const BOT_WAYPOINT_DEFS: Dictionary = {
 	"b_tunnel_north":  {"pos": Vector3(-27.5, 1.2, -3.6),   "links": ["b_tunnel_south", "b_site_center", "under_branch_n"]},
 	"b_site_center":   {"pos": Vector3(-24.8, 1.0, -20.8),  "links": ["b_tunnel_north", "b_retake_door"]},
 	"b_retake_door":   {"pos": Vector3(-11.5, 0.6, -15.0),  "links": ["b_site_center", "ct_mid_pass", "ct_spawn"]},
-	"t_right_lane":    {"pos": Vector3(13.5, 1.2, 17.2),    "links": ["t_spawn", "mid_center", "a_door_hall"]},
+	"t_right_lane":    {"pos": Vector3(13.5, 1.2, 17.2),    "links": ["t_spawn", "mid_center", "mid_south", "a_door_hall"]},
 	"a_door_hall":     {"pos": Vector3(20.5, 0.4, 17.2),    "links": ["t_right_lane", "a_pit", "a_long_south"]},
 	"a_pit":           {"pos": Vector3(28.5, -0.4, 13.0),   "links": ["a_door_hall", "a_long_south", "under_east"]},
 	"a_long_south":    {"pos": Vector3(29.0, 0.6, 4.0),     "links": ["a_door_hall", "a_pit", "a_long_bus"]},
@@ -62,6 +62,23 @@ const BOT_WAYPOINT_DEFS: Dictionary = {
 	"under_branch_n":  {"pos": Vector3(-15.3, -2.4, -3.6),  "links": ["under_west", "b_tunnel_north"]},
 	"under_mid_entry": {"pos": Vector3(-4.5, -2.4, 12.0),   "links": ["under_west", "mid_center", "under_east"]},
 	"under_east":      {"pos": Vector3(14.5, -2.4, 12.0),   "links": ["under_mid_entry", "a_pit"]},
+}
+
+## 蓝方（学园升旗中庭出发）三线 + 地下联络通道的战术推进表
+## 每条 lane 的 ID 必须 100% 存在于 BOT_WAYPOINT_DEFS，且保证 BFS 双向连通（顺序即推进方向）
+const TACTICAL_GOALS_BLUE: Dictionary = {
+	"lane_a": ["a_site_plaza", "a_long_bus", "a_long_south", "a_pit", "a_short_deck"],
+	"lane_mid": ["mid_gate", "mid_center", "mid_south"],
+	"lane_b": ["b_site_center", "b_tunnel_north", "b_tunnel_south", "t_left_lane"],
+	"lane_under": ["under_branch_n", "under_west", "under_mid_entry", "under_east"],
+}
+
+## 红方（校门口公交站出发）三线 + 地下联络通道的战术推进表
+const TACTICAL_GOALS_RED: Dictionary = {
+	"lane_a": ["a_door_hall", "a_long_south", "a_long_bus", "a_site_plaza", "a_short_stairs", "a_short_deck"],
+	"lane_mid": ["mid_south", "mid_center", "mid_gate", "ct_mid_pass"],
+	"lane_b": ["t_left_lane", "b_tunnel_south", "b_tunnel_north", "b_site_center", "b_retake_door"],
+	"lane_under": ["under_east", "under_mid_entry", "under_west", "under_branch_n"],
 }
 
 @onready var map_container: Node3D = $MapGeometry
@@ -112,10 +129,34 @@ func get_spawn_point(team: int, index: int = 0) -> Transform3D:
 	return xform
 
 
+## 取 BOT 战术路点表（未初始化时惰性构建；不在场景树内时直接返回路点定义坐标，便于无头单测）
 func get_bot_waypoints() -> Dictionary:
 	if _bot_waypoints.is_empty():
 		_init_bot_waypoints()
 	return _bot_waypoints
+
+
+## 返回指定阵营的分路战术目标表：lane_key -> Array[String]（严格过滤到地图真实存在的路点）
+## BotAI 的 5v5 智能分路（A 大 / 中路 / B 洞 / 地下绕后）直接消费这份数据
+func get_tactical_goals(team: int) -> Dictionary:
+	var source: Dictionary = TACTICAL_GOALS_RED if team != 0 else TACTICAL_GOALS_BLUE
+	var out: Dictionary = {}
+	for lane_key in source.keys():
+		var lane: Array = source[lane_key]
+		var valid: Array[String] = []
+		for wp_var in lane:
+			var wp_id := String(wp_var)
+			if BOT_WAYPOINT_DEFS.has(wp_id) and not valid.has(wp_id):
+				valid.append(wp_id)
+		if not valid.is_empty():
+			out[lane_key] = valid
+	# 兜底：若地图被裁剪到没有任何合法分路目标，退回全图真实路点，保证 BOT 永不原地罚站
+	if out.is_empty():
+		var all_ids: Array[String] = []
+		for wp_id in BOT_WAYPOINT_DEFS.keys():
+			all_ids.append(String(wp_id))
+		out["lane_mid"] = all_ids
+	return out
 
 
 func get_nearest_waypoint(world_pos: Vector3) -> String:

@@ -66,8 +66,21 @@ const DIFFICULTY_PRESETS: Array[Dictionary] = [
 ]
 
 ## 蓝方优先进攻目标点（中门/A大/B洞/红方基地），红方优先进攻目标点（中门/A小/B点/蓝方基地）
+## 说明：这两张表是「旧地图兜底表」，ID 不一定存在于当前地图，使用前必须过滤（见 _collect_fallback_goals）
 const BLUE_ATTACK_GOALS: Array[String] = ["mid_center", "mid_top", "a_long_doors", "a_short_cat", "b_upper_tun", "t_mid_entry", "t_spawn"]
 const RED_ATTACK_GOALS: Array[String] = ["mid_center", "mid_doors", "a_site", "a_long_pit", "a_short_stairs", "b_site", "ct_spawn"]
+
+## 5v5 智能分路：按 peer_id % 5 固定初始战术分工（0/1 → A 大双人组，2 → 中路，3 → B 洞，4 → 地下绕后偷袭）
+const LANE_BY_PEER_MOD: Dictionary = {0: "lane_a", 1: "lane_a", 2: "lane_mid", 3: "lane_b", 4: "lane_under"}
+const ALL_TACTICAL_LANES: Array[String] = ["lane_a", "lane_mid", "lane_b", "lane_under"]
+
+## 到达路点判定：水平 < 1.35m 且高度差 < 1.8m（楼梯 / 斜坡 / 地下通道不再因 Y 轴高差绕着路点打转）
+const WAYPOINT_REACH_HORIZ: float = 1.35
+const WAYPOINT_REACH_VERT: float = 1.8
+
+## 对枪身法节拍：每 0.45~0.85s 在「左右横移拉枪」与「急停定身开火」之间切换，杜绝站桩当木头靶
+const ENGAGE_SWAY_MIN: float = 0.45
+const ENGAGE_SWAY_MAX: float = 0.85
 
 var _player: CharacterBody3D = null
 var _state: int = BotState.PATROL
@@ -83,7 +96,13 @@ var _stuck_strikes: int = 0
 var _unstuck_left: float = 0.0
 var _unstuck_dir: Vector3 = Vector3.ZERO
 var _strafe_sign: float = 1.0
-var _strafe_timer: float = 0.0
+var _strafe_switch_left: float = 0.0
+var _strafe_hold: bool = false
+
+# 5v5 分路与地图真实分路表缓存
+var _assigned_lane: String = ""
+var _lane_pick_pending: bool = true
+var _tactical_goals: Dictionary = {}
 
 # 索敌与类人开火状态
 var _scan_timer: float = 0.0
@@ -109,6 +128,10 @@ func setup(player_node: CharacterBody3D, difficulty: int = 1) -> void:
 	_preset = DIFFICULTY_PRESETS[d_idx]
 	_reset_stuck_tracker()
 	_reset_ammo_for_weapon()
+	# 开局：清空分路缓存，首次选路按 peer_id % 5 固定分配战术分工
+	_tactical_goals.clear()
+	_lane_pick_pending = true
+	_assigned_lane = ""
 	_pick_new_tactical_route()
 
 
@@ -368,9 +391,10 @@ func _process_patrol(delta: float, cmd: Dictionary) -> void:
 	var wp_pos: Vector3 = _waypoints[wp_id]["pos"]
 	var to_wp: Vector3 = wp_pos - _player.global_position
 	var flat := Vector3(to_wp.x, 0.0, to_wp.z)
-	var dist := flat.length()
+	var flat_dist := flat.length()
 
-	if dist < 1.9:
+	# 到达判定：水平距离 + 高度差双阈值（上下楼梯 / 斜坡 / 地下通道再也不会绕着一个点转圈）
+	if flat_dist < WAYPOINT_REACH_HORIZ and absf(to_wp.y) < WAYPOINT_REACH_VERT:
 		_route_idx += 1
 		if _route_idx >= _route.size():
 			_pick_new_tactical_route()
@@ -433,20 +457,27 @@ func _process_engage(delta: float, cmd: Dictionary) -> void:
 	_player.yaw = lerp_angle(_player.yaw, desired_yaw, minf(1.0, delta * aim_spd))
 	_player.pitch = lerpf(_player.pitch, desired_pitch, minf(1.0, delta * aim_spd))
 
-	# 交火移动策略：点射开火瞬间保持急停（wish_dir=0），点射间隙按难度概率小幅横移闪避
-	if _burst_pause_left > 0.0 and randf() < float(_preset["strafe_chance"]):
-		_strafe_timer -= delta
-		if _strafe_timer <= 0.0:
-			_strafe_timer = randf_range(0.35, 0.75)
+	# 交火身法节拍：每 0.45~0.85s 在「左右横移拉枪」与「急停定身」之间切换，点射瞬间一律急停稳枪
+	_strafe_switch_left -= delta
+	if _strafe_switch_left <= 0.0:
+		_strafe_switch_left = randf_range(ENGAGE_SWAY_MIN, ENGAGE_SWAY_MAX)
+		_strafe_hold = not _strafe_hold
+		if not _strafe_hold:
 			_strafe_sign = -_strafe_sign
+
+	if _burst_pause_left <= 0.0:
+		# 点射开火瞬间：急停稳准星（绝不边跑边打）
+		cmd["wish_dir"] = Vector3.ZERO
+	elif _strafe_hold:
+		# 换息间隙：左右横移拉枪，难度越高摆动越积极（沿用 DIFFICULTY_PRESETS，不锁头）
+		var sway: float = lerpf(0.55, 0.90, clampf(float(_preset["strafe_chance"]), 0.0, 1.0))
 		var right := Vector3(cos(_player.yaw), 0.0, -sin(_player.yaw))
-		cmd["wish_dir"] = right * _strafe_sign * 0.75
-	elif dist > 26.0 and _burst_pause_left > 0.0:
+		cmd["wish_dir"] = right * _strafe_sign * sway
+	elif dist > 26.0:
 		# 距离太远时在换息间隙稍微前压拉近
 		var fwd := Vector3(to_tgt.x, 0.0, to_tgt.z).normalized()
 		cmd["wish_dir"] = fwd * 0.55
 	else:
-		# 急停稳枪！
 		cmd["wish_dir"] = Vector3.ZERO
 
 	# 等待反应延迟耗尽 + 准星基本对准目标后再扣扳机
@@ -594,29 +625,122 @@ func _is_valid_living_enemy(pid: int) -> bool:
 	return int(info.get("team", -1)) != int(_player.get("team"))
 
 
-## 用 BFS 在 Dust2 战术路点图上规划一条前往敌方区域的路线
+## 规划下一条战术路线：优先读地图真实分路表（get_tactical_goals），并 100% 过滤无效路点
+## 保证 _route 长度 >= 2，彻底根治「目标 ID 不在路点图里 → BFS 只返回起点 → 原地罚站」
 func _pick_new_tactical_route() -> void:
 	_route.clear()
 	_route_idx = 0
+	if _player == null or not is_instance_valid(_player):
+		return
 	if GameManager.world_root == null or not GameManager.world_root.has_method("get_bot_waypoints"):
 		return
 	_waypoints = GameManager.world_root.get_bot_waypoints()
 	if _waypoints.is_empty():
 		return
 
-	var start_wp: String = GameManager.world_root.get_nearest_waypoint(_player.global_position)
+	var start_wp: String = ""
+	if GameManager.world_root.has_method("get_nearest_waypoint"):
+		start_wp = String(GameManager.world_root.get_nearest_waypoint(_player.global_position))
+	if start_wp.is_empty() or not _waypoints.has(start_wp):
+		start_wp = _first_usable_waypoint()
 	if start_wp.is_empty():
 		return
 
-	var goals: Array[String] = BLUE_ATTACK_GOALS if int(_player.get("team")) == NetworkManager.TEAM_BLUE else RED_ATTACK_GOALS
-	var goal_wp: String = goals[randi() % goals.size()]
-	if goal_wp == start_wp:
-		goal_wp = goals[(randi() + 1) % goals.size()]
+	var lane_key: String = _roll_tactical_lane()
+	var goals: Array[String] = _collect_lane_goals(lane_key)
+	if goals.is_empty():
+		goals = _collect_fallback_goals()
 
-	_route = _bfs_path(start_wp, goal_wp)
-	if _route.size() > 1:
+	var chosen: Array[String] = []
+	for goal_wp in goals:
+		if goal_wp == start_wp:
+			continue
+		var path: Array[String] = _bfs_path(start_wp, goal_wp)
+		if path.size() >= 2:
+			chosen = path
+			break
+	if chosen.is_empty():
+		chosen = _fallback_random_path(start_wp)
+
+	_route = chosen
+	if _route.size() >= 2:
 		# 跳过脚下已经站着的起点，直接迈向下一个路点
 		_route_idx = 1
+
+
+## 掷出本次分路：首次（开局/复活）按 peer_id % 5 固定分工，到达终点后 50% 延续 / 50% 转点支援
+func _roll_tactical_lane() -> String:
+	if _lane_pick_pending or _assigned_lane.is_empty():
+		_lane_pick_pending = false
+		var peer_id: int = absi(int(_player.get("peer_id"))) if _player != null else 0
+		_assigned_lane = String(LANE_BY_PEER_MOD.get(peer_id % 5, "lane_mid"))
+		return _assigned_lane
+	# 已打到自己路线终点：一半概率继续沿本线推进，一半概率转点包抄/补防别的线
+	if randf() < 0.5:
+		return _assigned_lane
+	var others: Array[String] = []
+	for lane_key in ALL_TACTICAL_LANES:
+		if lane_key != _assigned_lane:
+			others.append(lane_key)
+	if not others.is_empty():
+		_assigned_lane = others[randi() % others.size()]
+	return _assigned_lane
+
+
+## 取指定分路的真实目标点（地图无 get_tactical_goals 时回退旧表，一律过滤掉路点图里不存在的 ID）
+func _collect_lane_goals(lane_key: String) -> Array[String]:
+	var out: Array[String] = []
+	var world: Node = GameManager.world_root
+	if world != null and world.has_method("get_tactical_goals"):
+		if _tactical_goals.is_empty():
+			_tactical_goals = world.call("get_tactical_goals", int(_player.get("team")))
+		var lane_raw: Variant = _tactical_goals.get(lane_key, null)
+		if lane_raw is Array:
+			for wp_var in (lane_raw as Array):
+				var wp_id := String(wp_var)
+				if _waypoints.has(wp_id) and not out.has(wp_id):
+					out.append(wp_id)
+	out.shuffle()
+	return out
+
+
+## 旧地图兜底表：只保留当前地图真实存在且可到达的路点
+func _collect_fallback_goals() -> Array[String]:
+	var my_team: int = int(_player.get("team")) if _player != null else 0
+	var raw: Array[String] = BLUE_ATTACK_GOALS if my_team == NetworkManager.TEAM_BLUE else RED_ATTACK_GOALS
+	var out: Array[String] = []
+	for wp_id in raw:
+		if _waypoints.has(wp_id) and not out.has(wp_id):
+			out.append(wp_id)
+	out.shuffle()
+	return out
+
+
+## 终极兜底：从全图真实路点里随机挑一个能走出 >= 2 段路径的点，绝不原地踏步
+func _fallback_random_path(start_wp: String) -> Array[String]:
+	var pool: Array[String] = []
+	for wp_var in _waypoints.keys():
+		var wp_id := String(wp_var)
+		if wp_id != start_wp:
+			pool.append(wp_id)
+	pool.shuffle()
+	for wp_id in pool:
+		var path: Array[String] = _bfs_path(start_wp, wp_id)
+		if path.size() >= 2:
+			return path
+	# 连 BFS 都走不出去（路点图被裁断）：退化为走向任一真实相邻路点
+	var links: Array = _waypoints[start_wp].get("links", [])
+	for nb_var in links:
+		var nb := String(nb_var)
+		if nb != start_wp and _waypoints.has(nb):
+			return [start_wp, nb]
+	return []
+
+
+func _first_usable_waypoint() -> String:
+	for wp_var in _waypoints.keys():
+		return String(wp_var)
+	return ""
 
 
 func _bfs_path(start_id: String, goal_id: String) -> Array[String]:
@@ -652,13 +776,27 @@ func _reset_ammo_for_weapon() -> void:
 	_mag_ammo = maxi(1, int(w.get("mag_size", 30)))
 
 
-## 被敌人打中时由 GameManager 通知，触发警觉并立即寻找反击目标
+## 被敌人打中时由 GameManager 通知：立刻转身面向攻击者并锁定反击，绝不背对敌人继续跑巡逻
 func on_damaged_by(attacker_id: int) -> void:
 	if _state == BotState.DEAD:
 		return
 	_alert_attacker_id = attacker_id
 	_alert_timer = 3.5
 	_scan_timer = 0.0   # 下一帧立刻回头检索攻击者
+	# 受击瞬间直接甩枪对准威胁方向（不锁头、不加速瞄准精度，只解决「背对敌人傻跑」）
+	if _player != null and is_instance_valid(_player):
+		var attacker: Node3D = GameManager.player_nodes.get(attacker_id, null) as Node3D
+		if attacker != null and is_instance_valid(attacker):
+			var to_atk: Vector3 = attacker.global_position - _player.global_position
+			to_atk.y = 0.0
+			if to_atk.length_squared() > 0.01:
+				_player.yaw = atan2(-to_atk.x, -to_atk.z)
+			if _is_valid_living_enemy(attacker_id):
+				_target_id = attacker_id
+		# 被打了先别急着横移，缩短到下一次开火反应窗口，立刻进入对枪节奏
+		_reaction_left = minf(_reaction_left, randf_range(float(_preset["reaction_min"]), float(_preset["reaction_max"])) * 0.55)
+		_strafe_hold = false
+		_strafe_switch_left = randf_range(ENGAGE_SWAY_MIN, ENGAGE_SWAY_MAX)
 
 
 func on_died() -> void:
@@ -675,6 +813,10 @@ func on_respawned() -> void:
 	_alert_timer = 0.0
 	_is_first_shot = true
 	_burst_shot_index = 0
+	_strafe_hold = false
 	_reset_stuck_tracker()
 	_reset_ammo_for_weapon()
+	# 复活重新分配分路：仍按 peer_id % 5 固定分工，避免死一次就换职责
+	_lane_pick_pending = true
+	_assigned_lane = ""
 	_pick_new_tactical_route()
