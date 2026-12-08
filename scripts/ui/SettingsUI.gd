@@ -1,18 +1,30 @@
 extends Control
-## 蔚蓝档案风完整设置面板控制器（SettingsUI）
+## 暗夜学园战术玻璃风设置面板控制器（SettingsUI）
 ##
-## 作用：主界面与局内 ESC 暂停菜单共用此设置弹窗，支持 4 大标签页：
-##       操作与准星 / 画面与性能 / 音频 / 个人资料，所有修改实时保存至 user://settings.cfg。
+## 作用：主界面与局内 ESC 暂停菜单共用此设置弹窗，3 大标签页：
+##       操作与准星（含实时准星预览盒）/ 画面与性能 / 音频，所有修改实时保存至 user://settings.cfg。
+##       昵称改名与阵营切换已移交大厅左下角名片，本面板不再承载「个人资料」页；
+##       竞技 FOV 由 SettingsManager 锁死 70°，面板内不再提供滑块。
 ## 对外信号：closed
 
 signal closed
+
+# —— 暗夜学园战术玻璃配色（与大厅顶栏 / 左下名片同源）——
+const CARD_BG := Color(0.06, 0.10, 0.18, 0.94)      # 外卡片深藏青战术玻璃
+const CONTENT_BG := Color(0.08, 0.13, 0.22, 0.88)   # 内容区底板
+const SKY_BLUE := Color(0.22, 0.74, 0.97, 1.0)      # #38BDF8 天空蓝
+const TAB_IDLE := Color(0.10, 0.16, 0.27, 0.85)     # 未选中标签深海军蓝
+const TAB_ACTIVE := Color(0.14, 0.65, 0.96, 1.0)    # 选中标签亮天蓝
+const TEXT_MAIN := Color(0.886, 0.910, 0.941, 1.0)  # #E2E8F0 冷白正文
+const TEXT_MUTED := Color(0.580, 0.639, 0.722, 1.0) # #94A3B8 灰蓝副文
+const SAKURA := Color(0.96, 0.45, 0.74, 0.95)       # 樱花粉点缀
 
 @onready var sens_slider: HSlider = %SensSlider
 @onready var sens_val: Label = %SensVal
 @onready var scope_slider: HSlider = %ScopeSlider
 @onready var scope_val: Label = %ScopeVal
-@onready var fov_slider: HSlider = %FovSlider
-@onready var fov_val: Label = %FovVal
+@onready var crosshair_preview: Control = %CrosshairPreview
+@onready var preview_state: Label = %PreviewState
 @onready var ch_style_opt: OptionButton = %ChStyleOpt
 @onready var ch_color_picker: ColorPickerButton = %ChColorPicker
 @onready var ch_color_swatches: HBoxContainer = %ChColorSwatches
@@ -43,13 +55,13 @@ signal closed
 @onready var ui_slider: HSlider = %UiSlider
 @onready var ui_val: Label = %UiVal
 
-@onready var profile_name_edit: LineEdit = %ProfileNameEdit
-@onready var profile_team_opt: OptionButton = %ProfileTeamOpt
-
 @onready var btn_reset: Button = %BtnReset
 @onready var btn_save_close: Button = %BtnSaveClose
 
 var _loading_ui: bool = false
+## 预览盒棋格边长（px）
+const PREVIEW_CELL: float = 14.0
+var _bold_font: Font = null
 
 
 func _ready() -> void:
@@ -58,6 +70,12 @@ func _ready() -> void:
 	_connect_controls()
 	_bind_settings_ui_sfx()
 	refresh_from_manager()
+	# 准星预览盒自绘：draw 信号里直接画，零额外节点零 SubViewport 开销
+	if crosshair_preview != null and not crosshair_preview.draw.is_connected(_on_crosshair_preview_draw):
+		crosshair_preview.draw.connect(_on_crosshair_preview_draw)
+	if SettingsManager != null and not SettingsManager.settings_changed.is_connected(_on_settings_changed):
+		SettingsManager.settings_changed.connect(_on_settings_changed)
+	_refresh_preview_state()
 
 
 func _populate_dropdowns() -> void:
@@ -115,10 +133,6 @@ func _populate_dropdowns() -> void:
 	for s in SettingsManager.SHADOW_MODES:
 		shadow_mode_opt.add_item(String(s["name"]))
 
-	profile_team_opt.clear()
-	profile_team_opt.add_item("蓝方 · 蔚蓝小队")
-	profile_team_opt.add_item("红方 · 樱花小队")
-
 
 func _connect_controls() -> void:
 	sens_slider.value_changed.connect(func(v: float) -> void:
@@ -131,12 +145,6 @@ func _connect_controls() -> void:
 		scope_val.text = "%.2fx" % v
 		if not _loading_ui:
 			SettingsManager.scope_sens_mult = v
-			SettingsManager.save_settings()
-	)
-	fov_slider.value_changed.connect(func(v: float) -> void:
-		fov_val.text = "%d°" % int(round(v))
-		if not _loading_ui:
-			SettingsManager.fov = v
 			SettingsManager.save_settings()
 	)
 	ch_style_opt.item_selected.connect(func(i: int) -> void:
@@ -249,22 +257,12 @@ func _connect_controls() -> void:
 			SettingsManager.save_settings()
 	)
 
-	profile_name_edit.text_changed.connect(func(t: String) -> void:
-		if not _loading_ui:
-			SettingsManager.player_name = t.strip_edges()
-	)
-	profile_team_opt.item_selected.connect(func(i: int) -> void:
-		if not _loading_ui:
-			SettingsManager.preferred_team = i
-			SettingsManager.save_settings()
-	)
-
 	btn_reset.pressed.connect(func() -> void:
 		SettingsManager.reset_defaults()
 		refresh_from_manager()
 	)
 	btn_save_close.pressed.connect(func() -> void:
-		SettingsManager.player_name = profile_name_edit.text.strip_edges()
+		# 昵称与阵营已由大厅左下名片承担，这里只负责落盘并关闭面板
 		SettingsManager.save_settings()
 		visible = false
 		closed.emit()
@@ -292,8 +290,6 @@ func refresh_from_manager() -> void:
 	sens_val.text = "%.2f" % SettingsManager.mouse_sensitivity
 	scope_slider.value = SettingsManager.scope_sens_mult
 	scope_val.text = "%.2fx" % SettingsManager.scope_sens_mult
-	fov_slider.value = SettingsManager.fov
-	fov_val.text = "%d°" % int(round(SettingsManager.fov))
 	ch_style_opt.selected = SettingsManager.crosshair_style
 	ch_color_picker.color = SettingsManager.crosshair_color
 	ch_size_slider.value = SettingsManager.crosshair_size
@@ -323,31 +319,35 @@ func refresh_from_manager() -> void:
 	ui_slider.value = SettingsManager.ui_volume
 	ui_val.text = "%d%%" % int(round(SettingsManager.ui_volume * 100.0))
 
-	profile_name_edit.text = SettingsManager.player_name
-	profile_team_opt.selected = SettingsManager.preferred_team
 	_loading_ui = false
+	_refresh_preview_state()
 
 
 func _apply_ba_panel_style() -> void:
+	# —— 外卡片：深藏青半透明战术玻璃 + 顶部 3px 天空蓝高光饰条 + 1px 细边框 + 柔和深色投影 ——
 	var card: PanelContainer = get_node_or_null("Center/Card")
 	if card != null:
 		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.97, 0.99, 1.0, 0.95)
-		sb.border_color = Color(0.22, 0.76, 0.98, 0.95)
-		sb.set_border_width_all(2)
-		sb.border_width_top = 6
-		sb.set_corner_radius_all(12)
-		sb.shadow_color = Color(0.05, 0.14, 0.28, 0.25)
-		sb.shadow_size = 20
+		sb.bg_color = CARD_BG
+		sb.border_color = Color(0.22, 0.74, 0.97, 0.55)
+		sb.border_width_left = 1
+		sb.border_width_right = 1
+		sb.border_width_bottom = 1
+		sb.border_width_top = 3
+		sb.set_corner_radius_all(10)
+		sb.shadow_color = Color(0.0, 0.02, 0.06, 0.55)
+		sb.shadow_size = 26
+		sb.shadow_offset = Vector2(0.0, 10.0)
 		sb.set_content_margin_all(22)
 		card.add_theme_stylebox_override("panel", sb)
 
-	# 彻底替换 TabContainer 默认深灰底板为清爽蔚蓝浅冰白 + 充裕内边距，消除灰底割裂感
+	# —— 标签页：未选中深海军蓝半透明 / 选中亮天蓝 + 纯白粗体，内容区深藏青底板 ——
+	var bold: Font = _get_bold_font()
 	var tabs: TabContainer = get_node_or_null("Center/Card/VBox/Tabs")
 	if tabs != null:
 		var tab_panel := StyleBoxFlat.new()
-		tab_panel.bg_color = Color(0.95, 0.97, 1.0, 1.0)
-		tab_panel.border_color = Color(0.76, 0.86, 0.95, 1.0)
+		tab_panel.bg_color = CONTENT_BG
+		tab_panel.border_color = Color(0.22, 0.74, 0.97, 0.28)
 		tab_panel.set_border_width_all(1)
 		tab_panel.set_corner_radius_all(8)
 		tab_panel.content_margin_left = 18
@@ -357,73 +357,341 @@ func _apply_ba_panel_style() -> void:
 		tabs.add_theme_stylebox_override("panel", tab_panel)
 
 		var t_sel := StyleBoxFlat.new()
-		t_sel.bg_color = Color(0.08, 0.62, 0.92, 1.0)
-		t_sel.corner_radius_top_left = 6
-		t_sel.corner_radius_top_right = 6
-		t_sel.content_margin_left = 16
-		t_sel.content_margin_right = 16
-		t_sel.content_margin_top = 7
-		t_sel.content_margin_bottom = 7
+		t_sel.bg_color = TAB_ACTIVE
+		t_sel.corner_radius_top_left = 7
+		t_sel.corner_radius_top_right = 7
+		t_sel.content_margin_left = 18
+		t_sel.content_margin_right = 18
+		t_sel.content_margin_top = 8
+		t_sel.content_margin_bottom = 8
 		tabs.add_theme_stylebox_override("tab_selected", t_sel)
 
-		var t_unsel := t_sel.duplicate()
-		t_unsel.bg_color = Color(0.86, 0.91, 0.97, 1.0)
+		var t_unsel: StyleBoxFlat = t_sel.duplicate() as StyleBoxFlat
+		t_unsel.bg_color = TAB_IDLE
 		tabs.add_theme_stylebox_override("tab_unselected", t_unsel)
+		tabs.add_theme_stylebox_override("tab_disabled", t_unsel)
 
-		var t_hov := t_sel.duplicate()
-		t_hov.bg_color = Color(0.75, 0.87, 0.98, 1.0)
+		var t_hov: StyleBoxFlat = t_sel.duplicate() as StyleBoxFlat
+		t_hov.bg_color = Color(0.16, 0.26, 0.40, 0.95)
 		tabs.add_theme_stylebox_override("tab_hovered", t_hov)
 
-		tabs.add_theme_color_override("font_selected_color", Color.WHITE)
-		tabs.add_theme_color_override("font_unselected_color", Color(0.14, 0.22, 0.36, 1.0))
-		tabs.add_theme_color_override("font_hovered_color", Color(0.06, 0.14, 0.28, 1.0))
+		tabs.add_theme_color_override("font_selected_color", Color(1, 1, 1, 1))
+		tabs.add_theme_color_override("font_unselected_color", Color(0.72, 0.80, 0.90, 1.0))
+		tabs.add_theme_color_override("font_hovered_color", Color(0.92, 0.96, 1.0, 1.0))
+		tabs.add_theme_font_override("font", bold)
+		tabs.add_theme_font_size_override("font_size", 14)
 
-	# 保证所有标签文字、开关与下拉框清晰深海蓝（彻底杜绝浅底白字或默认灰底）
-	var dark_ink := Color(0.09, 0.14, 0.24, 1.0)
+	# —— 正文两级文字层级：冷白正文 / 灰蓝副文，标题与小标题加粗 ——
 	for node in find_children("*", "Label", true, false):
-		(node as Label).add_theme_color_override("font_color", dark_ink)
+		var lbl := node as Label
+		var n := String(lbl.name)
+		match n:
+			"TitleMain":
+				lbl.add_theme_color_override("font_color", Color(1, 1, 1, 1))
+				lbl.add_theme_font_override("font", bold)
+			"TitleSlash":
+				lbl.add_theme_color_override("font_color", SKY_BLUE)
+				lbl.add_theme_font_override("font", bold)
+			"TitleSub", "FovLockTag", "LightingHint", "PreviewDesc":
+				lbl.add_theme_color_override("font_color", TEXT_MUTED)
+			"Tag", "PreviewState":
+				lbl.add_theme_color_override("font_color", Color(0.55, 0.86, 1.0, 0.92))
+			"PreviewTitle":
+				lbl.add_theme_color_override("font_color", TEXT_MAIN)
+				lbl.add_theme_font_override("font", bold)
+			_:
+				if n.ends_with("Val"):
+					lbl.add_theme_color_override("font_color", Color(0.72, 0.90, 1.0, 1.0))
+				else:
+					lbl.add_theme_color_override("font_color", TEXT_MAIN)
+
 	for node in find_children("*", "CheckButton", true, false):
 		var chk := node as CheckButton
-		chk.add_theme_color_override("font_color", dark_ink)
-		chk.add_theme_color_override("font_pressed_color", dark_ink)
-		chk.add_theme_color_override("font_hover_color", Color(0.04, 0.45, 0.78, 1.0))
-		chk.add_theme_color_override("font_hover_pressed_color", Color(0.04, 0.45, 0.78, 1.0))
-		chk.add_theme_color_override("font_focus_color", dark_ink)
+		chk.add_theme_color_override("font_color", TEXT_MAIN)
+		chk.add_theme_color_override("font_pressed_color", TEXT_MAIN)
+		chk.add_theme_color_override("font_hover_color", SKY_BLUE)
+		chk.add_theme_color_override("font_hover_pressed_color", SKY_BLUE)
+		chk.add_theme_color_override("font_focus_color", TEXT_MAIN)
+
+	# —— 下拉框：深藏青底 + 天空蓝聚焦边 + 深色弹出菜单 ——
 	var opt_sb := StyleBoxFlat.new()
-	opt_sb.bg_color = Color(1.0, 1.0, 1.0, 1.0)
-	opt_sb.border_color = Color(0.58, 0.78, 0.94, 1.0)
+	opt_sb.bg_color = Color(0.10, 0.17, 0.28, 0.95)
+	opt_sb.border_color = Color(0.22, 0.74, 0.97, 0.35)
 	opt_sb.set_border_width_all(1)
 	opt_sb.set_corner_radius_all(6)
 	opt_sb.content_margin_left = 10
 	opt_sb.content_margin_right = 10
 	opt_sb.content_margin_top = 5
 	opt_sb.content_margin_bottom = 5
+	var opt_hov: StyleBoxFlat = opt_sb.duplicate() as StyleBoxFlat
+	opt_hov.bg_color = Color(0.13, 0.22, 0.35, 1.0)
+	opt_hov.border_color = Color(0.24, 0.80, 1.0, 0.75)
+	var opt_focus: StyleBoxFlat = opt_sb.duplicate() as StyleBoxFlat
+	opt_focus.border_color = SKY_BLUE
 	for node in find_children("*", "OptionButton", true, false):
 		var ob := node as OptionButton
 		ob.add_theme_stylebox_override("normal", opt_sb)
-		ob.add_theme_stylebox_override("hover", opt_sb)
-		ob.add_theme_stylebox_override("pressed", opt_sb)
-		ob.add_theme_color_override("font_color", dark_ink)
-		ob.add_theme_color_override("font_hover_color", Color(0.04, 0.45, 0.78, 1.0))
-		ob.add_theme_color_override("font_pressed_color", dark_ink)
-	for node in find_children("*", "LineEdit", true, false):
-		var le := node as LineEdit
-		le.add_theme_stylebox_override("normal", opt_sb)
-		le.add_theme_stylebox_override("focus", opt_sb)
-		le.add_theme_color_override("font_color", dark_ink)
+		ob.add_theme_stylebox_override("hover", opt_hov)
+		ob.add_theme_stylebox_override("pressed", opt_hov)
+		ob.add_theme_stylebox_override("focus", opt_focus)
+		ob.add_theme_color_override("font_color", TEXT_MAIN)
+		ob.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
+		ob.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1))
+		_style_popup_menu(ob.get_popup())
 
-	_style_btn(btn_save_close, Color(0.05, 0.62, 0.90, 1.0), Color(0.20, 0.74, 0.98, 1.0))
-	_style_btn(btn_reset, Color(0.42, 0.48, 0.58, 1.0), Color(0.52, 0.58, 0.68, 1.0))
+	# —— 滑块：深灰蓝轨道 + 天空蓝已填充段 ——
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.16, 0.22, 0.33, 1.0)
+	track.set_corner_radius_all(3)
+	track.content_margin_top = 3
+	track.content_margin_bottom = 3
+	var fill_sb := StyleBoxFlat.new()
+	fill_sb.bg_color = SKY_BLUE
+	fill_sb.set_corner_radius_all(3)
+	fill_sb.content_margin_top = 3
+	fill_sb.content_margin_bottom = 3
+	var fill_hi: StyleBoxFlat = fill_sb.duplicate() as StyleBoxFlat
+	fill_hi.bg_color = Color(0.42, 0.86, 1.0, 1.0)
+	for node in find_children("*", "HSlider", true, false):
+		var hs := node as HSlider
+		hs.add_theme_stylebox_override("slider", track)
+		hs.add_theme_stylebox_override("grabber_area", fill_sb)
+		hs.add_theme_stylebox_override("grabber_area_highlight", fill_hi)
+
+	_style_footer_btn(btn_reset, false)
+	_style_footer_btn(btn_save_close, true)
 
 
-func _style_btn(btn: Button, normal_c: Color, hover_c: Color) -> void:
+## 底部按钮：恢复默认 = 深灰蓝线框；保存并关闭 = 亮天蓝主按钮 + 樱花粉右下角微点缀
+func _style_footer_btn(btn: Button, primary: bool) -> void:
+	if btn == null:
+		return
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = normal_c
-	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(8)
-	var sbh := sb.duplicate()
-	sbh.bg_color = hover_c
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(9)
+	sb.content_margin_left = 22
+	sb.content_margin_right = 22
+	var hover_sb: StyleBoxFlat = sb.duplicate() as StyleBoxFlat
+	if primary:
+		sb.bg_color = Color(0.14, 0.65, 0.96, 1.0)
+		sb.border_color = Color(0.55, 0.90, 1.0, 0.75)
+		sb.set_border_width_all(1)
+		hover_sb.bg_color = Color(0.26, 0.78, 1.0, 1.0)
+		hover_sb.border_color = Color(0.72, 0.96, 1.0, 0.95)
+		hover_sb.set_border_width_all(1)
+	else:
+		sb.bg_color = Color(0.10, 0.16, 0.26, 0.90)
+		sb.border_color = Color(0.34, 0.44, 0.58, 0.95)
+		sb.set_border_width_all(1)
+		hover_sb.bg_color = Color(0.14, 0.22, 0.34, 1.0)
+		hover_sb.border_color = SKY_BLUE
+		hover_sb.set_border_width_all(1)
 	btn.add_theme_stylebox_override("normal", sb)
-	btn.add_theme_stylebox_override("hover", sbh)
-	btn.add_theme_color_override("font_color", Color.WHITE)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	btn.add_theme_stylebox_override("hover", hover_sb)
+	btn.add_theme_stylebox_override("pressed", sb)
+	btn.add_theme_stylebox_override("focus", hover_sb)
+	btn.add_theme_color_override("font_color", Color(1, 1, 1, 1) if primary else TEXT_MAIN)
+	btn.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
+	btn.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1))
+	if primary:
+		btn.add_theme_font_override("font", _get_bold_font())
+		_add_sakura_corner(btn)
+
+
+## 主按钮右下角樱花粉 L 形微点缀（纯装饰，不拦截鼠标）
+func _add_sakura_corner(btn: Control) -> void:
+	if btn.has_node("SakuraCornerH"):
+		return
+	var h := ColorRect.new()
+	h.name = "SakuraCornerH"
+	h.color = SAKURA
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.anchor_left = 1.0
+	h.anchor_top = 1.0
+	h.anchor_right = 1.0
+	h.anchor_bottom = 1.0
+	h.offset_left = -13.0
+	h.offset_top = -5.0
+	h.offset_right = -5.0
+	h.offset_bottom = -3.0
+	btn.add_child(h)
+	var v := ColorRect.new()
+	v.name = "SakuraCornerV"
+	v.color = SAKURA
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.anchor_left = 1.0
+	v.anchor_top = 1.0
+	v.anchor_right = 1.0
+	v.anchor_bottom = 1.0
+	v.offset_left = -5.0
+	v.offset_top = -13.0
+	v.offset_right = -3.0
+	v.offset_bottom = -3.0
+	btn.add_child(v)
+
+
+## 深色弹出菜单皮肤（下拉框展开后的选项列表）
+func _style_popup_menu(pm: PopupMenu) -> void:
+	if pm == null:
+		return
+	var p := StyleBoxFlat.new()
+	p.bg_color = Color(0.07, 0.12, 0.20, 0.99)
+	p.border_color = Color(0.22, 0.74, 0.97, 0.40)
+	p.set_border_width_all(1)
+	p.set_corner_radius_all(8)
+	p.set_content_margin_all(6)
+	pm.add_theme_stylebox_override("panel", p)
+	var hov := StyleBoxFlat.new()
+	hov.bg_color = Color(0.14, 0.32, 0.48, 1.0)
+	hov.set_corner_radius_all(5)
+	pm.add_theme_stylebox_override("hover", hov)
+	pm.add_theme_color_override("font_color", TEXT_MAIN)
+	pm.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
+	pm.add_theme_color_override("font_disabled_color", TEXT_MUTED)
+	pm.add_theme_color_override("font_accelerator_color", TEXT_MUTED)
+
+
+## 粗体字形（优先系统中文字体，缺失时自动回退默认字体，绝不因字体缺失报错）
+func _get_bold_font() -> Font:
+	if _bold_font != null:
+		return _bold_font
+	var sf := SystemFont.new()
+	sf.font_names = PackedStringArray([
+		"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI",
+		"Noto Sans CJK SC", "Source Han Sans SC", "sans-serif",
+	])
+	sf.font_weight = 700
+	sf.allow_system_fallback = true
+	_bold_font = sf
+	return _bold_font
+
+
+# ============================ 实时准星预览盒（纯 _draw 自绘） ============================
+
+func _on_settings_changed() -> void:
+	_refresh_preview_state()
+
+
+## 同步「样式 / 线长 / 粗细」文字回读并请求当帧重绘预览
+func _refresh_preview_state() -> void:
+	if preview_state != null and is_instance_valid(preview_state) and SettingsManager != null:
+		var idx: int = clampi(SettingsManager.crosshair_style, 0, SettingsManager.CROSSHAIR_STYLES.size() - 1)
+		var sname: String = String(SettingsManager.CROSSHAIR_STYLES[idx])
+		preview_state.text = "%s / %d px / %d px" % [
+			sname,
+			int(round(SettingsManager.crosshair_size)),
+			int(round(SettingsManager.crosshair_thickness)),
+		]
+	if crosshair_preview != null and is_instance_valid(crosshair_preview):
+		crosshair_preview.queue_redraw()
+
+
+## 预览盒自绘入口：把纯几何指令逐条落到 CanvasItem（仅在 draw 信号内调用，合法上下文）
+func _on_crosshair_preview_draw() -> void:
+	var canvas: Control = crosshair_preview
+	if canvas == null or not is_instance_valid(canvas):
+		return
+	for op in _build_preview_draw_ops(canvas.size):
+		match String(op[0]):
+			"rect":
+				canvas.draw_rect(op[1], op[2], op[3], op[4])
+			"line":
+				canvas.draw_line(op[1], op[2], op[3], op[4])
+			"arc":
+				canvas.draw_arc(op[1], op[2], op[3], op[4], int(op[5]), op[6], op[7], op[8])
+
+
+## 纯几何生成（不触碰 CanvasItem，可在无头环境直接断言）：底板 / 棋盘 / 天光 / 辅助线 / 边框 / 切角 / 准星
+func _build_preview_draw_ops(sz: Vector2) -> Array:
+	var ops: Array = []
+	if sz.x <= 2.0 or sz.y <= 2.0:
+		return ops
+
+	# 底板
+	ops.append(["rect", Rect2(Vector2.ZERO, sz), Color(0.055, 0.090, 0.160, 1.0), true, -1.0])
+	# 深蓝灰棋盘格（180×110 只有十来格，开销可忽略）
+	var cols: int = int(ceil(sz.x / PREVIEW_CELL))
+	var rows: int = int(ceil(sz.y / PREVIEW_CELL))
+	var clip := Rect2(Vector2.ZERO, sz)
+	for cy in range(rows):
+		for cx in range(cols):
+			if (cx + cy) % 2 == 0:
+				continue
+			var p := Vector2(float(cx) * PREVIEW_CELL, float(cy) * PREVIEW_CELL)
+			ops.append(["rect", Rect2(p, Vector2(PREVIEW_CELL, PREVIEW_CELL)).intersection(clip), Color(0.085, 0.130, 0.220, 1.0), true, -1.0])
+	# 顶部天光渐层（三层半透明横带，模拟实景天空暗底）
+	for i in range(3):
+		var band_h: float = sz.y * 0.09
+		var a: float = maxf(0.055 - float(i) * 0.015, 0.0)
+		ops.append(["rect", Rect2(0.0, float(i) * band_h * 0.5, sz.x, band_h), Color(0.22, 0.62, 0.95, a), true, -1.0])
+	# 极淡战术辅助十字线
+	var grid := Color(0.22, 0.74, 0.97, 0.10)
+	ops.append(["line", Vector2(sz.x * 0.5, 0.0), Vector2(sz.x * 0.5, sz.y), grid, 1.0])
+	ops.append(["line", Vector2(0.0, sz.y * 0.5), Vector2(sz.x, sz.y * 0.5), grid, 1.0])
+	# 1px 天空蓝边框
+	ops.append(["rect", Rect2(0.5, 0.5, sz.x - 1.0, sz.y - 1.0), Color(0.22, 0.74, 0.97, 0.45), false, 1.0])
+	# 四角战术切角
+	var tick_col := Color(0.30, 0.86, 1.0, 0.85)
+	var t: float = 9.0
+	var o: float = 1.0
+	ops.append(["line", Vector2(o, o), Vector2(o + t, o), tick_col, 1.0])
+	ops.append(["line", Vector2(o, o), Vector2(o, o + t), tick_col, 1.0])
+	ops.append(["line", Vector2(sz.x - o, o), Vector2(sz.x - o - t, o), tick_col, 1.0])
+	ops.append(["line", Vector2(sz.x - o, o), Vector2(sz.x - o, o + t), tick_col, 1.0])
+	ops.append(["line", Vector2(o, sz.y - o), Vector2(o + t, sz.y - o), tick_col, 1.0])
+	ops.append(["line", Vector2(o, sz.y - o), Vector2(o, sz.y - o - t), tick_col, 1.0])
+	ops.append(["line", Vector2(sz.x - o, sz.y - o), Vector2(sz.x - o - t, sz.y - o), tick_col, 1.0])
+	ops.append(["line", Vector2(sz.x - o, sz.y - o), Vector2(sz.x - o, sz.y - o - t), tick_col, 1.0])
+	# 当帧准星
+	_append_preview_crosshair_ops(ops, sz * 0.5)
+	return ops
+
+
+## 复刻局内 GameHUD 的 CF A/B/C 三型准星几何（静态间距 6px，不参与动态扩散）
+func _append_preview_crosshair_ops(ops: Array, c: Vector2) -> void:
+	var style: int = 1
+	var col: Color = Color(0.18, 1.0, 0.38, 0.98)
+	var raw_len: float = 10.0
+	var raw_thick: float = 2.0
+	var show_dot: bool = false
+	var show_lines: bool = true
+	var show_outline: bool = true
+	if SettingsManager != null:
+		style = SettingsManager.crosshair_style
+		col = SettingsManager.get_crosshair_color()
+		raw_len = SettingsManager.crosshair_size
+		raw_thick = SettingsManager.crosshair_thickness
+		show_dot = SettingsManager.crosshair_dot
+		show_lines = SettingsManager.crosshair_show_lines
+		show_outline = SettingsManager.crosshair_outline
+
+	var length: float = maxf(6.0, raw_len)
+	var thick: float = maxf(1.6, raw_thick)
+	var gap: float = 6.0
+	var half_t: float = thick * 0.5
+	var outline_px: float = 1.0
+	var outline_col := Color(0.02, 0.04, 0.08, minf(0.94, col.a))
+
+	if style == 1:
+		if show_lines:
+			var ring_r: float = clampf(gap + length * 0.45, 9.0, 36.0)
+			var ring_w: float = maxf(1.6, thick * 0.85)
+			if show_outline:
+				ops.append(["arc", c, ring_r, 0.0, TAU, 56, outline_col, ring_w + outline_px * 2.1, true])
+			ops.append(["arc", c, ring_r, 0.0, TAU, 56, col, ring_w, true])
+	elif show_lines:
+		if style == 0:
+			_append_preview_ch_rect(ops, Rect2(c.x - half_t, c.y - gap - length, thick, length), col, show_outline, outline_col, outline_px)
+		_append_preview_ch_rect(ops, Rect2(c.x - half_t, c.y + gap, thick, length), col, show_outline, outline_col, outline_px)
+		_append_preview_ch_rect(ops, Rect2(c.x - gap - length, c.y - half_t, length, thick), col, show_outline, outline_col, outline_px)
+		_append_preview_ch_rect(ops, Rect2(c.x + gap, c.y - half_t, length, thick), col, show_outline, outline_col, outline_px)
+
+	if show_dot:
+		var dot_sz: float = maxf(2.4, thick + 0.8)
+		_append_preview_ch_rect(ops, Rect2(c.x - dot_sz * 0.5, c.y - dot_sz * 0.5, dot_sz, dot_sz), col, show_outline, outline_col, outline_px)
+
+
+func _append_preview_ch_rect(ops: Array, rect: Rect2, col: Color, with_outline: bool, outline_col: Color, outline_px: float) -> void:
+	if with_outline:
+		ops.append(["rect", rect.grow(outline_px), outline_col, true, -1.0])
+	ops.append(["rect", rect, col, true, -1.0])

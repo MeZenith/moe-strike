@@ -18,7 +18,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.04, 0.09, 0.18, 0.48)
+color = Color(0.02, 0.05, 0.10, 0.62)
 
 [node name="Center" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -29,17 +29,47 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="Card" type="PanelContainer" parent="Center"]
-custom_minimum_size = Vector2(680, 540)
+custom_minimum_size = Vector2(720, 566)
 layout_mode = 2
 
 [node name="VBox" type="VBoxContainer" parent="Center/Card"]
 layout_mode = 2
 theme_override_constants/separation = 14
 
-[node name="Title" type="Label" parent="Center/Card/VBox"]
+[node name="TitleRow" type="HBoxContainer" parent="Center/Card/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TitleMain" type="Label" parent="Center/Card/VBox/TitleRow"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 22
-text = "系统设置 // SETTINGS"
+text = "系统设置"
+
+[node name="TitleSlash" type="Label" parent="Center/Card/VBox/TitleRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.22, 0.8, 1, 1)
+theme_override_font_sizes/font_size = 22
+text = "//"
+
+[node name="TitleSub" type="Label" parent="Center/Card/VBox/TitleRow"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.78, 0.92, 0.85)
+theme_override_font_sizes/font_size = 15
+text = "SETTINGS"
+vertical_alignment = 1
+
+[node name="TitleSpacer" type="Control" parent="Center/Card/VBox/TitleRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="FovLockTag" type="Label" parent="Center/Card/VBox/TitleRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.64, 0.76, 1)
+theme_override_font_sizes/font_size = 12
+text = "FOV 70° 竞技锁定"
+vertical_alignment = 1
 
 [node name="Tabs" type="TabContainer" parent="Center/Card/VBox"]
 layout_mode = 2
@@ -48,6 +78,54 @@ size_flags_vertical = 3
 [node name="操作与准星" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
 layout_mode = 2
 theme_override_constants/separation = 10
+
+[node name="PreviewRow" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="CrosshairPreview" type="Control" parent="Center/Card/VBox/Tabs/操作与准星/PreviewRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(180, 110)
+layout_mode = 2
+size_flags_vertical = 0
+mouse_filter = 2
+
+[node name="Tag" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/PreviewRow/CrosshairPreview"]
+layout_mode = 0
+offset_left = 9.0
+offset_top = 6.0
+offset_right = 175.0
+offset_bottom = 22.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.55, 0.8, 1, 0.9)
+theme_override_font_sizes/font_size = 10
+text = "PREVIEW // 实时准星"
+
+[node name="PreviewInfo" type="VBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星/PreviewRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+theme_override_constants/separation = 5
+
+[node name="PreviewTitle" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/PreviewRow/PreviewInfo"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "准星实时预览"
+
+[node name="PreviewDesc" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/PreviewRow/PreviewInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 11
+text = "拖动下方任意准星滑块、切换样式或颜色，预览当帧同步刷新"
+autowrap_mode = 3
+
+[node name="PreviewState" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/PreviewRow/PreviewInfo"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.22, 0.8, 1, 0.85)
+theme_override_font_sizes/font_size = 11
+text = "B 型 · CF 纯净圆环 / 10 px / 2 px"
 
 [node name="R1" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
 layout_mode = 2
@@ -95,30 +173,6 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(64, 0)
 layout_mode = 2
 text = "0.55x"
-horizontal_alignment = 2
-
-[node name="R3" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
-layout_mode = 2
-
-[node name="L" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R3"]
-custom_minimum_size = Vector2(160, 0)
-layout_mode = 2
-text = "基础视野 FOV"
-
-[node name="FovSlider" type="HSlider" parent="Center/Card/VBox/Tabs/操作与准星/R3"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-min_value = 75.0
-max_value = 110.0
-step = 1.0
-value = 75.0
-
-[node name="FovVal" type="Label" parent="Center/Card/VBox/Tabs/操作与准星/R3"]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(64, 0)
-layout_mode = 2
-text = "75°"
 horizontal_alignment = 2
 
 [node name="R3b" type="HBoxContainer" parent="Center/Card/VBox/Tabs/操作与准星"]
@@ -426,38 +480,6 @@ custom_minimum_size = Vector2(64, 0)
 layout_mode = 2
 text = "80%"
 horizontal_alignment = 2
-
-[node name="个人资料" type="VBoxContainer" parent="Center/Card/VBox/Tabs"]
-visible = false
-layout_mode = 2
-theme_override_constants/separation = 14
-
-[node name="P1" type="HBoxContainer" parent="Center/Card/VBox/Tabs/个人资料"]
-layout_mode = 2
-
-[node name="L" type="Label" parent="Center/Card/VBox/Tabs/个人资料/P1"]
-custom_minimum_size = Vector2(160, 0)
-layout_mode = 2
-text = "默认特工昵称"
-
-[node name="ProfileNameEdit" type="LineEdit" parent="Center/Card/VBox/Tabs/个人资料/P1"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
-placeholder_text = "输入默认昵称"
-
-[node name="P2" type="HBoxContainer" parent="Center/Card/VBox/Tabs/个人资料"]
-layout_mode = 2
-
-[node name="L" type="Label" parent="Center/Card/VBox/Tabs/个人资料/P2"]
-custom_minimum_size = Vector2(160, 0)
-layout_mode = 2
-text = "默认偏好阵营"
-
-[node name="ProfileTeamOpt" type="OptionButton" parent="Center/Card/VBox/Tabs/个人资料/P2"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 3
 
 [node name="Footer" type="HBoxContainer" parent="Center/Card/VBox"]
 layout_mode = 2

@@ -13,6 +13,8 @@ const LightingPresetMgr = preload("res://scripts/world/LightingPresetManager.gd"
 
 const SETTINGS_PATH: String = "user://settings.cfg"
 const BASE_MOUSE_RAD: float = 0.0022   # 灵敏度 = 1.0 时每像素对应的弧度
+## 竞技黄金视野锁定值：16:9 下敌人尺寸、持枪透视与屏幕信息量最均衡，任何界面都不再改写它
+const FIXED_COMPETITIVE_FOV: float = 70.0
 
 # === 混音总线基线（对应 default_bus_layout.tres，音量设置在此基础上再整体缩放）===
 const BUS_SFX_BASE_DB: float = 0.0     # 枪声/换弹/脚步总线基线：0.0 dB，确保本地枪声与脚步清晰扎实
@@ -60,7 +62,7 @@ const LIGHTING_PRESETS: Array[Dictionary] = [
 # === 操作与准星 ===
 var mouse_sensitivity: float = 1.0
 var scope_sens_mult: float = 0.55
-var fov: float = 70.0   # 竞技黄金视野：16:9 下敌人尺寸与持枪透视最均衡，固定锁定 70°
+var fov: float = FIXED_COMPETITIVE_FOV   # 竞技黄金视野：固定锁定 70°，不再由任何滑块改写
 var crosshair_style: int = 1       # 0=A型十字, 1=B型CF纯净圆环, 2=C型T字顶部缺口
 var crosshair_color_idx: int = 0   # 兼容旧版预设色下标（用于旧配置平滑迁移）
 var crosshair_color: Color = Color(0.18, 1.0, 0.38, 0.98) # 自由准星颜色（支持任意调色盘与快捷色块）
@@ -89,6 +91,8 @@ var ui_volume: float = 0.80
 
 # === 个人资料与上次联机记忆 ===
 var player_name: String = ""
+## 6 位学园专属编号（如 104826）：首次启动生成一次后永久固定，大厅左下名片展示
+var player_uid: String = ""
 var last_ip: String = "127.0.0.1"
 var last_port: int = 27015
 var preferred_team: int = 0
@@ -111,15 +115,13 @@ func load_settings() -> void:
 	if cfg.load(SETTINGS_PATH) != OK:
 		if player_name.is_empty():
 			player_name = "阿罗娜小队_%02d" % (randi() % 90 + 10)
+		_ensure_player_uid(cfg)
 		return
 
 	mouse_sensitivity = clampf(float(cfg.get_value("controls", "mouse_sensitivity", 1.0)), 0.15, 5.0)
 	scope_sens_mult = clampf(float(cfg.get_value("controls", "scope_sens_mult", 0.55)), 0.1, 1.5)
-	# 固定竞技 FOV：收敛进 68~74° 窄区间；历史默认 75.0 的旧存档直接落到 70.0，更高的旧值落回 74.0
-	var saved_fov: float = float(cfg.get_value("controls", "fov", 70.0))
-	if is_equal_approx(saved_fov, 75.0):
-		saved_fov = 70.0
-	fov = clampf(saved_fov, 68.0, 74.0)
+	# 竞技 FOV 彻底锁死 70°：无论旧存档写过多少（含历史 75 / 90 / 110），一律强制回到黄金竞技视野
+	fov = FIXED_COMPETITIVE_FOV
 	crosshair_style = clampi(int(cfg.get_value("controls", "crosshair_style", 1)), 0, CROSSHAIR_STYLES.size() - 1)
 	crosshair_color_idx = clampi(int(cfg.get_value("controls", "crosshair_color_idx", 0)), 0, CROSSHAIR_COLORS.size() - 1)
 	var fallback_col: Color = CROSSHAIR_COLORS[crosshair_color_idx]["color"]
@@ -152,6 +154,19 @@ func load_settings() -> void:
 	last_ip = String(cfg.get_value("profile", "last_ip", "127.0.0.1"))
 	last_port = clampi(int(cfg.get_value("profile", "last_port", 27015)), 1, 65535)
 	preferred_team = clampi(int(cfg.get_value("profile", "preferred_team", 0)), 0, 1)
+	_ensure_player_uid(cfg)
+
+
+## 读取 / 生成 6 位学园专属编号（UID 101000~109999），首次生成后立刻落盘、
+## 以后每次启动都保持同一个编号（大厅左下名片与后续战绩绑定都靠它）
+func _ensure_player_uid(cfg: ConfigFile) -> void:
+	var saved: String = String(cfg.get_value("profile", "uid", "")).strip_edges()
+	if saved.length() == 6 and saved.is_valid_int():
+		player_uid = saved
+		return
+	player_uid = "10%04d" % (randi() % 9000 + 1000)
+	cfg.set_value("profile", "uid", player_uid)
+	cfg.save(SETTINGS_PATH)
 
 
 ## 保存全部设置到本地 user://settings.cfg，并立即应用生效
@@ -185,6 +200,7 @@ func save_settings() -> void:
 	cfg.set_value("audio", "ui_volume", ui_volume)
 
 	cfg.set_value("profile", "player_name", player_name)
+	cfg.set_value("profile", "uid", player_uid)
 	cfg.set_value("profile", "last_ip", last_ip)
 	cfg.set_value("profile", "last_port", last_port)
 	cfg.set_value("profile", "preferred_team", preferred_team)
@@ -199,7 +215,7 @@ func save_settings() -> void:
 func reset_defaults() -> void:
 	mouse_sensitivity = 1.0
 	scope_sens_mult = 0.55
-	fov = 70.0
+	fov = FIXED_COMPETITIVE_FOV
 	crosshair_style = 1
 	crosshair_color_idx = 0
 	crosshair_color = CROSSHAIR_COLORS[0]["color"]

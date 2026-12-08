@@ -108,6 +108,7 @@ func _ready() -> void:
 	_load_saved_profile()
 	_apply_concept_art_styles()
 	_connect_signals()
+	_setup_inline_rename()
 	_select_team(_selected_team)
 	_close_all_drawers()
 	_switch_armory_tab("weapons")
@@ -337,6 +338,7 @@ func _refresh_profile_card() -> void:
 	var is_blue := (_selected_team == NetworkManager.TEAM_BLUE)
 	btn_profile_team.text = "蔚蓝小队 ⇄" if is_blue else "樱花小队 ⇄"
 	_style_action_btn(btn_profile_team, Color(0.08, 0.56, 0.88, 0.95) if is_blue else Color(0.90, 0.30, 0.62, 0.95), SKY_CYAN if is_blue else SAKURA_PINK)
+	_update_uid_subtitle()
 
 	# 左侧名片头像框随阵营切换亮天蓝/樱粉发光描边
 	var af_sb := StyleBoxFlat.new()
@@ -414,6 +416,148 @@ func _make_placeholder_portrait(char_id: String) -> Texture2D:
 	var tex := ImageTexture.create_from_image(img)
 	_placeholder_portraits[char_id] = tex
 	return tex
+
+
+# ==================== 左下角名片：内联改名 + 持久化 UID 副标题 ====================
+
+## 把「角色名 + 改名按钮」包进一行 HBox，保持原纵排顺序不变（纯代码补装，不动 .tscn）
+func _setup_inline_rename() -> void:
+	if not is_instance_valid(profile_name_lbl):
+		return
+	var info_col: Node = profile_name_lbl.get_parent()
+	if info_col == null or info_col.has_node("NameRow"):
+		return
+	var row := HBoxContainer.new()
+	row.name = "NameRow"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 6)
+	info_col.add_child(row)
+	info_col.move_child(row, profile_name_lbl.get_index())
+	info_col.remove_child(profile_name_lbl)
+	profile_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	profile_name_lbl.clip_text = true
+	row.add_child(profile_name_lbl)
+
+	var edit_btn := Button.new()
+	edit_btn.name = "InlineRenameBtn"
+	edit_btn.text = "改名"
+	edit_btn.tooltip_text = "修改昵称（最多 16 字）"
+	edit_btn.custom_minimum_size = Vector2(44, 20)
+	edit_btn.focus_mode = Control.FOCUS_NONE
+	edit_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	edit_btn.add_theme_font_size_override("font_size", 11)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.10, 0.18, 0.30, 0.55)
+	sb.border_color = Color(0.30, 0.62, 0.88, 0.45)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(5)
+	sb.content_margin_left = 6
+	sb.content_margin_right = 6
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	var sbh: StyleBoxFlat = sb.duplicate() as StyleBoxFlat
+	sbh.bg_color = Color(0.12, 0.34, 0.52, 0.75)
+	sbh.border_color = SKY_CYAN
+	edit_btn.add_theme_stylebox_override("normal", sb)
+	edit_btn.add_theme_stylebox_override("hover", sbh)
+	edit_btn.add_theme_stylebox_override("pressed", sbh)
+	edit_btn.add_theme_stylebox_override("focus", sbh)
+	edit_btn.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94, 0.90))
+	edit_btn.add_theme_color_override("font_hover_color", SKY_CYAN)
+	edit_btn.add_theme_color_override("font_pressed_color", SKY_CYAN)
+	edit_btn.pressed.connect(_begin_inline_rename)
+	row.add_child(edit_btn)
+	_attach_hover_lift(edit_btn, -1.0)
+
+
+## 点击「改名」：就地切换成紧凑深色 LineEdit（复用同一实例，不反复建节点）
+func _begin_inline_rename() -> void:
+	if not is_instance_valid(profile_name_lbl):
+		return
+	var row: Node = profile_name_lbl.get_parent()
+	if row == null:
+		return
+	var le: LineEdit = row.get_node_or_null("InlineRenameEdit") as LineEdit
+	if le == null:
+		le = LineEdit.new()
+		le.name = "InlineRenameEdit"
+		le.max_length = 16
+		le.custom_minimum_size = Vector2(108, 22)
+		le.add_theme_font_size_override("font_size", 14)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.11, 0.19, 0.96)
+		sb.border_color = Color(0.22, 0.74, 0.97, 0.85)
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(5)
+		sb.content_margin_left = 5
+		sb.content_margin_right = 5
+		sb.content_margin_top = 2
+		sb.content_margin_bottom = 2
+		le.add_theme_stylebox_override("normal", sb)
+		le.add_theme_stylebox_override("focus", sb)
+		le.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0, 1.0))
+		le.add_theme_color_override("caret_color", SKY_CYAN)
+		le.text_submitted.connect(func(_t: String) -> void: _commit_inline_rename())
+		le.focus_exited.connect(func() -> void: _commit_inline_rename())
+		row.add_child(le)
+	le.text = String(profile_name_lbl.text).strip_edges()
+	le.visible = true
+	profile_name_lbl.visible = false
+	var btn := row.get_node_or_null("InlineRenameBtn") as Button
+	if btn != null:
+		btn.visible = false
+	le.grab_focus()
+	le.select_all()
+
+
+## 回车或失焦落库：写回 SettingsManager.player_name + 存盘，并同步名牌与两张输入框
+func _commit_inline_rename() -> void:
+	if not is_instance_valid(profile_name_lbl):
+		return
+	var row: Node = profile_name_lbl.get_parent()
+	if row == null:
+		return
+	var le: LineEdit = row.get_node_or_null("InlineRenameEdit") as LineEdit
+	if le == null or not le.visible:
+		return
+	var new_name: String = le.text.strip_edges()
+	if new_name.length() > 16:
+		new_name = new_name.substr(0, 16)
+	le.visible = false
+	profile_name_lbl.visible = true
+	var btn := row.get_node_or_null("InlineRenameBtn") as Button
+	if btn != null:
+		btn.visible = true
+	if new_name.is_empty():
+		return
+	profile_name_lbl.text = new_name
+	if SettingsManager != null:
+		SettingsManager.player_name = new_name
+		SettingsManager.save_settings()
+	# 同步「创建房间 / 加入房间」抽屉里的昵称框，三处永不打架
+	if is_instance_valid(host_name_edit) and host_name_edit.text != new_name:
+		host_name_edit.text = new_name
+	if is_instance_valid(join_name_edit) and join_name_edit.text != new_name:
+		join_name_edit.text = new_name
+	_update_uid_subtitle()
+
+
+## 把名片里写死的「LV.45 · 战术特工」改读持久化学园编号
+func _update_uid_subtitle() -> void:
+	if not is_instance_valid(profile_card):
+		return
+	var uid: String = ""
+	if SettingsManager != null:
+		uid = SettingsManager.player_uid
+	if uid.is_empty():
+		uid = "------"
+	for node in profile_card.find_children("*", "Label", true, false):
+		var lbl := node as Label
+		var txt := String(lbl.text)
+		if txt.begins_with("LV.") or txt.begins_with("UID "):
+			lbl.text = "UID %s · 战术特工" % uid
+			lbl.add_theme_color_override("font_color", Color(0.62, 0.82, 1.0, 0.92))
+			return
 
 
 func _on_settings_changed() -> void:
