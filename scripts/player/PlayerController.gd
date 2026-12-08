@@ -104,12 +104,13 @@ var _net_on_floor: bool = true
 
 # === 打击感四件套：击杀微震与命中确认音 ===
 var _hit_audio: AudioStreamPlayer = null   # 独立的 2D 命中/爆头确认音（HitFeedback 总线，不再和 3D 脚步音混用）
-var _cam_fov_base: float = 75.0            # 相机 FOV 基准值（击杀微收偏移单独叠加，互不干扰）
+var _cam_fov_base: float = 70.0            # 相机 FOV 基准值（击杀微收偏移单独叠加，互不干扰）
 var _kill_shake_timer: float = 0.0         # 击杀 0.04s 极微镜头顿挫剩余时间
 var _kill_shake_dur: float = 0.04          # 击杀微震总时长（固定 0.04s，绝不冻结联机时间缩放）
 var _kill_fov_offset: float = 0.0          # 击杀瞬间 FOV 微收量（-1.4° 起手，迅速回弹）
 var _view_punch_deg: Vector3 = Vector3.ZERO   # 拉栓 / 换弹拍弹匣微镜头顿挫（pitch_deg, 0, roll_deg）
 var _awp_rescope_level: int = 0               # AWP 开镜射击短暂退镜拉栓，结束后若仍按住右键则自动恢复倍镜
+var _queued_scope_on_ready: bool = false      # CF 切枪预开镜：切狙硬直期间预按右键，硬直结束瞬间自动秒出镜
 
 
 func _ready() -> void:
@@ -177,7 +178,7 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		if infinite_ammo:
 			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999}
 		# 初始化相机 FOV 基准值（击杀顿挫的 FOV 微收叠加在它之上）
-		_cam_fov_base = SettingsManager.fov if SettingsManager != null else 75.0
+		_cam_fov_base = SettingsManager.fov if SettingsManager != null else 70.0
 		camera.fov = _cam_fov_base
 		# 为本地玩家主相机挂载可开关的 1px 淡藏青二次元建筑描边后处理
 		if SettingsManager != null and SettingsManager.has_method("attach_anime_outline_to_camera"):
@@ -445,6 +446,16 @@ func _process_local_player(delta: float) -> void:
 		if _reload_timer <= 0.0:
 			_finish_reload()
 
+	# CF 切枪预开镜兑现：切狙硬直刚归零、玩家在硬直期间预按过右键 -> 当帧立刻秒出镜
+	if _queued_scope_on_ready and _fire_cd <= 0.0:
+		_queued_scope_on_ready = false
+		var qw: Dictionary = WeaponDB.get_weapon(current_weapon_id)
+		if bool(qw.get("has_scope", false)) and scope_level == 0 and not is_reloading:
+			scope_level = 1
+			if view_model != null and view_model.has_method("play_zoom"):
+				view_model.play_zoom()
+			_emit_hud_state()
+
 	# 后坐力视角平滑回正（单点停火后迅速回正，方便高频急停爆头）
 	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 10.5))
 	_recoil_yaw = lerpf(_recoil_yaw, 0.0, minf(1.0, delta * 10.5))
@@ -502,10 +513,16 @@ func _process_local_player(delta: float) -> void:
 		_execute_primary_fire()
 
 	# 相机 FOV（常态实时跟随 SettingsManager.fov，狙击枪开镜切 40° / 15°，M200 幻樱采用幻神极速开镜速率）
-	var base_fov: float = SettingsManager.fov if SettingsManager != null else 75.0
+	var base_fov: float = SettingsManager.fov if SettingsManager != null else 70.0
 	var target_fov: float = 15.0 if scope_level == 2 else (40.0 if scope_level == 1 else base_fov)
 	var ads_speed: float = float(w.get("ads_lerp_speed", 18.0))
+	var is_scoping: bool = bool(w.get("has_scope", false)) and scope_level > 0
+	if is_scoping:
+		# CF 右键一按“啪”一下秒出镜：开镜不吃慢速 lerp，极速贴近目标倍镜 FOV（关镜仍保持平滑回弹）
+		ads_speed = maxf(ads_speed, 48.0)
 	_cam_fov_base = lerpf(_cam_fov_base, target_fov, minf(1.0, delta * ads_speed))
+	if is_scoping and absf(_cam_fov_base - target_fov) <= 0.2:
+		_cam_fov_base = target_fov   # 收尾一步吸死，避免慢悠悠爬最后一度
 	# 击杀瞬间的 FOV 微收（-1.4°）叠加在基准值之上并迅速回弹，形成干脆的顿挫感
 	_kill_fov_offset = lerpf(_kill_fov_offset, 0.0, minf(1.0, delta * 22.0))
 	camera.fov = clampf(_cam_fov_base - _kill_fov_offset, 1.0, 179.0)
@@ -665,8 +682,8 @@ func _step_cf_movement_and_jumps(
 	_air_saved_horiz_vel = Vector3(velocity.x, 0.0, velocity.z)
 
 	# 5. CF 跳蹲二段高跳上箱（严格限制单次起跳仅能触发 1 次 + 高墙检测防越界！）
-	if not _air_double_jump_used and _is_crouching and _air_time >= 0.08:
-		var want_vault_jump: bool = jump_just_pressed or (crouch_just_pressed and velocity.y <= 3.2)
+	if not _air_double_jump_used and _is_crouching and _air_time >= 0.06:
+		var want_vault_jump: bool = jump_just_pressed or (crouch_just_pressed and velocity.y <= 3.8)
 		if want_vault_jump and _can_trigger_ledge_double_jump(wish_dir):
 			_air_double_jump_used = true
 			_jump_buffer_timer = 0.0
@@ -841,12 +858,18 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	_mag_refilled_early = false
 	scope_level = 0
 	_awp_rescope_level = 0
+	_queued_scope_on_ready = false
 	_view_punch_deg = Vector3.ZERO
 	_spray_count = 0
 	_spray_decay_timer = 0.0
 	var w_cfg: Dictionary = WeaponDB.get_weapon(weapon_id)
-	# M200 · 幻樱 对齐 CF 幻神极速切狙硬直（拍机匣后即可瞬狙），其余武器沿用 0.28s
-	_fire_cd = 0.44 if weapon_id == "m200_huanying" else float(w_cfg.get("draw_time", 0.28))
+	# CF 极速切狙硬直：M200 · 幻樱英雄级快切 0.32s、AWP 0.38s，其余武器沿用配置 draw_time
+	if weapon_id == "m200_huanying":
+		_fire_cd = 0.32
+	elif weapon_id == "awp":
+		_fire_cd = 0.38
+	else:
+		_fire_cd = float(w_cfg.get("draw_time", 0.28))
 
 	if view_model.has_method("equip_weapon"):
 		view_model.equip_weapon(weapon_id, is_silenced)
@@ -936,6 +959,10 @@ func _handle_alt_fire() -> void:
 		# 狙击枪拉大栓中途禁止手动开镜，等拉栓结束自动接管
 		if view_model != null and view_model.has_method("is_playing_bolt") and view_model.is_playing_bolt():
 			return
+		# CF 切枪预开镜：切狙硬直期间按右键先记下意图，硬直一结束立刻秒出镜（已开镜时右键仍是正常关镜）
+		if _fire_cd > 0.0 and scope_level == 0:
+			_queued_scope_on_ready = true
+			return
 		# 两段光学开镜循环：关 -> 1倍 -> 2倍 -> 关
 		if view_model.has_method("cancel_inspect"):
 			view_model.cancel_inspect()
@@ -982,9 +1009,10 @@ func _calc_spread_direction(w: Dictionary, shot_index: int = 0, aim_basis: Basis
 	var pattern_x_deg: float = 0.0
 	var pattern_y_deg: float = 0.0
 
-	if bool(w.get("has_scope", false)) and scope_level > 0 and is_still:
-		# 狙击枪（AWP / M200 · 幻樱）急停开镜（含瞬镜）指哪打哪！
-		spread_deg = (0.02 if current_weapon_id == "m200_huanying" else 0.04) * crouch_spread_mult
+	if bool(w.get("has_scope", false)) and scope_level > 0 and on_floor_now and horiz_spd <= 2.3:
+		# CF 闪身瞬狙宽容窗：开镜站定、闪身急停、开镜小碎步（≤2.3m/s）统统指哪打哪
+		# （M200 · 幻樱 0.02° / AWP 0.05°，蹲姿继续乘 crouch_spread_mult；空中或高速奔跑仍走下方惩罚）
+		spread_deg = (0.02 if current_weapon_id == "m200_huanying" else 0.05) * crouch_spread_mult
 	else:
 		# 1. 跑动/空中散布惩罚（急停或蹲下即可消除）
 		if horiz_spd >= 0.7:
@@ -1332,6 +1360,7 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 	is_alive = false
 	scope_level = 0
 	_awp_rescope_level = 0
+	_queued_scope_on_ready = false
 	_view_punch_deg = Vector3.ZERO
 	is_reloading = false
 	_respawn_left = GameManager.RESPAWN_DELAY

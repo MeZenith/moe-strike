@@ -14,31 +14,32 @@ const GRAVITY: float = 20.32
 # 起跳初速约 268.3 u/s，换算后约 6.82 m/s；这个高度正好让连跳有节奏感。
 const JUMP_VELOCITY: float = 6.82
 # 地面加速度。GoldSrc 的 accel 是 10，单位不是 m/s²，而是“每秒把速度往目标推多少比例”。
-const GROUND_ACCEL: float = 10.0
+const GROUND_ACCEL: float = 13.5
 # 空中加速度。它比地面大，但真正制造“空中甩鼠加速”的是下面的 AIR_MAX_WISH_SPEED。
-const AIR_ACCEL: float = 12.0
+const AIR_ACCEL: float = 15.0
 # 空中每帧只允许把 30 u/s（0.762 m/s）的“期望速度投影”当作加速目标。
 # 这是连跳/空中转向的灵魂：锁的是沿输入方向的投影，不是总速度。
 const AIR_MAX_WISH_SPEED: float = 0.762
 # 地面摩擦系数。经典 GoldSrc 的 friction = 4。
-const FRICTION: float = 4.0
-# 摩擦计算时的最小控制速度 100 u/s（2.54 m/s）。
+const FRICTION: float = 5.6
+# 摩擦计算时的最小控制速度（m/s）。
 # 低速时仍按这个下限扣速度，所以松键/反方向会“啪”一下停住，而不是滑冰。
-const STOP_SPEED: float = 2.54
+# CF 手感：下限抬到 3.0 配合 FRICTION 5.6，急停/小碎步闪身更干脆、零滑冰感。
+const STOP_SPEED: float = 3.0
 # 蹲下移动倍率（约 34%）。
 const CROUCH_MULT: float = 0.34
 # 静步移动倍率（约 52%）。
 const WALK_MULT: float = 0.52
 
 # —— CF 身法调参区（亲民静音鬼跳 + 跳蹲二段上箱高跳，绝不破坏常态 CS1.6 急停）——
-# 鬼跳连跳水平移速平滑上限倍率（约 1.22 倍武器基础移速，既爽快又不超音速破坏竞技）
-const GHOST_HOP_MAX_SPEED_MULT: float = 1.22
-# 蹲姿连续跳跃的宽容落地衔接窗口（秒）：落地 0.18s 内补按空格仍可无缝保留速度不掉速
-const GHOST_HOP_GRACE_WINDOW: float = 0.18
-# 落地前提前按空格的跳跃预输入窗口（秒）：落前 0.18s 内按空格一触地自动起跳
-const JUMP_BUFFER_WINDOW: float = 0.18
+# 鬼跳连跳水平移速平滑上限倍率（约 1.26 倍武器基础移速，既爽快又不超音速破坏竞技）
+const GHOST_HOP_MAX_SPEED_MULT: float = 1.26
+# 蹲姿连续跳跃的宽容落地衔接窗口（秒）：落地 0.22s 内补按空格仍可无缝保留速度不掉速
+const GHOST_HOP_GRACE_WINDOW: float = 0.22
+# 落地前提前按空格的跳跃预输入窗口（秒）：落前 0.22s 内按空格一触地自动起跳
+const JUMP_BUFFER_WINDOW: float = 0.22
 # CF 跳蹲贴近高箱触发二段上箱跳时的竖直初速（m/s，稳定跃上 1.30m~1.45m 高箱/小巴车顶）
-const DOUBLE_JUMP_LEDGE_VEL: float = 5.15
+const DOUBLE_JUMP_LEDGE_VEL: float = 5.45
 
 # 输入方向接近 0 时直接视为没有输入，避免 normalize() 出现 NaN。
 const WISH_DIR_EPSILON_SQ: float = 0.000001
