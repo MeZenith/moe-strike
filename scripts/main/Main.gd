@@ -217,6 +217,7 @@ func _show_loading_overlay(title_text: String, sub_text: String) -> void:
 	_loading_sub.text = sub_text
 	_loading_bar.value = 12.0
 	# 直接以完全不透明显示官方海报遮罩，彻底遮住切场过程不透底
+	_loading_layer.visible = true
 	_loading_root.modulate.a = 1.0
 	_loading_root.visible = true
 
@@ -239,6 +240,8 @@ func _hide_loading_overlay() -> void:
 	_loading_tween.chain().tween_callback(func() -> void:
 		if is_instance_valid(_loading_root):
 			_loading_root.visible = false
+		if is_instance_valid(_loading_layer):
+			_loading_layer.visible = false
 	)
 
 

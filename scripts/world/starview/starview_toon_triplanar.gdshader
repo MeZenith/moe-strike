@@ -199,25 +199,38 @@ void fragment() {
 
 // ============================================================================
 // 自定义柔和二次元动漫双色阶光照（Smoothstep 柔和二阶：暖奶油亮面 × 清透蓝紫影面）
+// 关键修复：仅全局方向光（LIGHT_IS_DIRECTIONAL）输出冷影托底色；
+//          局部点光源/聚光灯（如地下通道 OmniLight3D）严格乘以真实 ATTENUATION，
+//          确保射程外（ATTENUATION == 0）贡献严格归零，彻底根除 Forward+ 64x64 簇光照半透明方块！
 // ============================================================================
 void light() {
 	float ndotl = dot(NORMAL, LIGHT);
 	// 柔和二阶漫反射过渡：保留干净动画色块边界，无写实灰暗渐变
 	float diffuse_band = smoothstep(toon_shadow_edge - toon_softness, toon_shadow_edge + toon_softness, ndotl);
-	float shadow_band = smoothstep(0.14, 0.86, ATTENUATION);
-	float lit_factor = diffuse_band * shadow_band;
 
-	// 受光面保持清爽暖奶油色，阴影面切入通透天蓝/淡紫冷影（含温和冷影托底，永不发黑）
-	vec3 ramp_color = mix(toon_shadow_tint * toon_shadow_lift, toon_lit_tint, lit_factor);
-	// 严格除以 PI 对齐 Forward+ 能量基准，再轻度柔压极端高亮防止多光源叠加漂白地面
-	vec3 contrib = ALBEDO * LIGHT_COLOR * ramp_color / PI;
-	DIFFUSE_LIGHT += contrib / (vec3(1.0) + contrib * 0.14);
+	if (LIGHT_IS_DIRECTIONAL) {
+		float shadow_band = smoothstep(0.14, 0.86, ATTENUATION);
+		float lit_factor = diffuse_band * shadow_band;
 
-	// 非玻璃面几乎无刺眼写实高光；窗户玻璃面保留干净天空感镜面高光
-	vec3 half_v = normalize(LIGHT + VIEW);
-	float ndoth = max(dot(NORMAL, half_v), 0.0);
-	float spec_power = mix(18.0, 96.0, v_glass_mask);
-	float spec_scale = mix(0.035, 0.42, v_glass_mask);
-	float spec_term = pow(ndoth, spec_power) * spec_scale * lit_factor;
-	SPECULAR_LIGHT += LIGHT_COLOR * spec_term;
+		// 受光面保持清爽暖奶油色，阴影面切入通透天蓝/淡紫冷影（含温和冷影托底，永不发黑）
+		vec3 ramp_color = mix(toon_shadow_tint * toon_shadow_lift, toon_lit_tint, lit_factor);
+		// 严格除以 PI 对齐 Forward+ 能量基准，再轻度柔压极端高亮防止多光源叠加漂白地面
+		vec3 contrib = ALBEDO * LIGHT_COLOR * ramp_color / PI;
+		DIFFUSE_LIGHT += contrib / (vec3(1.0) + contrib * 0.14);
+
+		// 非玻璃面几乎无刺眼写实高光；窗户玻璃面保留干净天空感镜面高光
+		vec3 half_v = normalize(LIGHT + VIEW);
+		float ndoth = max(dot(NORMAL, half_v), 0.0);
+		float spec_power = mix(18.0, 96.0, v_glass_mask);
+		float spec_scale = mix(0.035, 0.42, v_glass_mask);
+		float spec_term = pow(ndoth, spec_power) * spec_scale * lit_factor;
+		SPECULAR_LIGHT += LIGHT_COLOR * spec_term;
+	} else {
+		// 局部光源（OmniLight3D / SpotLight3D）：严禁在 ATTENUATION==0 时加任何常量底色！
+		float local_lit = diffuse_band * ATTENUATION;
+		if (local_lit > 0.0001) {
+			vec3 local_contrib = ALBEDO * LIGHT_COLOR * toon_lit_tint * local_lit / PI;
+			DIFFUSE_LIGHT += local_contrib / (vec3(1.0) + local_contrib * 0.18);
+		}
+	}
 }

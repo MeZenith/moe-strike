@@ -75,10 +75,17 @@ void light() {
 	float stepped = floor(scaled) + smoothstep(0.42, 0.58, fract(scaled));
 	float cel = clamp(stepped / max(steps - 1.0, 1.0), 0.0, 1.0);
 
-	// 将实时阴影融入赛璐璐分层，背光面与屋檐下自然落入干净通透的天空冷蓝阴影
-	float lit = cel * ATTENUATION;
-	vec3 lit_tint = mix(shadow_tint.rgb, LIGHT_COLOR, lit);
-	float energy = mix(shadow_energy, 1.0, lit);
-
-	DIFFUSE_LIGHT += ALBEDO * lit_tint * energy / PI;
+	if (LIGHT_IS_DIRECTIONAL) {
+		// 将实时阴影融入赛璐璐分层，背光面与屋檐下自然落入干净通透的天空冷蓝阴影
+		float lit = cel * ATTENUATION;
+		vec3 lit_tint = mix(shadow_tint.rgb, LIGHT_COLOR, lit);
+		float energy = mix(shadow_energy, 1.0, lit);
+		DIFFUSE_LIGHT += ALBEDO * lit_tint * energy / PI;
+	} else {
+		// 局部光源严格乘以真实衰减，杜绝 Forward+ 64x64 簇光照在射程外泄露阶梯亮块
+		float local_lit = cel * ATTENUATION;
+		if (local_lit > 0.0001) {
+			DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * local_lit / PI;
+		}
+	}
 }
