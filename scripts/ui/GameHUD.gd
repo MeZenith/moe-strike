@@ -27,6 +27,16 @@ const MINIMAP_CONFIGS: Dictionary = {
 	},
 }
 
+# ── 暗夜学园战术玻璃调色板（与 Sprint C1 设置面板 100% 同源）────────────────────
+const HUD_GLASS := Color(0.06, 0.10, 0.18, 0.72)      # 藏青战术玻璃主底（透明度按块微调）
+const HUD_SKY := Color(0.22, 0.74, 0.97, 1.0)         # #38BDF8 天空蓝
+const HUD_SKY_SOFT := Color(0.22, 0.74, 0.97, 0.45)   # 天空蓝细边框
+const HUD_SAKURA := Color(0.96, 0.45, 0.71, 1.0)      # #F472B6 樱花粉
+const HUD_GOLD := Color(1.0, 0.80, 0.35, 1.0)         # 爆头金
+const HUD_TEXT := Color(0.89, 0.91, 0.94, 1.0)        # #E2E8F0 冷白正文
+const HUD_MUTED := Color(0.58, 0.64, 0.71, 1.0)       # #94A3B8 副文
+const HUD_WHISPER := Color(0.75, 0.85, 0.96, 0.55)    # 右下角 UID 水印
+
 @onready var top_left_radar: Control = $TopLeftRadar
 @onready var top_center: Control = $TopCenter
 @onready var radar_canvas: Control = %RadarCanvas
@@ -101,9 +111,16 @@ var _enemy_fire_reveal: Dictionary = {}   # peer_id -> { "until": float, "pos": 
 var _enemy_spotted_until: Dictionary = {} # peer_id -> float
 var _radar_los_timer: float = 0.0
 
+# 战术玻璃换肤的运行期节点（全部代码补装，不改 GameHUD.tscn 节点树）
+var _score_panel: PanelContainer = null
+var _score_accent_blue: ColorRect = null
+var _score_accent_pink: ColorRect = null
+var _uid_lbl: Label = null
+
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
+	_apply_tactical_hud_theme()
 	_setup_cf_crosshair_canvas()
 	_setup_hitmarker_canvas()
 	_setup_m200_scope_material()
@@ -553,13 +570,34 @@ func _on_kill_feed(entry: Dictionary) -> void:
 		return
 
 	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.05, 0.09, 0.16, 0.38)
-	sb.border_width_left = 3
-	sb.border_color = Color(0.22, 0.74, 0.97) if k_team == NetworkManager.TEAM_BLUE else Color(0.96, 0.45, 0.71)
-	sb.set_corner_radius_all(4)
-	sb.set_content_margin_all(5)
+	sb.bg_color = Color(HUD_GLASS.r, HUD_GLASS.g, HUD_GLASS.b, 0.76)
+	sb.set_corner_radius_all(5)
+	sb.content_margin_left = 0
+	sb.content_margin_right = 8
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	if is_hs:
+		# 爆头击杀：整圈补 1px 金色高亮描边，一眼从播报流里跳出来
+		sb.set_border_width_all(1)
+		sb.border_color = HUD_GOLD
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.22)
+	sb.shadow_size = 4
+	sb.shadow_offset = Vector2(0, 1)
 	panel.add_theme_stylebox_override("panel", sb)
+
+	# 左侧 3px 阵营色竖条（蓝方天空蓝 / 红方樱花粉），与卡片玻璃底分离配色
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 7)
+	panel.add_child(row)
+
+	var team_bar := ColorRect.new()
+	team_bar.color = HUD_SKY if k_team == NetworkManager.TEAM_BLUE else HUD_SAKURA
+	team_bar.custom_minimum_size = Vector2(3.0, 0.0)
+	team_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(team_bar)
 
 	var lbl := Label.new()
 	var hs_badge := ""
@@ -569,9 +607,9 @@ func _on_kill_feed(entry: Dictionary) -> void:
 		hs_badge = " [爆头]"
 	lbl.text = "%s  [%s%s]  %s" % [k_name, w_label, hs_badge, v_name]
 	lbl.add_theme_font_size_override("font_size", 13)
-	lbl.add_theme_color_override("font_color", Color(1.0, 0.80, 0.92) if is_hs else Color(1.0, 1.0, 1.0))
+	lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.94) if is_hs else HUD_TEXT)
 	_apply_text_outline(lbl)
-	panel.add_child(lbl)
+	row.add_child(lbl)
 
 	kill_feed_box.add_child(panel)
 	_kill_entries.append({"node": panel, "ttl": KILL_FEED_TTL})
@@ -981,3 +1019,233 @@ func _apply_text_outline(lbl: Label) -> void:
 	lbl.add_theme_constant_override("shadow_offset_x", 1)
 	lbl.add_theme_constant_override("shadow_offset_y", 1)
 	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.45))
+
+
+# ══════════════════════════════════════════════════════════════════════════
+#  暗夜学园 · 战术玻璃 HUD 换肤（与 Sprint C1 设置面板同一套语言）
+#  - 三块常驻 HUD 由「全透明无框」升级为「极轻薄藏青玻璃托」
+#  - 弹窗（暂停 / 复活横幅 / Tab 战绩）统一深藏青玻璃 + 饰条 + 圆角 + 阴影
+#  - 全部在代码里补装，GameHUD.tscn 节点树一字未动
+# ══════════════════════════════════════════════════════════════════════════
+func _apply_tactical_hud_theme() -> void:
+	# ── 1. 顶部中央比分栏：极轻透藏青玻璃底条，底部 2px 蓝/粉双色细线 ──
+	_score_panel = get_node_or_null("TopCenter/ScorePanel") as PanelContainer
+	if _score_panel != null:
+		var s_sb := _make_glass_sb(0.68, HUD_SKY_SOFT, &"bottom", 2, 8, 8)
+		s_sb.content_margin_left = 22
+		s_sb.content_margin_right = 22
+		s_sb.content_margin_top = 7
+		s_sb.content_margin_bottom = 9
+		s_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.26)
+		s_sb.shadow_size = 6
+		s_sb.shadow_offset = Vector2(0, 2)
+		_score_panel.add_theme_stylebox_override("panel", s_sb)
+		_build_score_split_accent()
+
+	# ── 2. 左下血量 / 护甲：薄玻璃底托 + 左侧 3px 天空蓝竖线 ──
+	var vital_panel := get_node_or_null("BottomLeft/VitalPanel") as PanelContainer
+	if vital_panel != null:
+		var v_sb := _make_glass_sb(0.56, HUD_SKY, &"left", 3, 6, 6)
+		v_sb.content_margin_left = 14
+		v_sb.content_margin_right = 12
+		v_sb.content_margin_top = 8
+		v_sb.content_margin_bottom = 9
+		vital_panel.add_theme_stylebox_override("panel", v_sb)
+	_style_hud_progress(hp_bar, HUD_SKY, 0.95)
+	_style_hud_progress(armor_bar, HUD_SAKURA, 0.95)
+
+	# ── 3. 右下弹药 / 武器槽：薄玻璃底托 + 右侧 3px 樱花粉竖线 + 局内 UID 水印 ──
+	var ammo_panel := get_node_or_null("BottomRight/AmmoPanel") as PanelContainer
+	if ammo_panel != null:
+		var a_sb := _make_glass_sb(0.58, HUD_SAKURA, &"right", 3, 6, 6)
+		a_sb.content_margin_left = 12
+		a_sb.content_margin_right = 14
+		a_sb.content_margin_top = 6
+		a_sb.content_margin_bottom = 8
+		ammo_panel.add_theme_stylebox_override("panel", a_sb)
+	_ensure_hud_uid_label()
+
+	# ── 4. Esc 战术暂停面板 ──
+	_style_hud_popup(pause_panel, 0.94, HUD_SKY, 10, 16, true, 3, &"top")
+	if pause_panel != null:
+		_style_hud_button(btn_resume, HUD_SKY, HUD_SKY, Color(1, 1, 1, 1), Color(0.34, 0.80, 1.0, 1.0))
+		_style_hud_button(btn_settings, Color(0.10, 0.16, 0.27, 0.92), HUD_SKY_SOFT, HUD_TEXT, Color(0.14, 0.23, 0.37, 0.96), HUD_SKY)
+		_style_hud_button(btn_lobby, Color(0.10, 0.16, 0.27, 0.92), HUD_SKY_SOFT, HUD_TEXT, Color(0.14, 0.23, 0.37, 0.96), HUD_SKY)
+		_style_hud_button(btn_quit, Color(0.15, 0.08, 0.11, 0.92), Color(0.60, 0.22, 0.30, 0.85), Color(1.0, 0.88, 0.90, 0.96),
+				Color(0.24, 0.10, 0.14, 0.96), Color(0.98, 0.36, 0.44, 1.0))
+
+	# ── 5. 「已被击败」复活横幅：顶部 2px 樱花粉警报饰条 ──
+	_style_hud_popup(death_banner, 0.90, HUD_SAKURA, 8, 14, true, 2, &"top")
+
+	# ── 6. Tab 战绩表：同款藏青玻璃 + 天空蓝细边 ──
+	_style_hud_popup(scoreboard_panel, 0.92, HUD_SKY, 10, 16, true, 1, &"top")
+
+
+## 统一生成一块「藏青战术玻璃」StyleBox（可按边指定高光饰条）
+func _make_glass_sb(alpha: float, accent: Color, accent_side: StringName, accent_px: int, radius: int, margin: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(HUD_GLASS.r, HUD_GLASS.g, HUD_GLASS.b, alpha)
+	sb.set_corner_radius_all(radius)
+	sb.set_content_margin_all(margin)
+	if accent_px > 0:
+		sb.border_color = accent
+		match accent_side:
+			&"left":
+				sb.border_width_left = accent_px
+			&"right":
+				sb.border_width_right = accent_px
+			&"top":
+				sb.border_width_top = accent_px
+			&"bottom":
+				sb.border_width_bottom = accent_px
+	return sb
+
+
+## 弹窗统一皮肤：玻璃底 + 圆角 + 细边/饰条 + 柔和投影
+func _style_hud_popup(panel: PanelContainer, alpha: float, accent: Color, radius: int, margin: int,
+		with_shadow: bool, accent_px: int = 3, accent_side: StringName = &"top") -> void:
+	if panel == null:
+		return
+	var sb := _make_glass_sb(alpha, accent, accent_side, accent_px, radius, margin)
+	if accent_px <= 1:
+		sb.set_border_width_all(1)
+		sb.border_color = Color(accent.r, accent.g, accent.b, 0.45)
+	if with_shadow:
+		sb.shadow_color = Color(0.0, 0.0, 0.0, 0.38)
+		sb.shadow_size = 14
+		sb.shadow_offset = Vector2(0, 5)
+	panel.add_theme_stylebox_override("panel", sb)
+
+
+## 血条 / 甲条：深蓝底槽 + 天空蓝（血）/ 樱花粉（甲）填充，3px 圆角
+func _style_hud_progress(bar: ProgressBar, fill: Color, fill_alpha: float) -> void:
+	if bar == null:
+		return
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.03, 0.07, 0.14, 0.62)
+	bg.set_corner_radius_all(3)
+	var fl := StyleBoxFlat.new()
+	fl.bg_color = Color(fill.r, fill.g, fill.b, fill_alpha)
+	fl.set_corner_radius_all(3)
+	bar.add_theme_stylebox_override("background", bg)
+	bar.add_theme_stylebox_override("fill", fl)
+
+
+## 暂停菜单按钮：主按钮（实心天蓝）/ 次按钮（线框悬停亮边）/ 危险按钮（暗红线框）
+func _style_hud_button(btn: Button, bg: Color, border: Color, text_col: Color, hover_bg: Color,
+		hover_border: Color = Color(0, 0, 0, 0)) -> void:
+	if btn == null:
+		return
+	var hb: Color = border if hover_border.a <= 0.0 else hover_border
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = bg
+	normal.border_color = border
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(6)
+	normal.content_margin_left = 16
+	normal.content_margin_right = 16
+	normal.content_margin_top = 8
+	normal.content_margin_bottom = 8
+
+	var hover := StyleBoxFlat.new()
+	hover.bg_color = hover_bg
+	hover.border_color = hb
+	hover.set_border_width_all(1)
+	hover.set_corner_radius_all(6)
+	hover.content_margin_left = 16
+	hover.content_margin_right = 16
+	hover.content_margin_top = 8
+	hover.content_margin_bottom = 8
+
+	var pressed := hover.duplicate() as StyleBoxFlat
+	pressed.bg_color = hover_bg.darkened(0.18)
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("focus", hover)
+	btn.add_theme_stylebox_override("disabled", normal)
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", Color(1, 1, 1, 1))
+	btn.add_theme_color_override("font_pressed_color", Color(1, 1, 1, 1))
+	btn.add_theme_color_override("font_focus_color", text_col)
+	btn.add_theme_font_size_override("font_size", 15)
+	btn.focus_mode = Control.FOCUS_NONE
+
+
+## 比分栏底部的 2px 双色细线：左半天空蓝（蓝队）/ 右半樱花粉（红队）
+func _build_score_split_accent() -> void:
+	if _score_panel == null or _score_accent_blue != null:
+		return
+	_score_accent_blue = ColorRect.new()
+	_score_accent_blue.name = "ScoreAccentBlue"
+	_score_accent_blue.color = HUD_SKY
+	_score_accent_blue.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_score_accent_blue)
+
+	_score_accent_pink = ColorRect.new()
+	_score_accent_pink.name = "ScoreAccentPink"
+	_score_accent_pink.color = HUD_SAKURA
+	_score_accent_pink.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_score_accent_pink)
+
+	_score_panel.resized.connect(_sync_score_split_accent)
+	_score_panel.visibility_changed.connect(_sync_score_split_accent)
+	# 靶场训练模式会整块隐藏 TopCenter，父节点隐藏不会触发子节点 visibility_changed，这里额外挂一层
+	if top_center != null and not top_center.visibility_changed.is_connected(_sync_score_split_accent):
+		top_center.visibility_changed.connect(_sync_score_split_accent)
+	resized.connect(_sync_score_split_accent)
+	_sync_score_split_accent.call_deferred()
+
+
+## 把双色细线贴到比分栏底部（随分辨率 / 比分位数变化实时跟随）
+func _sync_score_split_accent() -> void:
+	if _score_panel == null or _score_accent_blue == null or _score_accent_pink == null:
+		return
+	var shown: bool = _score_panel.is_visible_in_tree()
+	_score_accent_blue.visible = shown
+	_score_accent_pink.visible = shown
+	if not shown:
+		return
+	var r: Rect2 = _score_panel.get_global_rect()
+	var origin: Vector2 = get_global_rect().position
+	var left: float = r.position.x - origin.x + 1.0
+	var top: float = r.position.y - origin.y + r.size.y - 2.0
+	var half: float = floorf(r.size.x * 0.5)
+	_score_accent_blue.position = Vector2(left, top)
+	_score_accent_blue.size = Vector2(maxf(1.0, half - 1.0), 2.0)
+	_score_accent_pink.position = Vector2(left + half, top)
+	_score_accent_pink.size = Vector2(maxf(1.0, r.size.x - half - 2.0), 2.0)
+
+
+## 屏幕最右下角低干扰 UID 水印（绝不挡视线、绝不参与布局）
+func _ensure_hud_uid_label() -> void:
+	if _uid_lbl != null and is_instance_valid(_uid_lbl):
+		_uid_lbl.text = _format_uid_text()
+		return
+	_uid_lbl = Label.new()
+	_uid_lbl.name = "HudUidWatermark"
+	_uid_lbl.text = _format_uid_text()
+	_uid_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_uid_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_uid_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_uid_lbl.add_theme_font_size_override("font_size", 11)
+	_uid_lbl.add_theme_color_override("font_color", HUD_WHISPER)
+	_uid_lbl.add_theme_constant_override("outline_size", 2)
+	_uid_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.08, 0.16, 0.42))
+	_uid_lbl.anchor_left = 1.0
+	_uid_lbl.anchor_right = 1.0
+	_uid_lbl.anchor_top = 1.0
+	_uid_lbl.anchor_bottom = 1.0
+	_uid_lbl.offset_left = -190.0
+	_uid_lbl.offset_right = -22.0
+	_uid_lbl.offset_top = -16.0
+	_uid_lbl.offset_bottom = -2.0
+	add_child(_uid_lbl)
+
+
+func _format_uid_text() -> String:
+	var uid: String = ""
+	if SettingsManager != null:
+		uid = String(SettingsManager.player_uid)
+	return "UID %s" % (uid if uid != "" else "------")

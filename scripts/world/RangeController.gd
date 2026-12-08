@@ -47,6 +47,9 @@ var _inf_ammo_chk: CheckButton = null
 var _dummy_mode_chk: CheckButton = null
 var _armor_chk: CheckButton = null
 var _speed_buttons: Array[Button] = []
+## 交互提示闸门的假想鼠标状态：-1 = 读真实输入（正常运行）；无头自检环境 DisplayServer 恒返回 VISIBLE，
+## 因此允许测试注入 CAPTURED/VISIBLE 以验证闸门逻辑本身，业务代码永不写它。
+var _prompt_mouse_mode_override: int = -1
 
 
 func _ready() -> void:
@@ -423,11 +426,21 @@ func _update_weapon_table_proximity() -> void:
 		pm.emission_energy_multiplier = 0.55 if is_sel else 0.0
 
 	if _interact_panel != null and _interact_lbl != null:
-		if best_slot.is_empty():
+		# 只有鼠标被锁定（真正在操控角色）时才显示装备提示。
+		# Esc 暂停菜单 / 设置面板 / B 键控台等任何释放鼠标的状态一律强制隐藏，杜绝穿帮遮挡按钮。
+		var can_prompt: bool = best_slot.is_empty() == false and _is_interact_prompt_allowed()
+		if not can_prompt:
 			_interact_panel.visible = false
 		else:
 			_interact_panel.visible = true
 			_interact_lbl.text = "[E] 装备 %s" % String(best_slot["name"])
+
+
+## 交互提示闸门：鼠标处于锁定态（真正在操控角色）才允许显示「[E] 装备 xxx」。
+## 打开 Esc 暂停菜单、设置面板或 B 键控台时鼠标被释放，提示必须立刻消失，避免浮在按钮上。
+func _is_interact_prompt_allowed() -> bool:
+	var mode: int = _prompt_mouse_mode_override if _prompt_mouse_mode_override >= 0 else Input.mouse_mode
+	return mode == Input.MOUSE_MODE_CAPTURED
 
 
 ## 供 PlayerController 按 E 键时调用：若正靠近实景武器桌则直接换枪并返回 true（拦截飞踢）
@@ -769,7 +782,9 @@ func set_target_armor_enabled(enabled: bool) -> void:
 func _build_range_ui() -> void:
 	_ui_layer = CanvasLayer.new()
 	_ui_layer.name = "RangeOverlayLayer"
-	_ui_layer.layer = 12
+	# 靶场浮层必须压在 GameHUD（Main.tscn 的 UIContainer = layer 10）之下：
+	# 原先 layer 12 会让「[E] 装备 xxx」浮到 Esc 暂停菜单 / 设置面板之上，形成穿帮遮挡。
+	_ui_layer.layer = 2
 	add_child(_ui_layer)
 
 	# 1. 左上角紧凑干净的半透明深午夜蓝微条（隐藏联机雷达/比分牌后，左上角彻底清爽不重叠！）
