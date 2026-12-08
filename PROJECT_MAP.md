@@ -59,9 +59,9 @@ res://
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
 │   │       ├── minimap_starview.png    # 512×512 正交俯拍战术小地图底图（深蓝灰墙体 + 浅灰道路 + 醒目 A/B 战区标注）
-│   │       ├── materials/              # 40 个独立可编辑 .tres 材质（核心 17 个已升级为新海诚手绘 Triplanar PBR + 3 个高反光天空盒反射玻璃）
-│   │       ├── textures/               # shinkai_sky_pano.jpg (4096×2048 无缝新海诚全景天空盒) + shinkai/ (14 张新海诚手绘贴图三通道与 A/B 透明导视标牌) + pbr/ (备用 CC0 PBR)
-│   │       ├── props/                  # 8 个 Blender 减面轻量化 3D 校园道具 GLB (sakura_tree_a/b, bench, street_lamp, locker_3, bush_3d, vending_machine, academy_bus)
+│   │       ├── materials/              # 42 个独立可编辑 .tres 材质（含新海诚手绘 Triplanar PBR、暖红文化砖 mat_wall_campus_brick、日系暖木格栅 mat_wall_wood_louvers 与高反光反射玻璃）
+│   │       ├── textures/               # shinkai_sky_pano.jpg (4096×2048 无缝新海诚全景天空盒) + shinkai/ (16 套新海诚手绘贴图三通道含暖红文化砖/暖木格栅与 A/B 透明导视标牌) + pbr/ (备用 CC0 PBR)
+│   │       ├── props/                  # 12 个 Blender 硬表面/减面轻量化 3D 校园道具 GLB (sakura_tree_a/b, bench, street_lamp, locker_3, bush_3d, vending_machine, academy_bus, crate_academy_bevel, crate_wood_bevel, basketball_hoop, student_bike)
 │   │       └── posters/                # 学园海报与三姐妹竖版高清海报（含 poster_taonai.jpg / poster_qinglan.jpg，配合凌雪在升旗中庭与全图展示）
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/
@@ -72,8 +72,11 @@ res://
 │   ├── blender_prep_slim_anims.py      # Slim Shooter Pack 纯骨架步枪动作与侧身切枪动作精选同步脚本
 │   ├── import_starview_pbr_and_posters.py # 星见学园 7 套 CC0 PBR 贴图提取压缩与三姐妹海报/半身头像生成脚本
 │   ├── import_shinkai_sky_and_textures.py # 新海诚全景天空盒去水印无对称纯蓝闭环合成 + 14 张手绘贴图边缘羽化/法线生成与 A/B 导视标牌裁切脚本
+│   ├── import_campus_facade_textures.py # 暖红文化砖与日系竖向暖木格栅高精贴图去水印无缝化、Normal/Roughness 与 Triplanar 材质生成脚本
 │   ├── apply_shinkai_materials.py      # 星见学园 17 个手绘材质与 3 个高反光玻璃材质批量同步脚本
 │   ├── blender_decimate_props.py       # Blender 批量减面导出校园 3D 道具 GLB 脚本（含高大樱花树切泥底处理）
+│   ├── blender_build_tactical_crates.py # Blender 硬表面倒角战术物资箱构建脚本（蓝白学园补给箱 + 暖木铁角箱，1×1×1 归一化零误差替换）
+│   ├── blender_build_campus_props_p1.py # Blender P1 氛围道具脚本（亚克力篮板校园篮球架 + 日系通学单车减面归一化）
 │   ├── blender_build_vending_machine.py # Blender 精准硬表面二次元自动贩卖机建模脚本（倒角/锐利透明玻璃橱窗/18瓶发光饮料/LED面板，~3.3k面 2 Draw Call）
 │   ├── bake_tactical_minimaps.gd       # 正交俯拍自动烘焙 512×512 战术小地图底图工具（含 A/B 战区与出生区标注）
 │   └── upgrade_and_audit_starview.gd   # 星见学园场景资产总装（全景天空/去白柱/真 3D 道具替换/高大樱花树+飘樱粒子/导视标牌）与全图空气墙自动体检脚本
@@ -86,7 +89,7 @@ res://
 │   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（新海诚全景天空盒 + 14 张手绘材质 + 8 套 3D 校园道具 + 三向地下通道 + 3 块可碎玻璃 + 零幽灵空气墙）
 │   ├── world/StarviewAcademyPreview.tscn # 独立 F6 跑图预览器（含 1~7 瞬移 / 跳蹲 / G 键复原玻璃）
 │   ├── world/Dust2World.tscn           # 旧版 Dust2 测试地图场景（保留备用）
-│   ├── world/RangeWorld.tscn           # 蔚蓝档案风高对比战术靶场（深蓝灰防滑地坪+深午夜蓝背墙+十环靶+4枪实景武器桌+压枪墙+B键控台）
+│   ├── world/RangeWorld.tscn           # 蔚蓝档案风高对比战术靶场（深蓝灰防滑地坪+深午夜蓝背墙+顶部蓝白LED发光横梁+左右10M/20M/30M墙面标语+十环/真人靶+4枪实景武器桌+压枪墙+B键控台）
 │   ├── player/Player.tscn              # 玩家根场景（CharacterBody3D + Camera3D + Hitboxes + ViewModel + VrmAvatar）
 │   ├── scenes/ui/GameHUD.tscn          # CF 布局 + 无黑框极简 HUD + 左上 156×156 实时旋转战术雷达(底图/视野扇形锥/队友蓝点/开火与视野敌人红点) + FPS/Ping + CF A/B/C型自绘准星 + 底部原创连杀徽章
 └── scripts/
@@ -106,7 +109,7 @@ res://
     │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与双脚骨骼自动贴地对齐 Y=0、深蹲真实屈膝校准(~1.25m)与动态骨骼受击盒查询、大厅双手0mm闭环Low-Ready站姿、局内 Slim 挺拔动作/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
-    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修、悬链线彩旗光影与细小装饰件阴影减负 / Materials / Props / BreakableGlassPane 碎片与音效池化复用 / PreviewPlayer / 天空与三平面三渲二着色器）
+    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与彩旗光影 / FacadeAndPropsPolish 三材立面、MultiMesh 80扇3D真窗、倒角箱与篮球架单车 / Materials / Props / BreakableGlassPane / PreviewPlayer / 着色器）
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台含「真人假人/纸片靶」与「100AC/0AC」护甲开关）
     │   ├── RangeTarget.gd              # 靶场双形态目标（默认 1:1 原创三姐妹真人假人实时骨骼 Head/Chest/Limb 受击盒 + 传统十环纸片靶切换、100AC/0AC 护甲穿透、3D 部位与扣甲浮字）

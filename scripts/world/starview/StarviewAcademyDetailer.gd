@@ -14,6 +14,7 @@ extends RefCounted
 const BANNER_WIND_SHADER_PATH := "res://assets/shaders/campus_banner_wind.gdshader"
 const FONT_SC_PATH := "res://assets/fonts/SourceHanSansSC-Regular.otf"
 const DETAIL_NODE_NAME := "ArchitecturalPolish"
+const FacadeAndPropsPolishScript = preload("res://scripts/world/starview/StarviewFacadeAndPropsPolish.gd")
 
 ## 新海诚夏日学园祭彩旗调色板（高明度低脏感：晴空蓝 / 樱花粉 / 向日葵金 / 薄荷青 / 纯净白 / 暖杏橙）
 const BANNER_PALETTE: Array[Color] = [
@@ -64,6 +65,9 @@ func _run(scene_root: Node3D) -> void:
 	_upgrade_campus_clocks(scene_root, root)
 	# 7. 隐藏僵硬直线旧彩旗，架设悬链线随风轻摆校园彩旗
 	_upgrade_catenary_banners(scene_root, root)
+	# 7.5 外立面终极精修（废除假窗贴纸、三材分层立面、MultiMesh 3D 真窗、倒角战术箱、校园篮球架、B 洞单车）
+	var facade_v2: RefCounted = FacadeAndPropsPolishScript.new()
+	facade_v2.call("apply_upgrade", scene_root, root)
 	# 8. 性能优化：关闭全图细小装饰件（彩旗/空调小件/灌木/护栏细杆/壁灯等）的动态阴影投射，大幅削减阴影 Draw Calls
 	_optimize_small_prop_shadows(scene_root)
 
@@ -398,63 +402,61 @@ func _build_facade_architectural_details(scene_root: Node3D, root: Node3D) -> vo
 	_add_slab_fascia_z(fac, "CorridorFasciaN_E", 9.80, 15.54, -23.53, 2.60, 0.44)
 	_add_slab_fascia_x(fac, "CorridorFasciaBridgeW", 9.77, -23.54, -22.50, 2.60, 0.44)
 
-	# --- B. 全图教学楼外立面立体凸出窗台 + 遮阳挑檐 ---
-	# 精确对齐 wall_upper_blue Triplanar 周期（6.25m）：
-	# - 二楼玻璃窗在 Y=3.85..5.15 -> 窗台托底 Y=3.74m，遮阳挑檐在 Y=5.46m（绝不横切玻璃！）
-	# - 三楼玻璃窗在 Y=7.35..9.10 -> 窗台托底 Y=7.08m（高楼），遮阳挑檐在 Y=9.42m（11m+高楼）
+	# --- B. 全图教学楼天台金属栏杆、外墙排水管与壁挂/屋顶空调外机 ---
+	#     （旧版为假窗贴纸设置的通条窗台/挑檐已交由 StarviewFacadeAndPropsPolish 的 3D 立体真玻璃窗与红砖墙裙承接，彻底告别复读机横杠！）
 	# 1) 中路西侧教学楼外墙（面朝 +X，墙面 X = -6.42）
-	_build_facade_bay_along_z(fac, "MidWest_N", -6.42, 1.0, -12.6, -6.8, [3.74, 5.46], 8.78, true, true, 0.02)
-	_build_facade_bay_along_z(fac, "MidWest_M", -6.42, 1.0, -0.4, 8.6, [3.74, 5.46], 8.38, true, true, 0.62)
-	_build_facade_bay_along_z(fac, "MidWest_S", -6.42, 1.0, 9.4, 17.8, [3.74, 5.46], 8.18, true, true, 0.62)
+	_build_facade_bay_along_z(fac, "MidWest_N", -6.42, 1.0, -12.6, -6.8, [], 8.78, false, true, 0.02)
+	_build_facade_bay_along_z(fac, "MidWest_M", -6.42, 1.0, -0.4, 8.6, [], 8.38, false, true, 0.62)
+	_build_facade_bay_along_z(fac, "MidWest_S", -6.42, 1.0, 9.4, 17.8, [], 8.18, false, true, 0.62)
 	# 中路西墙 4 根竖向白色 PVC 落水管
 	for dpz in [-12.75, -0.55, 8.78, 17.92]:
 		_build_downspout(fac, Vector3(-6.34, 0.60 if dpz > -1.0 else 0.02, dpz), 1.0, 0.0, 7.65 if dpz > -1.0 else 8.60)
-	# 中路西墙高挂空调外机（Y = 2.65m，稳挂一楼檐下且远高于 1.80m 玩家头顶，不挡窗不碰头）
+	# 中路西墙高挂空调外机（Y = 2.62m，稳挂一楼红砖墙裙之上且远高于 1.80m 玩家头顶，不挡窗不碰头）
 	for acz in [1.2, 5.6, 11.4, 15.8]:
 		_build_ac_outdoor_unit(fac, Vector3(-6.22, 2.62, acz), 90.0, true)
 
 	# 2) 中路东侧偏楼与过街楼外墙（面朝 -X，墙面 X = 4.42）
-	_build_facade_bay_along_z(fac, "MidEast_Conn", 4.42, -1.0, 10.5, 14.5, [5.46], 7.58, false, true, 4.0)
-	_build_facade_bay_along_z(fac, "MidEast_Div", 4.42, -1.0, 15.2, 22.0, [3.74, 5.46], 7.98, true, true, 1.02)
+	_build_facade_bay_along_z(fac, "MidEast_Conn", 4.42, -1.0, 10.5, 14.5, [], 7.58, false, true, 4.0)
+	_build_facade_bay_along_z(fac, "MidEast_Div", 4.42, -1.0, 15.2, 22.0, [], 7.98, false, true, 1.02)
 	_build_downspout(fac, Vector3(4.34, 1.00, 14.96), -1.0, 0.0, 6.85)
 	_build_downspout(fac, Vector3(4.34, 2.35, 22.25), -1.0, 0.0, 5.50)
 	_build_ac_outdoor_unit(fac, Vector3(4.22, 2.75, 17.6), -90.0, true)
 	_build_ac_outdoor_unit(fac, Vector3(4.22, 2.75, 20.2), -90.0, true)
 
-	# 3) 蓝方升旗中庭 + A 包点 + B 球场北侧主教学楼外立面（NorthSchoolFacade，面朝 +Z，Z = -32.0，顶 Y = 12.08）
-	_build_facade_bay_along_x(fac, "NorthB_Left", -32.0, 1.0, -34.8, -14.8, [5.46, 9.42], 12.08, false, true, 0.80)
-	_build_facade_bay_along_x(fac, "NorthCT_Mid", -32.0, 1.0, -8.2, -1.4, [3.74, 5.46, 9.42], 12.08, true, true, 0.02)
-	_build_facade_bay_along_x(fac, "NorthCT_Right", -32.0, 1.0, 3.4, 18.2, [3.74, 5.46, 9.42], 12.08, false, true, 0.02)
-	_build_facade_bay_along_x(fac, "NorthA_Right", -32.0, 1.0, 23.6, 34.4, [5.46, 9.42], 12.08, false, true, 2.82)
+	# 3) 蓝方升旗中庭 + A 包点 + B 体育馆北侧主教学楼（NorthSchoolFacade，面朝 +Z，Z = -32.0，顶 Y = 12.08）
+	_build_facade_bay_along_x(fac, "NorthB_Left", -32.0, 1.0, -34.8, -14.8, [], 12.08, false, true, 0.80)
+	_build_facade_bay_along_x(fac, "NorthCT_Mid", -32.0, 1.0, -8.2, -1.4, [], 12.08, false, true, 0.02)
+	_build_facade_bay_along_x(fac, "NorthCT_Right", -32.0, 1.0, 3.4, 18.2, [], 12.08, false, true, 0.02)
+	_build_facade_bay_along_x(fac, "NorthA_Right", -32.0, 1.0, 23.6, 34.4, [], 12.08, false, true, 2.82)
 	for dpx in [-34.6, -14.6, -8.1, 8.8, 16.0, 34.5]:
 		_build_downspout(fac, Vector3(dpx, 0.02 if dpx > -10.0 and dpx < 15.0 else 0.82, -31.92), 0.0, 1.0, 11.2)
 	for rx in [-28.0, -24.5, -5.0, 12.5, 27.5, 30.8]:
 		_build_ac_outdoor_unit(fac, Vector3(rx, 12.08, -32.65), 0.0, false)
 
-	# 4) A 樱花林荫大道两侧立面（机位 3 核心视野！）
-	_build_facade_bay_along_z(fac, "ALong_West", 23.48, 1.0, -16.8, 8.4, [3.74, 5.46, 7.08], 9.58, true, true, 0.42)
+	# 4) A 樱花林荫大道两侧立面
+	_build_facade_bay_along_z(fac, "ALong_West", 23.48, 1.0, -16.8, 8.4, [], 9.58, false, true, 0.42)
 	for dpz in [-16.9, -4.2, 8.5]:
 		_build_downspout(fac, Vector3(23.56, 0.42, dpz), 1.0, 0.0, 8.95)
 	for acz in [-13.2, -9.8, -0.8, 4.6]:
 		_build_ac_outdoor_unit(fac, Vector3(23.68, 2.68, acz), 90.0, true)
-	_build_facade_bay_along_z(fac, "ALong_East_N", 35.0, -1.0, -31.0, -17.8, [5.46, 9.42], 11.58, false, true, 2.82)
-	_build_facade_bay_along_z(fac, "ALong_East_M", 35.0, -1.0, -16.8, 18.2, [3.74, 5.46, 9.42], 11.58, true, true, 0.42)
+	_build_facade_bay_along_z(fac, "ALong_East_N", 35.0, -1.0, -31.0, -17.8, [], 11.58, false, true, 2.82)
+	_build_facade_bay_along_z(fac, "ALong_East_M", 35.0, -1.0, -16.8, 18.2, [], 11.58, false, true, 0.42)
 	for dpz in [-28.5, -16.5, -4.5, 7.5, 18.4]:
 		_build_downspout(fac, Vector3(34.92, 0.42 if dpz > -17.0 else 2.82, dpz), -1.0, 0.0, 10.6 if dpz > -17.0 else 8.4)
 	for acz in [-14.0, -7.2, 6.2, 11.8]:
 		_build_ac_outdoor_unit(fac, Vector3(34.80, 2.68, acz), -90.0, true)
 
-	# 5) B 露天篮球场南侧与西侧教学楼（机位 4 核心视野！）
-	_build_facade_bay_along_x(fac, "BSite_SouthWall", -13.0, -1.0, -23.1, -14.6, [5.46, 7.08], 8.78, false, true, 0.82)
+	# 5) B 露天篮球场南侧与西侧教学楼
+	_build_facade_bay_along_x(fac, "BSite_SouthWall", -13.0, -1.0, -23.1, -14.6, [], 8.78, false, true, 0.82)
 	_build_downspout(fac, Vector3(-14.65, 0.82, -13.08), 0.0, -1.0, 7.85)
 	_build_ac_outdoor_unit(fac, Vector3(-16.2, 5.85, -13.20), 180.0, true)
 	_build_ac_outdoor_unit(fac, Vector3(-20.8, 5.85, -13.20), 180.0, true)
-	_build_facade_bay_along_z(fac, "BSite_WestWall", -35.5, 1.0, -31.0, -10.4, [5.46, 9.42], 11.18, false, true, 0.82)
+	_build_facade_bay_along_z(fac, "BSite_WestWall", -35.5, 1.0, -31.0, -10.4, [], 11.18, false, true, 0.82)
 	for dpz in [-30.6, -20.5, -10.8]:
 		_build_downspout(fac, Vector3(-35.42, 0.82, dpz), 1.0, 0.0, 10.2)
 
 	# 6) 红方高台南侧围墙教学楼（SouthStreetFacade，面朝 -Z，Z = 33.5, 顶 Y = 10.58）
-	_build_facade_bay_along_x(fac, "SouthStreet_Mid", 33.5, -1.0, -15.0, 15.8, [5.46, 9.42], 10.58, false, true, 2.42)
+	_build_facade_bay_along_x(fac, "SouthStreet_Mid", 33.5, -1.0, -15.0, 15.8, [], 10.58, false, true, 2.42)
 	for dpx in [-14.8, 4.8, 15.6]:
 		_build_downspout(fac, Vector3(dpx, 2.42, 33.42), 0.0, -1.0, 8.0)
 
