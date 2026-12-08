@@ -39,7 +39,7 @@ const TP_MAX_PITCH: float = 1.13      # 约 +65°（从上往下看头顶）
 
 const BOT_AI_SCRIPT: Script = preload("res://scripts/player/BotAI.gd")
 const VRM_AVATAR_HELPER := preload("res://scripts/player/VrmAvatarController.gd")
-## 8 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿 / 左右小腿+脚），全部归属 limb 分区，杜绝打手/腿无伤害
+## 10 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿 / 左右小腿 / 左右脚掌鞋尖），全部归属 limb 分区
 var _extra_limb_hitboxes: Array[Dictionary] = []
 
 var peer_id: int = 1
@@ -737,9 +737,13 @@ func is_air_double_jump_used() -> bool:
 func _sync_hitboxes_to_skeleton() -> void:
 	if hitbox_head == null or hitbox_chest == null or hitbox_limb == null:
 		return
-	# 独立化每个玩家的 Chest / Limb BoxShape3D，避免蹲下缩放影响其他玩家共享 SubResource
+	# 独立化每个玩家的 Head/Chest/Limb 碰撞形状，避免多人/蹲姿缩放互相干扰共享 SubResource
+	var head_col := hitbox_head.get_node_or_null("HeadCol") as CollisionShape3D
 	var chest_col := hitbox_chest.get_node_or_null("ChestCol") as CollisionShape3D
 	var limb_col := hitbox_limb.get_node_or_null("LimbCol") as CollisionShape3D
+	if head_col != null and head_col.shape is SphereShape3D and not head_col.has_meta("_unique_sph"):
+		head_col.shape = head_col.shape.duplicate()
+		head_col.set_meta("_unique_sph", true)
 	if chest_col != null and chest_col.shape is BoxShape3D and not chest_col.has_meta("_unique_box"):
 		chest_col.shape = chest_col.shape.duplicate()
 		chest_col.set_meta("_unique_box", true)
@@ -751,13 +755,26 @@ func _sync_hitboxes_to_skeleton() -> void:
 		var bone_pos: Dictionary = vrm_avatar.get_hitbox_bone_world_positions(global_position.y)
 		if bool(bone_pos.get("valid", false)):
 			hitbox_head.global_position = bone_pos["head"]
-			hitbox_chest.global_position = bone_pos["chest"]
-			hitbox_limb.global_position = bone_pos["limb"]
-			if chest_col != null and chest_col.shape is BoxShape3D and bone_pos.has("chest_height"):
-				(chest_col.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
-			if limb_col != null and limb_col.shape is BoxShape3D and bone_pos.has("limb_height"):
-				var lb := limb_col.shape as BoxShape3D
-				lb.size = Vector3(0.42, float(bone_pos["limb_height"]), 0.34)
+			if head_col != null and head_col.shape is SphereShape3D and bone_pos.has("head_radius"):
+				(head_col.shape as SphereShape3D).radius = float(bone_pos["head_radius"])
+			if bone_pos.has("chest_transform"):
+				hitbox_chest.global_transform = bone_pos["chest_transform"] as Transform3D
+			else:
+				hitbox_chest.global_position = bone_pos["chest"]
+			if chest_col != null and chest_col.shape is BoxShape3D:
+				if bone_pos.has("chest_size"):
+					(chest_col.shape as BoxShape3D).size = bone_pos["chest_size"] as Vector3
+				elif bone_pos.has("chest_height"):
+					(chest_col.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
+			if bone_pos.has("limb_transform"):
+				hitbox_limb.global_transform = bone_pos["limb_transform"] as Transform3D
+			else:
+				hitbox_limb.global_position = bone_pos["limb"]
+			if limb_col != null and limb_col.shape is BoxShape3D:
+				if bone_pos.has("limb_size"):
+					(limb_col.shape as BoxShape3D).size = bone_pos["limb_size"] as Vector3
+				elif bone_pos.has("limb_height"):
+					(limb_col.shape as BoxShape3D).size = Vector3(0.255, float(bone_pos["limb_height"]), 0.165)
 			_sync_extra_limb_capsules(bone_pos.get("limb_capsules", []))
 			return
 	# 无可用骨架时安全回退默认站/蹲局部坐标
@@ -771,13 +788,13 @@ func _sync_hitboxes_to_skeleton() -> void:
 	_sync_extra_limb_capsules([])
 
 
-## 构建 8 根贴骨手臂+大小腿受击胶囊（hit_zone="limb"，Layer 3），解决端枪手臂与跨步大小腿漏判
+## 构建 10 根贴骨手臂+大小腿+脚掌受击胶囊（hit_zone="limb"，Layer 3），贴皮无虚胖、指尖脚尖零漏判
 func _ensure_extra_limb_hitboxes() -> void:
 	var hb_root: Node = get_node_or_null("Hitboxes")
 	if hb_root == null:
 		return
 	if _extra_limb_hitboxes.is_empty():
-		for i in range(8):
+		for i in range(10):
 			var area := HitboxArea.new()
 			area.name = "ExtraLimbHitbox_%d" % i
 			area.collision_layer = 4

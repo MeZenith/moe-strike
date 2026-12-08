@@ -45,7 +45,7 @@ var _hitbox_root: Node3D = null
 var _hp_label: Label3D = null
 var _hitboxes: Array[RangeTargetHitbox] = []
 var _hitbox_by_zone: Dictionary = {}   # zone -> RangeTargetHitbox
-var _extra_limb_capsules: Array[Dictionary] = []   # 真人假人专属 8 根贴骨手臂+大小腿受击胶囊
+var _extra_limb_capsules: Array[Dictionary] = []   # 真人假人专属 10 根贴皮手臂+大小腿+脚掌受击胶囊
 var _body_meshes: Dictionary = {}      # zone -> MeshInstance3D
 var _base_colors: Dictionary = {}      # zone -> Color
 var _tilt_tween: Tween = null
@@ -287,23 +287,23 @@ func _apply_visual_mode() -> void:
 			var col_h := hb_head.get_node_or_null("Col") as CollisionShape3D
 			if col_h != null:
 				var sph := SphereShape3D.new()
-				sph.radius = 0.19
+				sph.radius = 0.124
 				col_h.shape = sph
-			hb_head.position = Vector3(0.0, 1.66, 0.0)
+			hb_head.position = Vector3(0.0, 1.62, 0.0)
 		if hb_chest != null:
 			var col_c := hb_chest.get_node_or_null("Col") as CollisionShape3D
 			if col_c != null:
 				var bx := BoxShape3D.new()
-				bx.size = Vector3(0.46, 0.62, 0.32)
+				bx.size = Vector3(0.285, 0.38, 0.215)
 				col_c.shape = bx
-			hb_chest.position = Vector3(0.0, 1.10, 0.0)
+			hb_chest.position = Vector3(0.0, 1.22, 0.0)
 		if hb_limb != null:
 			var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
 			if col_l != null:
 				var bl := BoxShape3D.new()
-				bl.size = Vector3(0.50, 0.96, 0.42)
+				bl.size = Vector3(0.285, 0.215, 0.205)
 				col_l.shape = bl
-			hb_limb.position = Vector3(0.0, 0.48, 0.0)
+			hb_limb.position = Vector3(0.0, 0.92, 0.0)
 		_ensure_dummy_limb_capsules()
 		_sync_dummy_hitboxes_to_skeleton()
 	else:
@@ -345,16 +345,31 @@ func _sync_dummy_hitboxes_to_skeleton() -> void:
 	var hb_limb: RangeTargetHitbox = _hitbox_by_zone.get("limb", null)
 	if hb_head != null:
 		hb_head.global_position = bone_pos["head"]
+		var col_h := hb_head.get_node_or_null("Col") as CollisionShape3D
+		if col_h != null and col_h.shape is SphereShape3D and bone_pos.has("head_radius"):
+			(col_h.shape as SphereShape3D).radius = float(bone_pos["head_radius"])
 	if hb_chest != null:
-		hb_chest.global_position = bone_pos["chest"]
+		if bone_pos.has("chest_transform"):
+			hb_chest.global_transform = bone_pos["chest_transform"] as Transform3D
+		else:
+			hb_chest.global_position = bone_pos["chest"]
 		var col_c := hb_chest.get_node_or_null("Col") as CollisionShape3D
-		if col_c != null and col_c.shape is BoxShape3D and bone_pos.has("chest_height"):
-			(col_c.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
+		if col_c != null and col_c.shape is BoxShape3D:
+			if bone_pos.has("chest_size"):
+				(col_c.shape as BoxShape3D).size = bone_pos["chest_size"] as Vector3
+			elif bone_pos.has("chest_height"):
+				(col_c.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
 	if hb_limb != null:
-		hb_limb.global_position = bone_pos["limb"]
+		if bone_pos.has("limb_transform"):
+			hb_limb.global_transform = bone_pos["limb_transform"] as Transform3D
+		else:
+			hb_limb.global_position = bone_pos["limb"]
 		var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
-		if col_l != null and col_l.shape is BoxShape3D and bone_pos.has("limb_height"):
-			(col_l.shape as BoxShape3D).size = Vector3(0.42, float(bone_pos["limb_height"]), 0.34)
+		if col_l != null and col_l.shape is BoxShape3D:
+			if bone_pos.has("limb_size"):
+				(col_l.shape as BoxShape3D).size = bone_pos["limb_size"] as Vector3
+			elif bone_pos.has("limb_height"):
+				(col_l.shape as BoxShape3D).size = Vector3(0.255, float(bone_pos["limb_height"]), 0.165)
 
 	var caps: Array = bone_pos.get("limb_capsules", [])
 	for i in range(_extra_limb_capsules.size()):
@@ -369,11 +384,11 @@ func _sync_dummy_hitboxes_to_skeleton() -> void:
 			area.monitorable = false
 
 
-## 为靶场 1:1 真人假人挂载 8 根贴骨手臂+大小腿受击胶囊（与实战 PlayerController 100% 同源）
+## 为靶场 1:1 真人假人挂载 10 根贴皮手臂+大小腿+脚掌受击胶囊（与实战 PlayerController 100% 同源）
 func _ensure_dummy_limb_capsules() -> void:
 	if _hitbox_root == null or not _extra_limb_capsules.is_empty():
 		return
-	for i in range(8):
+	for i in range(10):
 		var hb := RangeTargetHitbox.new()
 		hb.name = "Hitbox_LimbCap_%d" % i
 		hb.setup(self, "limb")

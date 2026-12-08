@@ -2095,7 +2095,7 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 	if _head_bone_idx < 0:
 		_head_bone_idx = _find_alias_bone(skel, "head")
 
-	# 缓存左右手臂与左右大小腿/双脚骨骼索引（供物理帧贴骨生成 8 根全肢受击胶囊）
+	# 缓存左右手臂与左右大小腿/双脚/脚尖骨骼索引（供物理帧贴骨生成 10 根贴皮全肢受击胶囊）
 	_limb_bone_indices = {
 		"l_arm": _find_alias_bone(skel, "leftarm"),
 		"l_fore": _find_alias_bone(skel, "leftforearm"),
@@ -2106,9 +2106,11 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 		"l_thigh": _find_alias_bone(skel, "leftupleg"),
 		"l_calf": _find_alias_bone(skel, "leftleg"),
 		"l_foot": _find_alias_bone(skel, "leftfoot"),
+		"l_toe": _find_alias_bone(skel, "lefttoebase"),
 		"r_thigh": _find_alias_bone(skel, "rightupleg"),
 		"r_calf": _find_alias_bone(skel, "rightleg"),
 		"r_foot": _find_alias_bone(skel, "rightfoot"),
+		"r_toe": _find_alias_bone(skel, "righttoebase"),
 	}
 
 	# 缓存双脚（脚踝 + 脚趾）骨骼索引与 Rest Pose 鞋底基准偏置，供物理帧末自动贴地对齐 Y = 0
@@ -2190,76 +2192,145 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	var skel_xf: Transform3D = _skeleton.global_transform
 	var hip_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_hip_bone_idx).origin
 	var spine2_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_chest_bone_idx).origin
-	var head_base_world: Vector3 = skel_xf * _skeleton.get_bone_global_pose(_head_bone_idx).origin
+	var head_pose_world: Transform3D = skel_xf * _skeleton.get_bone_global_pose(_head_bone_idx)
+	var head_base_world: Vector3 = head_pose_world.origin
 
-	# CC_Base_Head 骨根位于颈顶与后脑交界，沿世界 Y 上移 0.08m 精准落到头颅几何中心（配合 r=0.19m 球盒全包裹头部）
-	var head_world: Vector3 = head_base_world + Vector3(0.0, 0.08, 0.0)
-	# 胸腹受击盒：从骨盆上沿无缝延伸到头颈交界，绝不在腰腹/大腿根留出真空断层！
-	var chest_bottom_y: float = hip_world.y - 0.02
-	var chest_top_y: float = maxf(chest_bottom_y + 0.36, head_base_world.y - 0.02)
-	var chest_h: float = clampf(chest_top_y - chest_bottom_y, 0.38, 0.68)
-	var chest_world := Vector3(spine2_world.x, (chest_bottom_y + chest_top_y) * 0.5, spine2_world.z)
-	# 骨盆/裙摆核心受击盒（不再用巨大方盒乱包双腿空气，改为紧贴骨盆无缝衔接胸腹与双大腿胶囊！）
-	var pelvis_h: float = clampf((hip_world.y - feet_world_y) * 0.42, 0.28, 0.40)
-	var limb_world := Vector3(hip_world.x, hip_world.y - pelvis_h * 0.32, hip_world.z)
-
-	# 8 根 100% 贴骨全肢受击胶囊（4 根弯曲手臂+手掌 + 2 根大腿 + 2 根小腿+脚踝）：
-	# 无论站立侧身弓步、蹲姿屈膝还是移动跑动，从指尖到脚尖零死角全覆盖！
-	var limb_capsules: Array[Dictionary] = []
+	# 读取左右肩与左右大腿根真实世界位置，用于解算贴合角色侧身瞄准与脊柱前倾的局部正交系（OBB）
 	var l_arm_i: int = int(_limb_bone_indices.get("l_arm", -1))
+	var r_arm_i: int = int(_limb_bone_indices.get("r_arm", -1))
+	var l_th_i: int = int(_limb_bone_indices.get("l_thigh", -1))
+	var r_th_i: int = int(_limb_bone_indices.get("r_thigh", -1))
+
+	var torso_up: Vector3 = (head_base_world - hip_world)
+	torso_up = torso_up.normalized() if torso_up.length_squared() > 0.001 else Vector3.UP
+
+	var shoulder_w: float = 0.28
+	var sh_mid: Vector3 = spine2_world
+	var torso_right: Vector3 = global_transform.basis.x
+	if l_arm_i >= 0 and r_arm_i >= 0:
+		var p_la: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_arm_i).origin
+		var p_ra: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_arm_i).origin
+		shoulder_w = p_la.distance_to(p_ra)
+		sh_mid = (p_la + p_ra) * 0.5
+		var raw_r: Vector3 = p_ra - p_la
+		raw_r = raw_r - torso_up * raw_r.dot(torso_up)
+		if raw_r.length_squared() > 0.0004:
+			torso_right = raw_r.normalized()
+	var torso_fwd: Vector3 = torso_up.cross(torso_right).normalized()
+	torso_right = torso_fwd.cross(torso_up).normalized()
+	var chest_basis := Basis(torso_right, torso_up, torso_fwd)
+
+	# 1. 头部球盒（r = 0.124m 紧身包裹整张正脸与颅骨，沿真实面朝向 torso_fwd 前移 +0.026m，彻底避免正脸漏判且不吃头顶/马尾空气！）
+	var head_radius: float = 0.124
+	var head_world: Vector3 = head_base_world + torso_up * 0.068 + torso_fwd * 0.026
+
+	# 2. 胸腹贴身 OBB：随脊柱与双肩真实旋转，宽度贴肩、厚度 0.215m（胸背表面均覆薄贴膜，背后零空气书包！）
+	var pelvis_center: Vector3 = hip_world
+	var pelvis_basis: Basis = chest_basis
+	if l_th_i >= 0 and r_th_i >= 0:
+		var p_lt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_th_i).origin
+		var p_rt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_th_i).origin
+		pelvis_center = (p_lt + p_rt) * 0.5 + torso_up * 0.025
+		var p_r: Vector3 = p_rt - p_lt
+		p_r = p_r - torso_up * p_r.dot(torso_up)
+		if p_r.length_squared() > 0.0004:
+			var pr_n: Vector3 = p_r.normalized()
+			var pf_n: Vector3 = torso_up.cross(pr_n).normalized()
+			pr_n = pf_n.cross(torso_up).normalized()
+			pelvis_basis = Basis(pr_n, torso_up, pf_n)
+
+	var chest_top_pt: Vector3 = sh_mid + torso_up * 0.050
+	var chest_bot_pt: Vector3 = pelvis_center + torso_up * 0.075
+	var chest_h: float = clampf(chest_top_pt.distance_to(chest_bot_pt), 0.32, 0.45)
+	var chest_w: float = clampf(shoulder_w * 0.96, 0.265, 0.305)
+	var chest_d: float = 0.215
+	var chest_world: Vector3 = (chest_top_pt + chest_bot_pt) * 0.5 + torso_fwd * 0.008
+	var chest_xf := Transform3D(chest_basis, chest_world)
+	var chest_size := Vector3(chest_w, chest_h, chest_d)
+
+	# 3. 骨盆紧凑 OBB：紧贴真实骨盆与髋关节（宽 0.285 / 高 0.215 / 厚 0.205），无缝封死腰胯到大腿根衔接带且不吃两腿间空气！
+	var pelvis_size := Vector3(0.285, 0.215, 0.205)
+	var limb_world: Vector3 = pelvis_center
+	var limb_xf := Transform3D(pelvis_basis, limb_world)
+
+	# 4. 10 根 1:1 紧身衣级贴皮骨骼胶囊（4 手臂+手掌 + 2 大腿 + 2 小腿 + 2 脚掌鞋尖）：
+	#    表面紧贴皮肤/衣袖微透薄绿膜，既无空气虚胖又绝无真身裸露漏判！
+	var limb_capsules: Array[Dictionary] = []
 	var l_fore_i: int = int(_limb_bone_indices.get("l_fore", -1))
 	var l_hand_i: int = int(_limb_bone_indices.get("l_hand", -1))
 	if l_arm_i >= 0 and l_fore_i >= 0:
 		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_arm_i).origin
 		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_fore_i).origin
-		limb_capsules.append({"a": pa, "b": pf, "r": 0.096})
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.056})
 		if l_hand_i >= 0:
 			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_hand_i).origin
-			var ext: Vector3 = (ph - pf).normalized() * 0.12 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
-			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.095})
+			var ext: Vector3 = (ph - pf).normalized() * 0.072 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.050})
 
-	var r_arm_i: int = int(_limb_bone_indices.get("r_arm", -1))
 	var r_fore_i: int = int(_limb_bone_indices.get("r_fore", -1))
 	var r_hand_i: int = int(_limb_bone_indices.get("r_hand", -1))
 	if r_arm_i >= 0 and r_fore_i >= 0:
 		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_arm_i).origin
 		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_fore_i).origin
-		limb_capsules.append({"a": pa, "b": pf, "r": 0.096})
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.056})
 		if r_hand_i >= 0:
 			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_hand_i).origin
-			var ext: Vector3 = (ph - pf).normalized() * 0.12 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
-			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.095})
+			var ext: Vector3 = (ph - pf).normalized() * 0.072 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.050})
 
-	var l_th_i: int = int(_limb_bone_indices.get("l_thigh", -1))
 	var l_ca_i: int = int(_limb_bone_indices.get("l_calf", -1))
 	var l_ft_i: int = int(_limb_bone_indices.get("l_foot", -1))
+	var l_to_i: int = int(_limb_bone_indices.get("l_toe", -1))
 	if l_th_i >= 0 and l_ca_i >= 0:
 		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_th_i).origin
 		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ca_i).origin
-		limb_capsules.append({"a": pt + Vector3(0.0, 0.04, 0.0), "b": pc, "r": 0.130})
+		limb_capsules.append({"a": pt + torso_up * 0.025, "b": pc, "r": 0.080})
 		if l_ft_i >= 0:
 			var pft: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ft_i).origin
-			limb_capsules.append({"a": pc, "b": Vector3(pft.x, maxf(feet_world_y + 0.03, pft.y - 0.06), pft.z), "r": 0.105})
+			limb_capsules.append({"a": pc, "b": pft, "r": 0.058})
+			var p_heel := Vector3(pft.x, feet_world_y + 0.048, pft.z)
+			if l_to_i >= 0:
+				var pto: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_to_i).origin
+				var fdir := Vector3(pto.x - pft.x, 0.0, pto.z - pft.z)
+				var fdir_n: Vector3 = fdir.normalized() if fdir.length_squared() > 0.0004 else torso_fwd
+				var p_tip := Vector3(pto.x, feet_world_y + 0.042, pto.z) + fdir_n * 0.064
+				limb_capsules.append({"a": p_heel - fdir_n * 0.022, "b": p_tip, "r": 0.052})
+			else:
+				limb_capsules.append({"a": p_heel, "b": p_heel + torso_fwd * 0.16, "r": 0.052})
 
-	var r_th_i: int = int(_limb_bone_indices.get("r_thigh", -1))
 	var r_ca_i: int = int(_limb_bone_indices.get("r_calf", -1))
 	var r_ft_i: int = int(_limb_bone_indices.get("r_foot", -1))
+	var r_to_i: int = int(_limb_bone_indices.get("r_toe", -1))
 	if r_th_i >= 0 and r_ca_i >= 0:
 		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_th_i).origin
 		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ca_i).origin
-		limb_capsules.append({"a": pt + Vector3(0.0, 0.04, 0.0), "b": pc, "r": 0.130})
+		limb_capsules.append({"a": pt + torso_up * 0.025, "b": pc, "r": 0.080})
 		if r_ft_i >= 0:
 			var pft: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ft_i).origin
-			limb_capsules.append({"a": pc, "b": Vector3(pft.x, maxf(feet_world_y + 0.03, pft.y - 0.06), pft.z), "r": 0.105})
+			limb_capsules.append({"a": pc, "b": pft, "r": 0.058})
+			var p_heel := Vector3(pft.x, feet_world_y + 0.048, pft.z)
+			if r_to_i >= 0:
+				var pto: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_to_i).origin
+				var fdir := Vector3(pto.x - pft.x, 0.0, pto.z - pft.z)
+				var fdir_n: Vector3 = fdir.normalized() if fdir.length_squared() > 0.0004 else torso_fwd
+				var p_tip := Vector3(pto.x, feet_world_y + 0.042, pto.z) + fdir_n * 0.064
+				limb_capsules.append({"a": p_heel - fdir_n * 0.022, "b": p_tip, "r": 0.052})
+			else:
+				limb_capsules.append({"a": p_heel, "b": p_heel + torso_fwd * 0.16, "r": 0.052})
 
 	return {
 		"valid": true,
 		"head": head_world,
+		"head_radius": head_radius,
 		"chest": chest_world,
+		"chest_transform": chest_xf,
+		"chest_size": chest_size,
 		"limb": limb_world,
+		"limb_transform": limb_xf,
+		"limb_size": pelvis_size,
 		"hip": hip_world,
 		"chest_height": chest_h,
-		"limb_height": pelvis_h,
+		"limb_height": pelvis_size.y,
 		"limb_capsules": limb_capsules,
 	}
 
