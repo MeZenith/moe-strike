@@ -14,6 +14,13 @@ const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
 const MIDNIGHT_BLUE := Color(0.106, 0.141, 0.220, 0.90)   # #1B2438 概念图深午夜蓝
 const SKY_CYAN := Color(0.22, 0.80, 1.0, 1.0)
 const SAKURA_PINK := Color(1.0, 0.44, 0.76, 1.0)
+## 「暗夜学园战术玻璃」抽屉配色（与 Sprint C1 设置面板同源：深藏青玻璃 + 天空蓝细边）
+const NIGHT_GLASS := Color(0.06, 0.10, 0.18, 0.94)
+const NIGHT_FIELD := Color(0.07, 0.11, 0.20, 0.92)
+const NIGHT_LINE := Color(0.22, 0.74, 0.97, 0.45)
+const NIGHT_TEXT := Color(0.972, 0.980, 0.988, 1.0)        # #F8FAFC 纯白标题
+const NIGHT_TEXT_COOL := Color(0.796, 0.835, 0.882, 1.0)   # #CBD5E1 冷白字段
+const NIGHT_TEXT_MUTED := Color(0.580, 0.639, 0.722, 1.0)  # #94A3B8 副说明
 
 ## 个人仓库的 6 大武器子分类（与 SkinDB.get_skins_by_category 的分类键一一对应）
 const WEAPON_CATEGORIES: Array[Dictionary] = [
@@ -101,12 +108,15 @@ var _armory_tab: String = "weapons"
 var _weapon_category: String = "rifle"
 ## 程序化占位立绘缓存（角色专属立绘缺失时的降级头像）
 var _placeholder_portraits: Dictionary = {}
+## 抽屉顶部 3px 天空蓝饰条：[抽屉节点, 饰条 ColorRect] 配对，随抽屉显隐/尺寸实时贴合
+var _drawer_accents: Array = []
 
 
 func _ready() -> void:
 	_init_options()
 	_load_saved_profile()
 	_apply_concept_art_styles()
+	_apply_night_academy_drawer_style()
 	_connect_signals()
 	_setup_inline_rename()
 	_select_team(_selected_team)
@@ -1268,3 +1278,154 @@ func _style_action_btn(btn: Button, normal_c: Color, hover_c: Color) -> void:
 	btn.add_theme_stylebox_override("pressed", sb)
 	btn.add_theme_color_override("font_color", Color.WHITE)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
+
+
+## ==============================================================================
+## 右侧「创建战局 / 加入服务器」抽屉：统一换装「暗夜学园战术玻璃」
+## 与 Sprint C1 设置面板 100% 同源（深藏青半透明玻璃 + 天空蓝饰条 + 冷白文字）
+## ==============================================================================
+func _apply_night_academy_drawer_style() -> void:
+	# 1. 抽屉主底板：深藏青玻璃 + 1px 天空蓝细边 + 10px 圆角 + 柔和深投影
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = NIGHT_GLASS
+	panel_sb.border_color = NIGHT_LINE
+	panel_sb.set_border_width_all(1)
+	panel_sb.set_corner_radius_all(10)
+	panel_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.42)
+	panel_sb.shadow_size = 18
+	panel_sb.shadow_offset = Vector2(0, 6)
+	panel_sb.set_content_margin_all(18)
+	for drawer in [drawer_host, drawer_join]:
+		drawer.add_theme_stylebox_override("panel", panel_sb)
+
+	# 2. 抽屉内所有文字：标题纯白、字段标签冷白、副说明灰蓝；顺手把过时地图名更新为正式地图
+	for drawer in [drawer_host, drawer_join]:
+		for node in drawer.find_children("*", "Label", true, false):
+			var lbl := node as Label
+			if lbl == null:
+				continue
+			if lbl.text.contains("de_dust2") or lbl.text.contains("粉红沙漠灰"):
+				lbl.text = "模式：团队竞技 (TDM)   ·   地图：星见学园 (Starview Academy)"
+			if lbl.name == "Header":
+				lbl.add_theme_font_size_override("font_size", 20)
+				lbl.add_theme_color_override("font_color", NIGHT_TEXT)
+				lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.45))
+				lbl.add_theme_constant_override("shadow_offset_x", 0)
+				lbl.add_theme_constant_override("shadow_offset_y", 1)
+			elif lbl.text.begins_with("模式："):
+				lbl.add_theme_color_override("font_color", NIGHT_TEXT_MUTED)
+			else:
+				lbl.add_theme_color_override("font_color", NIGHT_TEXT_COOL)
+
+	# 3. 输入框：深海军蓝底 + 天空蓝细边 + 纯白文字（聚焦时底边加亮）
+	var field_sb := StyleBoxFlat.new()
+	field_sb.bg_color = NIGHT_FIELD
+	field_sb.border_color = Color(0.22, 0.74, 0.97, 0.55)
+	field_sb.set_border_width_all(1)
+	field_sb.border_width_bottom = 2
+	field_sb.set_corner_radius_all(5)
+	field_sb.set_content_margin_all(7)
+
+	var field_focus_sb := field_sb.duplicate() as StyleBoxFlat
+	field_focus_sb.bg_color = Color(0.11, 0.17, 0.29, 0.96)
+	field_focus_sb.border_color = Color(0.30, 0.82, 1.0, 0.90)
+
+	for le in [host_name_edit, host_port_edit, join_name_edit, join_ip_edit, join_port_edit]:
+		le.add_theme_stylebox_override("normal", field_sb)
+		le.add_theme_stylebox_override("focus", field_focus_sb)
+		le.add_theme_stylebox_override("read_only", field_sb)
+		le.add_theme_color_override("font_color", NIGHT_TEXT)
+		le.add_theme_color_override("font_placeholder_color", NIGHT_TEXT_MUTED)
+		le.add_theme_color_override("font_selected_color", NIGHT_TEXT)
+		le.add_theme_color_override("caret_color", SKY_CYAN)
+		le.add_theme_color_override("selection_color", Color(0.22, 0.74, 0.97, 0.35))
+		le.custom_minimum_size.y = maxf(le.custom_minimum_size.y, 26.0)
+
+	# 4. 下拉框 + 弹出列表：同款深海军蓝底，悬停亮天蓝
+	var popup_sb := StyleBoxFlat.new()
+	popup_sb.bg_color = Color(0.07, 0.12, 0.21, 0.98)
+	popup_sb.border_color = NIGHT_LINE
+	popup_sb.set_border_width_all(1)
+	popup_sb.set_corner_radius_all(6)
+	popup_sb.set_content_margin_all(6)
+
+	var popup_hover_sb := StyleBoxFlat.new()
+	popup_hover_sb.bg_color = Color(0.14, 0.24, 0.38, 0.98)
+	popup_hover_sb.set_corner_radius_all(4)
+
+	for opt: OptionButton in [host_size_opt, host_bot_diff_opt]:
+		opt.add_theme_stylebox_override("normal", field_sb)
+		opt.add_theme_stylebox_override("hover", field_focus_sb)
+		opt.add_theme_stylebox_override("pressed", field_focus_sb)
+		opt.add_theme_stylebox_override("focus", field_sb)
+		opt.add_theme_color_override("font_color", NIGHT_TEXT)
+		opt.add_theme_color_override("font_hover_color", NIGHT_TEXT)
+		opt.add_theme_color_override("font_pressed_color", NIGHT_TEXT)
+		opt.custom_minimum_size.y = maxf(opt.custom_minimum_size.y, 26.0)
+		var pop: PopupMenu = opt.get_popup()
+		if pop != null:
+			pop.add_theme_stylebox_override("panel", popup_sb)
+			pop.add_theme_stylebox_override("hover", popup_hover_sb)
+			pop.add_theme_color_override("font_color", NIGHT_TEXT_COOL)
+			pop.add_theme_color_override("font_hover_color", NIGHT_TEXT)
+			pop.add_theme_color_override("font_accelerator_color", NIGHT_TEXT_MUTED)
+			pop.add_theme_constant_override("item_start_padding", 10)
+			pop.add_theme_constant_override("item_end_padding", 10)
+			pop.add_theme_constant_override("v_separation", 4)
+
+	# 5. BOT 开关：冷白文字（深色底上不再用深蓝字，避免糊成一片）
+	host_bot_chk.add_theme_color_override("font_color", NIGHT_TEXT_COOL)
+	host_bot_chk.add_theme_color_override("font_hover_color", NIGHT_TEXT)
+	host_bot_chk.add_theme_color_override("font_pressed_color", NIGHT_TEXT_COOL)
+	host_bot_chk.add_theme_color_override("font_hover_pressed_color", NIGHT_TEXT)
+
+	# 6. 抽屉内按钮：深底上重新校色（主 CTA 亮天蓝 / 樱粉，专用服降为深海军蓝线框）
+	_style_action_btn(btn_host_blue, Color(0.10, 0.52, 0.88, 0.95), SKY_CYAN)
+	_style_action_btn(btn_join_blue, Color(0.10, 0.52, 0.88, 0.95), SKY_CYAN)
+	_style_action_btn(btn_host_red, Color(0.86, 0.28, 0.58, 0.95), SAKURA_PINK)
+	_style_action_btn(btn_join_red, Color(0.86, 0.28, 0.58, 0.95), SAKURA_PINK)
+	_style_action_btn(btn_start_host, Color(0.08, 0.56, 0.92), Color(0.20, 0.70, 1.0))
+	_style_action_btn(btn_do_join, Color(0.86, 0.22, 0.54), Color(0.98, 0.40, 0.70))
+	_style_action_btn(btn_start_dedi, Color(0.13, 0.20, 0.33, 0.96), Color(0.22, 0.32, 0.48, 0.98))
+
+	# 7. 顶部 3px 天空蓝饰条（贴住抽屉顶边，与比分栏双色线同一套贴合方案）
+	_build_drawer_top_accents()
+
+
+## 为两个抽屉各生成一根 3px 天空蓝顶饰条，并挂上尺寸 / 显隐同步信号
+func _build_drawer_top_accents() -> void:
+	for pair in _drawer_accents:
+		var old_bar := pair[1] as ColorRect
+		if old_bar != null and is_instance_valid(old_bar):
+			old_bar.queue_free()
+	_drawer_accents.clear()
+	for drawer in [drawer_host, drawer_join]:
+		var bar := ColorRect.new()
+		# 兄弟节点同名会被 Godot 自动改名成 @DrawerTopAccent@2，故按抽屉区分命名
+		bar.name = "DrawerTopAccent_" + String(drawer.name)
+		bar.color = SKY_CYAN
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(bar)
+		_drawer_accents.append([drawer, bar])
+		if not drawer.resized.is_connected(_sync_drawer_top_accents):
+			drawer.resized.connect(_sync_drawer_top_accents)
+		if not drawer.visibility_changed.is_connected(_sync_drawer_top_accents):
+			drawer.visibility_changed.connect(_sync_drawer_top_accents)
+	_sync_drawer_top_accents.call_deferred()
+
+
+## 把 3px 顶饰条贴到抽屉顶边（左右各内缩 6px，避开 10px 圆角）
+func _sync_drawer_top_accents() -> void:
+	var origin: Vector2 = get_global_rect().position
+	for pair in _drawer_accents:
+		var drawer := pair[0] as PanelContainer
+		var bar := pair[1] as ColorRect
+		if drawer == null or bar == null or not is_instance_valid(bar):
+			continue
+		var shown: bool = drawer.is_visible_in_tree()
+		bar.visible = shown
+		if not shown:
+			continue
+		var r: Rect2 = drawer.get_global_rect()
+		bar.position = r.position - origin + Vector2(6.0, 1.0)
+		bar.size = Vector2(maxf(1.0, r.size.x - 12.0), 3.0)

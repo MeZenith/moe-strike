@@ -30,6 +30,27 @@ var _loading_title: Label = null
 var _loading_sub: Label = null
 var _loading_tween: Tween = null
 
+## Loading 遮罩期间预热的资源强引用（防止刚 load 完就被引用计数回收，回大厅时统一清空）
+var _preloaded_match_cache: Array[Resource] = []
+## GPU 预热用的静默挂载点：挂到地下极远处实例化一次 FP 模型，触发材质/Shader/纹理上传后立刻清理
+var _prewarm_stage: Node3D = null
+## 本局必预加载的高开销核心武器资源（M200 · 幻樱：模型 + 镜片 Shader + 枪声/拉栓 + 击杀图标）
+const M200_PREWARM_PATHS: Array[String] = [
+	"res://assets/weapons/original/m200_huanying/FP_M200_Huanying_FullAnim.glb",
+	"res://assets/weapons/original/m200_huanying/M200_Huanying_Godot4.glb",
+	"res://assets/shaders/m200_scope.gdshader",
+	"res://assets/audio/weapons/m200_huanying/m200_fire.wav",
+	"res://assets/audio/weapons/m200_huanying/m200_bolt_01_open_pull.wav",
+	"res://assets/audio/weapons/m200_huanying/m200_bolt_02_push.wav",
+	"res://assets/audio/weapons/m200_huanying/m200_bolt_03_lock.wav",
+	"res://assets/audio/weapons/m200_huanying/m200_bolt_full.wav",
+	"res://assets/ui/kill_icons/m200_huanying/kill_icon_1.png",
+	"res://assets/ui/kill_icons/m200_huanying/kill_icon_2.png",
+	"res://assets/ui/kill_icons/m200_huanying/kill_icon_3.png",
+	"res://assets/ui/kill_icons/m200_huanying/kill_icon_4.png",
+	"res://assets/ui/kill_icons/m200_huanying/kill_icon_5_headshot.png",
+]
+
 
 func _ready() -> void:
 	NetworkManager.match_started.connect(_on_match_started)
@@ -69,7 +90,7 @@ func _on_match_started() -> void:
 	if not NetworkManager.is_headless_mode():
 		_show_loading_overlay(tip_main, tip_sub)
 		# 先让 GPU 绘出一帧完全不透明的海报遮罩，再开始同步实例化场景，杜绝底层画面穿透
-		await get_tree().process_frame
+		await _await_frame()
 
 	# 隐藏并释放大厅界面与 3D 展示台
 	if _current_lobby != null and is_instance_valid(_current_lobby):
@@ -99,6 +120,8 @@ func _on_match_started() -> void:
 			ui_container.add_child(_current_hud)
 
 	if not NetworkManager.is_headless_mode():
+		# 海报已完全不透明盖住画面：趁这段时间把本局武器/皮肤资源预热进内存，并静默触发一次 GPU 上传
+		await _prewarm_match_weapons_and_skins()
 		# 短暂停留展示海报与进度条补满，再平滑淡出揭晓战场
 		await get_tree().create_timer(0.45).timeout
 		_hide_loading_overlay()
@@ -109,10 +132,129 @@ func _on_returned_to_lobby() -> void:
 		return
 	# 返回大厅同样走一遍完全不透明的 Loading 海报遮罩
 	_show_loading_overlay("正在返回个人仓库 // 校园天台", "BACK TO LOBBY // 萌弹反击 MOE-STRIKE")
-	await get_tree().process_frame
+	await _await_frame()
 	_show_lobby()
+	# 对局资源已无人使用：清空预热缓存，避免武器模型/贴图长期占着内存
+	_clear_prewarm_cache()
 	await get_tree().create_timer(0.40).timeout
 	_hide_loading_overlay()
+
+
+## ==============================================================================
+## 本局资源预热：Loading 遮罩期间把武器、皮肤、音频与 M200 特效资源全部读进内存，
+## 并在非无头模式下静默实例化一次 FP 模型触发 GPU 上传 —— 彻底消灭首次切枪卡顿
+## ==============================================================================
+
+## 收集本局需要的全部资源路径（核心 M200 + 各槽位武器皮肤模型 + 本角色立绘/手臂 + 武器音效）
+func _collect_prewarm_paths() -> Array[String]:
+	var seen: Dictionary = {}
+	var out: Array[String] = []
+
+	for p in M200_PREWARM_PATHS:
+		_push_unique_path(out, seen, p)
+
+	# 1) 当前装备皮肤的第一人称模型 + 第三人称模型（槽位全量，切枪第一刀不再现读磁盘）
+	if WeaponDB != null:
+		for wid in WeaponDB.get_weapon_ids():
+			_push_unique_path(out, seen, WeaponDB.resolve_viewmodel_path(wid))
+			var w: Dictionary = WeaponDB.get_weapon(wid)
+			_push_unique_path(out, seen, String(w.get("p_model", "")))
+			# 该武器所有枪声/换弹/拉栓音效一并预热
+			var sounds: Dictionary = w.get("sounds", {})
+			for key in sounds.keys():
+				var value: Variant = sounds[key]
+				if value is String:
+					_push_unique_path(out, seen, String(value))
+				elif value is Array:
+					for one in value:
+						_push_unique_path(out, seen, String(one))
+
+	# 2) 本局玩家装备的角色立绘 / 第一人称手臂（角色模型本体由世界场景自行加载，不在此重复占内存）
+	if SkinDB != null:
+		var cid: String = SkinDB.get_equipped_character_id()
+		var ch: Dictionary = SkinDB.get_character(cid)
+		_push_unique_path(out, seen, String(ch.get("portrait_path", "")))
+		_push_unique_path(out, seen, String(ch.get("fp_arms_path", "")))
+		_push_unique_path(out, seen, SkinDB.get_character_fp_arms_path(cid))
+	return out
+
+
+## 去重追加一条资源路径（空串与重复项直接跳过）
+func _push_unique_path(out: Array[String], seen: Dictionary, path: String) -> void:
+	var p: String = path.strip_edges()
+	if p.is_empty() or seen.has(p):
+		return
+	seen[p] = true
+	out.append(p)
+
+
+## 跨帧等待一帧：不依赖节点是否已挂进场景树（预热流程在无头自检里可脱离树独立跑完）
+func _await_frame() -> void:
+	var loop: MainLoop = Engine.get_main_loop()
+	if loop is SceneTree:
+		await (loop as SceneTree).process_frame
+
+
+## 预热主流程：分帧加载（每 4 项让出一帧，Loading 进度条不假死）→ 若可见则做一次静默 GPU 上传
+func _prewarm_match_weapons_and_skins() -> void:
+	_clear_prewarm_cache()
+	var paths: Array[String] = _collect_prewarm_paths()
+	var total: int = maxi(1, paths.size())
+	var done: int = 0
+	var loaded: int = 0
+	for path in paths:
+		done += 1
+		if ResourceLoader.exists(path):
+			var res: Resource = ResourceLoader.load(path)
+			if res != null:
+				_preloaded_match_cache.append(res)
+				loaded += 1
+		if done % 4 == 0:
+			if is_instance_valid(_loading_bar):
+				_loading_bar.value = 18.0 + 62.0 * (float(done) / float(total))
+			await _await_frame()
+	if is_instance_valid(_loading_bar):
+		_loading_bar.value = 80.0
+	# 无头 / 专用服务端没有渲染线程：跳过 GPU 预热，绝不因缺显示层报错
+	if not NetworkManager.is_headless_mode():
+		await _prewarm_gpu_upload()
+	if is_instance_valid(_loading_bar):
+		_loading_bar.value = 96.0
+	print("[Main] 本局资源预热完成：%d / %d 项已驻留内存" % [loaded, paths.size()])
+
+
+## 静默 GPU 预热：把 M200 第一人称模型实例化到地下 500 米，挂 2 帧让材质/Shader/纹理真正提交显存，再彻底销毁
+func _prewarm_gpu_upload() -> void:
+	var fp_path: String = M200_PREWARM_PATHS[0]
+	if not ResourceLoader.exists(fp_path):
+		return
+	var packed: PackedScene = ResourceLoader.load(fp_path) as PackedScene
+	if packed == null:
+		return
+	if _prewarm_stage == null or not is_instance_valid(_prewarm_stage):
+		_prewarm_stage = Node3D.new()
+		_prewarm_stage.name = "PrewarmStage"
+		world_container.add_child(_prewarm_stage)
+	var inst: Node3D = packed.instantiate() as Node3D
+	if inst == null:
+		return
+	inst.position = Vector3(0.0, -500.0, 0.0)
+	_prewarm_stage.add_child(inst)
+	await _await_frame()
+	await _await_frame()
+	inst.queue_free()
+	await _await_frame()
+	if _prewarm_stage != null and is_instance_valid(_prewarm_stage) and _prewarm_stage.get_child_count() == 0:
+		_prewarm_stage.queue_free()
+		_prewarm_stage = null
+
+
+## 清空预热缓存与静默挂载点（回大厅 / 重新开局前调用）
+func _clear_prewarm_cache() -> void:
+	_preloaded_match_cache.clear()
+	if _prewarm_stage != null and is_instance_valid(_prewarm_stage):
+		_prewarm_stage.queue_free()
+	_prewarm_stage = null
 
 
 ## ==============================================================================

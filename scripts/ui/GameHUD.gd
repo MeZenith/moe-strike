@@ -1042,28 +1042,32 @@ func _apply_tactical_hud_theme() -> void:
 		_score_panel.add_theme_stylebox_override("panel", s_sb)
 		_build_score_split_accent()
 
-	# ── 2. 左下血量 / 护甲：薄玻璃底托 + 左侧 3px 天空蓝竖线 ──
+	# ── 2. 左下血量 / 护甲：极轻透微底 + 左侧 2px 天空蓝细线（CF / CS2 瘦身版）──
 	var vital_panel := get_node_or_null("BottomLeft/VitalPanel") as PanelContainer
 	if vital_panel != null:
-		var v_sb := _make_glass_sb(0.56, HUD_SKY, &"left", 3, 6, 6)
-		v_sb.content_margin_left = 14
-		v_sb.content_margin_right = 12
-		v_sb.content_margin_top = 8
-		v_sb.content_margin_bottom = 9
+		var v_sb := _make_glass_sb(0.28, HUD_SKY, &"left", 2, 5, 4)
+		v_sb.content_margin_left = 10
+		v_sb.content_margin_right = 10
+		v_sb.content_margin_top = 6
+		v_sb.content_margin_bottom = 6
 		vital_panel.add_theme_stylebox_override("panel", v_sb)
+		_slim_vital_panel()
 	_style_hud_progress(hp_bar, HUD_SKY, 0.95)
 	_style_hud_progress(armor_bar, HUD_SAKURA, 0.95)
 
-	# ── 3. 右下弹药 / 武器槽：薄玻璃底托 + 右侧 3px 樱花粉竖线 + 局内 UID 水印 ──
+	# ── 3. 右下弹药 / 武器槽：几乎全透的极薄底托 + 右侧 2px 樱花粉细线 + 局内 UID 水印 ──
 	var ammo_panel := get_node_or_null("BottomRight/AmmoPanel") as PanelContainer
 	if ammo_panel != null:
-		var a_sb := _make_glass_sb(0.58, HUD_SAKURA, &"right", 3, 6, 6)
+		var a_sb := _make_glass_sb(0.26, HUD_SAKURA, &"right", 2, 5, 4)
 		a_sb.content_margin_left = 12
-		a_sb.content_margin_right = 14
+		a_sb.content_margin_right = 12
 		a_sb.content_margin_top = 6
-		a_sb.content_margin_bottom = 8
+		a_sb.content_margin_bottom = 6
 		ammo_panel.add_theme_stylebox_override("panel", a_sb)
+		_slim_ammo_panel()
 	_ensure_hud_uid_label()
+	# 血甲 / 弹药托盘整体收成刚好包住内容的最小矩形，彻底去掉大块空白黑底（等字体度量稳定后再收）
+	_hug_hud_wrappers.call_deferred()
 
 	# ── 4. Esc 战术暂停面板 ──
 	_style_hud_popup(pause_panel, 0.94, HUD_SKY, 10, 16, true, 3, &"top")
@@ -1079,6 +1083,106 @@ func _apply_tactical_hud_theme() -> void:
 
 	# ── 6. Tab 战绩表：同款藏青玻璃 + 天空蓝细边 ──
 	_style_hud_popup(scoreboard_panel, 0.92, HUD_SKY, 10, 16, true, 1, &"top")
+
+
+## 左下血甲托盘瘦身：内边距收紧、血甲条缩到 110×5、数字加 1px 深色投影/描边后压小字号
+func _slim_vital_panel() -> void:
+	var vbox := get_node_or_null("BottomLeft/VitalPanel/VBox") as VBoxContainer
+	if vbox != null:
+		vbox.add_theme_constant_override("separation", 2)
+	var hp_row := get_node_or_null("BottomLeft/VitalPanel/VBox/HpRow") as HBoxContainer
+	if hp_row != null:
+		hp_row.add_theme_constant_override("separation", 6)
+	var armor_row := get_node_or_null("BottomLeft/VitalPanel/VBox/ArmorRow") as HBoxContainer
+	if armor_row != null:
+		armor_row.add_theme_constant_override("separation", 6)
+
+	if hp_bar != null:
+		hp_bar.custom_minimum_size = Vector2(110, 5)
+	if armor_bar != null:
+		armor_bar.custom_minimum_size = Vector2(110, 5)
+
+	var hp_tag := get_node_or_null("BottomLeft/VitalPanel/VBox/HpRow/HpTag") as Label
+	var hp_val := get_node_or_null("BottomLeft/VitalPanel/VBox/HpRow/HpValue") as Label
+	var armor_tag := get_node_or_null("BottomLeft/VitalPanel/VBox/ArmorRow/ArmorTag") as Label
+	var armor_val := get_node_or_null("BottomLeft/VitalPanel/VBox/ArmorRow/ArmorValue") as Label
+	if hp_tag != null:
+		hp_tag.add_theme_font_size_override("font_size", 11)
+		_apply_text_shadow(hp_tag)
+	if hp_val != null:
+		hp_val.add_theme_font_size_override("font_size", 20)
+		hp_val.custom_minimum_size = Vector2(40, 0)
+		_apply_text_shadow(hp_val)
+	if armor_tag != null:
+		armor_tag.add_theme_font_size_override("font_size", 11)
+		_apply_text_shadow(armor_tag)
+	if armor_val != null:
+		armor_val.add_theme_font_size_override("font_size", 18)
+		armor_val.custom_minimum_size = Vector2(40, 0)
+		_apply_text_shadow(armor_val)
+
+
+## 右下弹药托盘瘦身：字号收小、间距压紧、每段文字都加 1px 深色投影
+func _slim_ammo_panel() -> void:
+	var vbox := get_node_or_null("BottomRight/AmmoPanel/VBox") as VBoxContainer
+	if vbox != null:
+		vbox.add_theme_constant_override("separation", 1)
+	var ammo_row := get_node_or_null("BottomRight/AmmoPanel/VBox/AmmoRow") as HBoxContainer
+	if ammo_row != null:
+		ammo_row.add_theme_constant_override("separation", 4)
+	var slot_box_node := get_node_or_null("BottomRight/AmmoPanel/VBox/SlotBox") as HBoxContainer
+	if slot_box_node != null:
+		slot_box_node.add_theme_constant_override("separation", 10)
+
+	if ammo_mag_lbl != null:
+		ammo_mag_lbl.add_theme_font_size_override("font_size", 36)
+		_apply_text_shadow(ammo_mag_lbl)
+	if ammo_res_lbl != null:
+		ammo_res_lbl.add_theme_font_size_override("font_size", 16)
+		_apply_text_shadow(ammo_res_lbl)
+	if mini_status_lbl != null:
+		mini_status_lbl.add_theme_font_size_override("font_size", 10)
+		_apply_text_shadow(mini_status_lbl)
+	if slot_box != null:
+		for child in slot_box.get_children():
+			var slot_lbl := child as Label
+			if slot_lbl != null:
+				slot_lbl.add_theme_font_size_override("font_size", 11)
+				_apply_text_shadow(slot_lbl)
+
+
+## 给 HUD 上的数字/小字加 1px 深色投影 + 1px 深色描边：极高透明度玻璃底上依然锐利清晰
+func _apply_text_shadow(lbl: Label) -> void:
+	if lbl == null:
+		return
+	lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	lbl.add_theme_constant_override("shadow_offset_x", 1)
+	lbl.add_theme_constant_override("shadow_offset_y", 1)
+	lbl.add_theme_constant_override("outline_size", 1)
+	lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.58))
+
+
+## 把左下 / 右下的 MarginContainer 收成刚好包住面板内容的最小矩形，彻底消掉大块空白底
+func _hug_hud_wrappers() -> void:
+	for spec in [["BottomLeft", "BottomLeft/VitalPanel"], ["BottomRight", "BottomRight/AmmoPanel"]]:
+		var wrap := get_node_or_null(String(spec[0])) as MarginContainer
+		var panel := get_node_or_null(String(spec[1])) as PanelContainer
+		if wrap == null or panel == null:
+			continue
+		wrap.add_theme_constant_override("margin_left", 0)
+		wrap.add_theme_constant_override("margin_right", 0)
+		wrap.add_theme_constant_override("margin_top", 0)
+		wrap.add_theme_constant_override("margin_bottom", 0)
+		var need: Vector2 = panel.get_combined_minimum_size()
+		# 左上锚定：向右向下撑开；右下锚定：向左向上撑开（两个托盘都贴着屏幕边角）
+		if wrap.anchor_left < 0.5:
+			wrap.offset_right = wrap.offset_left + need.x
+		else:
+			wrap.offset_left = wrap.offset_right - need.x
+		if wrap.anchor_top < 0.5:
+			wrap.offset_bottom = wrap.offset_top + need.y
+		else:
+			wrap.offset_top = wrap.offset_bottom - need.y
 
 
 ## 统一生成一块「藏青战术玻璃」StyleBox（可按边指定高光饰条）
