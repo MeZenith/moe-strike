@@ -56,13 +56,15 @@ var last_weapon_id: String = "knife"
 var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7, "usps": 12, "deagle": 7}
 var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28, "usps": 24, "deagle": 35}
 
-# === M2-1 真实槽位背包（primary 主武器 / secondary 副武器 / melee 近战）===
+# === 标准 5 槽位背包（M2-1.5）：1 主武器 / 2 副武器 / 3 近战 / 4 投掷物 / 5 C4 ===
 # 空字符串表示该槽位没有武器（丢枪后变空，可被地面武器自动拾取填充）
-var owned_slots: Dictionary = {"primary": "ak47", "secondary": "usps", "melee": "knife"}
+# grenades 为投掷物 id 列表（当前无投掷物定义时为空），c4 为布尔持有标记
+var owned_slots: Dictionary = {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
 const DROP_FORWARD_DISTANCE := 0.8   # G 键丢枪：在相机前方 0.8m 生成掉落物
 const DROP_UPWARD_SPEED := 2.2       # 丢出瞬间的上扬初速（m/s）
 const PICKUP_RANGE := 1.45           # 自动拾取判定距离（m）
 var _pending_pickup_check: float = 0.0
+var _grenade_slot_index: int = 0    # 4 号键投掷物循环位置（grenades 列表为空时不使用）
 var _mag_refilled_early: bool = false  # M200 在 1.500s 拍紧弹夹瞬间提前补满，避免尾段重复扣备弹
 var infinite_ammo: bool = false     # 靶场训练场默认开启无限备弹（按 B 控台可随时开关）
 var is_reloading: bool = false
@@ -275,7 +277,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif wheel.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				_tp_distance = clampf(_tp_distance + 0.25, TP_MIN_DISTANCE, TP_MAX_DISTANCE)
 
-	# 切枪快捷键（M2-1 真实槽位）：1=主武器 2=副武器 3=匕首；4/5/6 保留靶场自由换枪（AWP / M200 / M4A1）
+	# 标准 5 槽位快捷键（M2-1.5）：1=主武器 2=副武器 3=近战 4=投掷物 5=C4
+	# 4/5 只在真正持有投掷物 / C4 时生效，绝不覆盖主武器；靶场拿枪统一走实景武器桌（E）
 	if event.is_action_pressed("weapon_1"):
 		_try_switch_slot("primary")
 	elif event.is_action_pressed("weapon_2"):
@@ -283,11 +286,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("weapon_3"):
 		_try_switch_slot("melee")
 	elif event.is_action_pressed("weapon_4"):
-		_equip_free_weapon("awp")
+		_try_cycle_grenades()
 	elif event.is_action_pressed("weapon_5"):
-		_equip_free_weapon("m200_huanying")
-	elif InputMap.has_action("weapon_6") and event.is_action_pressed("weapon_6"):
-		_equip_free_weapon("m4a1")
+		_try_switch_c4()
 	elif event.is_action_pressed("weapon_last"):
 		_equip_weapon(last_weapon_id)
 	elif event.is_action_pressed("drop_weapon"):
@@ -905,8 +906,12 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 ## ==============================================================================
 
 ## 取某槽位当前持有的武器 id（没有则返回空字符串）
+## grenades / c4 这类非字符串槽位不参与该接口，统一返回空串避免误用
 func get_slot_weapon(slot: String) -> String:
-	return String(owned_slots.get(slot, ""))
+	if slot == "grenades" or slot == "c4":
+		return ""
+	var v: Variant = owned_slots.get(slot, "")
+	return String(v) if typeof(v) == TYPE_STRING else ""
 
 
 ## 取某槽位武器的余弹快照（供死亡掉落 / 地面掉落携带原余弹使用）
@@ -922,27 +927,49 @@ func get_slot_snapshot(slot: String) -> Dictionary:
 	}
 
 
-## 按槽位切枪：目标槽位为空时自动跳到下一把持有的武器（primary → secondary → melee）
+## 按槽位切枪：严格只切该槽位持有的武器，槽位为空时静默无动作（M2-1.5 标准 5 槽位）
+## 注意：这里不做「空槽自动跳到下一把」，避免 2 号副武器被 1 号主武器顶替造成手感混乱
 func _try_switch_slot(slot: String) -> void:
-	var order: Array[String] = ["primary", "secondary", "melee"]
-	var start: int = maxi(0, order.find(slot))
-	for i in range(order.size()):
-		var s: String = order[(start + i) % order.size()]
-		var wid := get_slot_weapon(s)
-		if not wid.is_empty():
-			_equip_weapon(wid)
-			return
+	var wid := get_slot_weapon(slot)
+	if wid.is_empty():
+		return
+	if current_weapon_id == wid:
+		return
+	_equip_weapon(wid)
 
 
-## 靶场自由换枪（数字键 4/5/6 直接切 AW / M200 / M4A1）：同时写入对应槽位，保持背包一致
-func _equip_free_weapon(weapon_id: String) -> void:
+## 从实景武器桌 / 商店拿枪：只写入该武器自己的槽位（主武器只换 primary、副武器只换 secondary），
+## 绝不跨槽位覆盖别的武器，拿完立刻切到手上。槽位非法（投掷物 / C4 等）一律拒绝
+func equip_from_table(weapon_id: String, skin_id: String = "") -> bool:
 	var w := WeaponDB.get_weapon(weapon_id)
 	if w.is_empty():
-		return
+		return false
 	var slot := String(w.get("equip_slot", ""))
-	if not slot.is_empty():
-		owned_slots[slot] = weapon_id
-	_equip_weapon(weapon_id)
+	if slot != "primary" and slot != "secondary" and slot != "melee":
+		return false
+	force_equip_weapon_and_skin(weapon_id, skin_id)
+	return true
+
+
+## 4 号键：投掷物循环槽（当前无投掷物定义时 owned_slots["grenades"] 为空列表 → 静默无动作）
+func _try_cycle_grenades() -> void:
+	var grenades: Array = owned_slots.get("grenades", []) as Array
+	if grenades.is_empty():
+		return
+	var idx: int = grenades.find(current_weapon_id)
+	var wid := String(grenades[(idx + 1) % grenades.size()])
+	if wid.is_empty() or WeaponDB.get_weapon(wid).is_empty():
+		return
+	_grenade_slot_index = (idx + 1) % grenades.size()
+	_equip_weapon(wid)
+
+
+## 5 号键：C4 槽（未持有 C4 时 owned_slots["c4"] 为 false → 静默无动作）
+func _try_switch_c4() -> void:
+	if not bool(owned_slots.get("c4", false)):
+		return
+	if not WeaponDB.get_weapon("c4").is_empty():
+		_equip_weapon("c4")
 
 
 ## G 键丢枪：把当前武器连同余弹抛到相机前方，并自动切到下一把持有的武器
@@ -1307,6 +1334,11 @@ func force_equip_weapon_and_skin(weapon_id: String, skin_id: String = "") -> voi
 		var mag_max: int = int(w.get("mag_size", 0))
 		if mag_max > 0:
 			ammo_in_mag[weapon_id] = mag_max
+		# 实景武器桌 / 皮肤面板换枪：只写武器自己的槽位（主武器只换 primary、副武器只换 secondary），
+		# 绝不跨槽位覆盖另一把武器（M2-1.5）
+		var slot := String(w.get("equip_slot", ""))
+		if slot == "primary" or slot == "secondary" or slot == "melee":
+			owned_slots[slot] = weapon_id
 		current_weapon_id = ""   # 允许原地重装同把武器的新皮肤
 		_equip_weapon(weapon_id, false)
 
@@ -1573,8 +1605,8 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	# 重生补满所有武器弹药
 	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7, "usps": 12, "deagle": 7}
 	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28, "usps": 24, "deagle": 35}
-	# 重生恢复默认槽位背包（对局规则：重生自带主武器 + USP-S + 匕首）
-	owned_slots = {"primary": "ak47", "secondary": "usps", "melee": "knife"}
+	# 重生恢复默认槽位背包（对局规则：重生自带主武器 + USP-S + 匕首，投掷物/C4 清空）
+	owned_slots = {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
 	if not owned_slots.values().has(current_weapon_id):
 		# 死亡前拿着已丢弃/已不在背包里的武器 → 回到主武器
 		current_weapon_id = "ak47"

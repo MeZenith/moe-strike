@@ -226,7 +226,7 @@ func _build_weapon_table() -> void:
 	table_root.rotation_degrees = Vector3(0.0, -24.0, 0.0)
 	arena_root.add_child(table_root)
 
-	# 1. 桌子碰撞主体 + 深午夜蓝战术桌面（宽 4.28m，高 0.86m，深 0.90m，保证 5 把枪间距充裕绝不打架）
+	# 1. 桌子碰撞主体 + 深午夜蓝战术桌面（宽 5.70m，高 0.86m，深 0.90m，保证 7 个展示位间距充裕绝不打架）
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -234,17 +234,17 @@ func _build_weapon_table() -> void:
 	table_root.add_child(body)
 	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
-	sh.size = Vector3(4.28, 0.86, 0.90)
+	sh.size = Vector3(5.70, 0.86, 0.90)
 	cs.shape = sh
 	body.add_child(cs)
 
 	# 桌腿与侧裙
-	_add_local_box(table_root, Vector3(0.0, 0.40, 0.0), Vector3(4.08, 0.78, 0.76), Color(0.14, 0.20, 0.30, 1.0), 0.60, false)
+	_add_local_box(table_root, Vector3(0.0, 0.40, 0.0), Vector3(5.52, 0.78, 0.76), Color(0.14, 0.20, 0.30, 1.0), 0.60, false)
 	# 防滑炭蓝台面
-	_add_local_box(table_root, Vector3(0.0, 0.84, 0.0), Vector3(4.30, 0.08, 0.92), Color(0.22, 0.28, 0.38, 1.0), 0.72, false)
+	_add_local_box(table_root, Vector3(0.0, 0.84, 0.0), Vector3(5.70, 0.08, 0.92), Color(0.22, 0.28, 0.38, 1.0), 0.72, false)
 	# 桌面边缘天蓝 / 樱粉发光饰条
-	_add_local_box(table_root, Vector3(0.0, 0.885, 0.46), Vector3(4.30, 0.025, 0.03), Color(0.24, 0.82, 1.0, 1.0), 0.2, true)
-	_add_local_box(table_root, Vector3(0.0, 0.885, -0.46), Vector3(4.30, 0.025, 0.03), Color(1.0, 0.45, 0.78, 1.0), 0.2, true)
+	_add_local_box(table_root, Vector3(0.0, 0.885, 0.46), Vector3(5.70, 0.025, 0.03), Color(0.24, 0.82, 1.0, 1.0), 0.2, true)
+	_add_local_box(table_root, Vector3(0.0, 0.885, -0.46), Vector3(5.70, 0.025, 0.03), Color(1.0, 0.45, 0.78, 1.0), 0.2, true)
 
 	# 桌面专属柔和补光灯，真实照亮 5 把展示枪的金属高光与贴图层次
 	var table_light := OmniLight3D.new()
@@ -266,27 +266,36 @@ func _build_weapon_table() -> void:
 	header.outline_modulate = Color(0.04, 0.08, 0.16, 0.95)
 	table_root.add_child(header)
 
-	# 2. 摆放 5 把实景 3D 武器（统一水平端正立在各自垫板正中，M200 旋转 -90° 与其余枪口方向完全一致！）
+	# 2. 摆放 6 把实景枪模 + 战术匕首（共 7 个展示位，统一水平端正立在各自垫板正中，
+	#    M200 旋转 -90° 与其余枪口方向完全一致！USP-S / 沙漠之鹰放在最右侧两个枪位）
 	var table_items := [
 		{
 			"name": "AK-47", "weapon_id": "ak47", "skin_id": "ak47_default",
-			"x": -1.62, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.64, "custom": true, "procedural_knife": false,
+			"x": -2.34, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.64, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "M4A1-S", "weapon_id": "m4a1", "skin_id": "m4a1_default",
-			"x": -0.81, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.68, "custom": true, "procedural_knife": false,
+			"x": -1.56, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.68, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "AWP", "weapon_id": "awp", "skin_id": "awp_default",
-			"x": 0.00, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.76, "custom": true, "procedural_knife": false,
+			"x": -0.78, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.76, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "M200 · 幻樱", "weapon_id": "m200_huanying", "skin_id": "m200_huanying_default",
-			"x": 0.81, "rot_deg": Vector3(0.0, -90.0, 0.0), "tilt_z": 0.0, "target_len": 0.78, "custom": true, "procedural_knife": false,
+			"x": 0.00, "rot_deg": Vector3(0.0, -90.0, 0.0), "tilt_z": 0.0, "target_len": 0.78, "custom": true, "procedural_knife": false,
+		},
+		{
+			"name": "USP-S", "weapon_id": "usps", "skin_id": "usps_default",
+			"x": 0.78, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.40, "custom": true, "procedural_knife": false,
+		},
+		{
+			"name": "沙漠之鹰", "weapon_id": "deagle", "skin_id": "deagle_default",
+			"x": 1.56, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.36, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "战术匕首", "weapon_id": "knife", "skin_id": "knife_default",
-			"x": 1.62, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.42, "custom": false, "procedural_knife": true,
+			"x": 2.34, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.42, "custom": false, "procedural_knife": true,
 		},
 	]
 	_weapon_slots.clear()
@@ -300,7 +309,7 @@ func _build_weapon_table() -> void:
 		# 发光卡槽底垫（玩家走近时动态高亮）
 		var pad := MeshInstance3D.new()
 		var pad_box := BoxMesh.new()
-		pad_box.size = Vector3(0.72, 0.025, 0.66)
+		pad_box.size = Vector3(0.68, 0.025, 0.66)
 		pad.mesh = pad_box
 		pad.position = Vector3(0.0, 0.012, 0.0)
 		var pad_mat := StandardMaterial3D.new()
@@ -444,17 +453,33 @@ func _is_interact_prompt_allowed() -> bool:
 
 
 ## 供 PlayerController 按 E 键时调用：若正靠近实景武器桌则直接换枪并返回 true（拦截飞踢）
+## M2-1.5：走 equip_from_table 只写入该武器自己的槽位（主武器只换 1 号、副武器只换 2 号）
 func try_interact_weapon_table(player: Node) -> bool:
 	if _console_open or _hovered_slot.is_empty():
 		return false
-	if player != null and is_instance_valid(player) and player.has_method("force_equip_weapon_and_skin"):
+	if player != null and is_instance_valid(player) and player.has_method("equip_from_table"):
 		var wid: String = String(_hovered_slot["weapon_id"])
 		var sid: String = String(_hovered_slot["skin_id"])
-		player.force_equip_weapon_and_skin(wid, sid)
+		if not bool(player.equip_from_table(wid, sid)):
+			return false
+		_last_hit_summary = "已从武器台装备：%s" % String(_hovered_slot["name"])
+		_refresh_stats_ui()
+		return true
+	if player != null and is_instance_valid(player) and player.has_method("force_equip_weapon_and_skin"):
+		# 兜底：旧版 PlayerController 没有 equip_from_table 时仍能换枪（不写槽位背包）
+		player.force_equip_weapon_and_skin(String(_hovered_slot["weapon_id"]), String(_hovered_slot["skin_id"]))
 		_last_hit_summary = "已从武器台装备：%s" % String(_hovered_slot["name"])
 		_refresh_stats_ui()
 		return true
 	return false
+
+
+## 当前武器桌展示位（按摆放顺序的 weapon_id 列表），供 HUD / 自检读取
+func get_weapon_table_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for slot in _weapon_slots:
+		ids.append(String(slot.get("weapon_id", "")))
+	return ids
 
 
 ## 递归计算节点树在根空间下的真实包围盒（包含所有父子节点 Transform，彻底修复离桌偏移）

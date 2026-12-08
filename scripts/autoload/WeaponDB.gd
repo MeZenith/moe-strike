@@ -23,7 +23,6 @@ const SLOT_MELEE := "melee"
 # 仓库内原创分件枪模从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb 或 <weapon_id>/<model>.glb）
 # 说明：主线仓库保持 100% 原创/CC0 资产，本地二创 Mod 统一放在 assets/mods_local/（.gitignore 隔离）
 const CUSTOM_MODEL_ROOT := "res://assets/weapons/original/"
-const MODEL_ROOT := "res://assets/cs16_local/models/weapons/"
 const AUDIO_ORIGINAL_ROOT := "res://assets/audio/original/"
 const AUDIO_WEAPON_ROOT := AUDIO_ORIGINAL_ROOT + "weapons/"
 const AUDIO_M200_ROOT := "res://assets/audio/weapons/m200_huanying/"
@@ -87,9 +86,9 @@ const WEAPONS := {
 		],
 		"has_scope": false,
 		"has_silencer": false,
-		"v_model": MODEL_ROOT + "ak47/v_ak47.glb",
-		"p_model": MODEL_ROOT + "ak47/p_ak47.glb",
-		"w_model": MODEL_ROOT + "ak47/w_ak47.glb",
+		"v_model": CUSTOM_MODEL_ROOT + "ak47.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "ak47.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "ak47.glb",
 		"anims": {
 			"draw": "draw",
 			"idle": "idle1",
@@ -148,9 +147,9 @@ const WEAPONS := {
 		],
 		"has_scope": false,
 		"has_silencer": true,     # 右键装/卸消音器
-		"v_model": MODEL_ROOT + "m4a1/v_m4a1.glb",
-		"p_model": MODEL_ROOT + "m4a1/p_m4a1.glb",
-		"w_model": MODEL_ROOT + "m4a1/w_m4a1.glb",
+		"v_model": CUSTOM_MODEL_ROOT + "m4a1.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "m4a1.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "m4a1.glb",
 		"anims": {
 			# 装消音器状态（v_m4a1 默认带消音器）
 			"draw_sil": "draw",
@@ -214,9 +213,9 @@ const WEAPONS := {
 		"spread_air": 10.0,
 		"has_scope": true,        # 右键开镜
 		"has_silencer": false,
-		"v_model": MODEL_ROOT + "awp/v_awp.glb",
-		"p_model": MODEL_ROOT + "awp/p_awp.glb",
-		"w_model": MODEL_ROOT + "awp/w_awp.glb",
+		"v_model": CUSTOM_MODEL_ROOT + "awp.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "awp.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "awp.glb",
 		"anims": {
 			"draw": "draw",
 			"idle": "idle1",
@@ -665,7 +664,7 @@ func get_weapon_label(id: String) -> String:
 	return String(w.get("display_name", id))
 
 
-## 获取某把武器的第一人称模型路径（优先走 SkinDB 当前装备的皮肤，缺失时回退 cs16_local）
+## 获取某把武器的第一人称模型路径（优先走 SkinDB 当前装备的皮肤，缺失时回退仓库原创模型）
 func resolve_viewmodel_path(id: String) -> String:
 	# 原创匕首《星见·樱刃》：永远使用自建模型，绝不回退 CS1.6 匕首皮肤
 	if id == "knife":
