@@ -93,9 +93,15 @@ var last_ip: String = "127.0.0.1"
 var last_port: int = 27015
 var preferred_team: int = 0
 
+# === 全局轻量 UI 音效播放器池（严格走 UI 混音总线，快点按钮不互相打断）===
+var _ui_sfx_pool: Array[AudioStreamPlayer] = []
+var _ui_sfx_cursor: int = 0
+var _ui_slider_last_ms: int = 0
+
 
 func _ready() -> void:
 	load_settings()
+	_init_ui_sfx_pool()
 	apply_video_and_audio()
 
 
@@ -361,4 +367,82 @@ func get_sfx_db(base_db: float = -4.0) -> float:
 ## 注意：玩家的「命中音量」已由 HitFeedback 总线统一承载，此处不再重复叠加。
 func get_hit_db(base_db: float = -2.0) -> float:
 	return base_db
+
+
+## 初始化 4 通道 UI 音效池（严格挂在 UI 总线上；无头模式下跳过创建）
+func _init_ui_sfx_pool() -> void:
+	if DisplayServer.get_name() == "headless" or not _ui_sfx_pool.is_empty():
+		return
+	for i in range(4):
+		var p := AudioStreamPlayer.new()
+		p.name = "UiSfx_%d" % i
+		assign_bus(p, "UI")
+		add_child(p)
+		_ui_sfx_pool.append(p)
+
+
+## 播放一条暗夜战术 UI 交互音效（严格走 UI 混音总线）
+## key 可选: "hover" | "click" | "tab_switch" | "equip_confirm" | "select" | "back"
+func play_ui_sound(key: String, pitch_jitter: float = 0.03) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if _ui_sfx_pool.is_empty():
+		_init_ui_sfx_pool()
+	if _ui_sfx_pool.is_empty() or WeaponDB == null:
+		return
+	var path: String = String(WeaponDB.UI_SOUNDS.get(key, ""))
+	var stream: AudioStream = WeaponDB.safe_load_audio(path)
+	if stream == null:
+		return
+	var p: AudioStreamPlayer = _ui_sfx_pool[_ui_sfx_cursor % _ui_sfx_pool.size()]
+	_ui_sfx_cursor += 1
+	assign_bus(p, "UI")
+	var base_db: float = -4.5
+	match key:
+		"hover":
+			base_db = -11.5   # 悬停微触音保持轻柔克制，快速扫过不吵耳
+		"equip_confirm":
+			base_db = -2.5
+		"select":
+			base_db = -7.0
+		"tab_switch":
+			base_db = -5.0
+		"back":
+			base_db = -5.5
+	p.volume_db = base_db
+	p.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter) if pitch_jitter > 0.0 else 1.0
+	p.stream = stream
+	p.play()
+
+
+## 为任意按钮一键绑定悬停与点击 UI 音效（防重复绑定）
+func bind_button_sfx(btn: BaseButton, click_key: String = "click", play_hover: bool = true) -> void:
+	if btn == null or not is_instance_valid(btn):
+		return
+	if btn.has_meta("_ui_sfx_bound"):
+		return
+	btn.set_meta("_ui_sfx_bound", true)
+	if play_hover:
+		btn.mouse_entered.connect(func() -> void:
+			if not btn.disabled:
+				play_ui_sound("hover", 0.04)
+		)
+	btn.pressed.connect(func() -> void:
+		play_ui_sound(click_key, 0.025)
+	)
+
+
+## 为滑块绑定节流刻度音效（拖动时每 90ms 最多轻响一次，细腻不吵耳）
+func bind_slider_sfx(slider: Slider) -> void:
+	if slider == null or not is_instance_valid(slider):
+		return
+	if slider.has_meta("_ui_sfx_bound"):
+		return
+	slider.set_meta("_ui_sfx_bound", true)
+	slider.value_changed.connect(func(_v: float) -> void:
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms - _ui_slider_last_ms >= 90:
+			_ui_slider_last_ms = now_ms
+			play_ui_sound("select", 0.05)
+	)
 

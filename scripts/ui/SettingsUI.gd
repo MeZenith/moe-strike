@@ -56,6 +56,7 @@ func _ready() -> void:
 	_populate_dropdowns()
 	_apply_ba_panel_style()
 	_connect_controls()
+	_bind_settings_ui_sfx()
 	refresh_from_manager()
 
 
@@ -85,6 +86,8 @@ func _populate_dropdowns() -> void:
 		sw.add_theme_stylebox_override("hover", sbh)
 		sw.add_theme_stylebox_override("pressed", sbh)
 		var preset_idx: int = i
+		if SettingsManager != null:
+			SettingsManager.bind_button_sfx(sw, "select")
 		sw.pressed.connect(func() -> void:
 			SettingsManager.apply_crosshair_preset(preset_idx)
 			_loading_ui = true
@@ -268,6 +271,40 @@ func _connect_controls() -> void:
 		visible = false
 		closed.emit()
 	)
+
+
+## 为设置面板全部标签页、按钮、开关、下拉框与滑块绑定清脆轻柔的 UI 音效（走 UI 总线）
+func _bind_settings_ui_sfx() -> void:
+	if SettingsManager == null:
+		return
+	var tabs: TabContainer = get_node_or_null("Center/Card/VBox/Tabs")
+	if tabs != null:
+		tabs.tab_changed.connect(func(_idx: int) -> void:
+			if not _loading_ui:
+				SettingsManager.play_ui_sound("tab_switch")
+		)
+	SettingsManager.bind_button_sfx(btn_reset, "back")
+	SettingsManager.bind_button_sfx(btn_save_close, "equip_confirm")
+	SettingsManager.bind_button_sfx(ch_color_picker, "click")
+
+	for node in find_children("*", "CheckButton", true, false):
+		SettingsManager.bind_button_sfx(node as BaseButton, "select")
+	for node in find_children("*", "OptionButton", true, false):
+		var ob := node as OptionButton
+		SettingsManager.bind_button_sfx(ob, "click")
+		ob.item_selected.connect(func(_i: int) -> void:
+			if not _loading_ui:
+				SettingsManager.play_ui_sound("select")
+		)
+	for node in find_children("*", "HSlider", true, false):
+		var sl := node as HSlider
+		sl.value_changed.connect(func(_v: float) -> void:
+			if not _loading_ui:
+				var now_ms: int = Time.get_ticks_msec()
+				if now_ms - SettingsManager._ui_slider_last_ms >= 90:
+					SettingsManager._ui_slider_last_ms = now_ms
+					SettingsManager.play_ui_sound("select", 0.05)
+		)
 
 
 ## 把 SettingsManager 当前数值同步回所有控件

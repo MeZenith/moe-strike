@@ -471,13 +471,13 @@ func _process_local_player(delta: float) -> void:
 	_was_on_floor_prev = was_on_floor
 	_was_crouching_prev = _is_crouching
 
-	# 脚步声触发（静步或蹲走/静音鬼跳全程保持完全静音！）
+	# 脚步声触发（静步或蹲走/静音鬼跳全程保持 100% 完全静音！按脚下材质自动区分混凝土/木地板/草地）
 	var horiz_speed := Vector2(velocity.x, velocity.z).length()
 	if is_on_floor() and horiz_speed > 1.2 and not is_walking and not _is_crouching and _ghost_hop_chain == 0:
 		_step_distance += horiz_speed * delta
 		if _step_distance >= 2.1:
 			_step_distance = 0.0
-			_play_player_sound("footstep_dirt")
+			_play_player_sound(_detect_floor_footstep_key())
 
 	# 开火检测（支持自动连发与单发）
 	var want_fire: bool = false
@@ -847,6 +847,8 @@ func _handle_alt_fire() -> void:
 		if view_model.has_method("cancel_inspect"):
 			view_model.cancel_inspect()
 		scope_level = (scope_level + 1) % 3
+		if view_model.has_method("play_zoom"):
+			view_model.play_zoom()
 		_emit_hud_state()
 	elif current_weapon_id == "m4a1":
 		# M4A1 右键装/卸消音器（若正在播放拆装动画则忽略重复按键，冷却对齐 55 帧 / 30 FPS 真实时长）
@@ -1044,12 +1046,73 @@ func _play_player_sound(key: String) -> void:
 		_hit_audio.play()
 		return
 
-	# 其余 3D 音效（脚步 / 跳跃 / 痛苦 / 死亡）走脚部播放器（SFX 总线）
+	# 其余 3D 音效（多材质脚步 / 跳跃 / 痛苦 / 死亡）走脚部播放器（SFX 总线），附轻微音高变化防机械重复
 	if footstep_audio == null:
 		return
 	footstep_audio.stream = s
-	footstep_audio.volume_db = SettingsManager.get_sfx_db(-4.0) if SettingsManager != null else -4.0
+	footstep_audio.pitch_scale = randf_range(0.94, 1.06)
+	var step_db: float = -6.0 if key.begins_with("footstep_") else -4.0
+	footstep_audio.volume_db = SettingsManager.get_sfx_db(step_db) if SettingsManager != null else step_db
 	footstep_audio.play()
+
+
+## 根据脚下碰撞体节点名/父节点名/材质名自动识别地面材质，返回对应脚步音效键：
+## - 木箱/木地板/木台/长椅 -> "footstep_wood"
+## - 草坪/灌木/花坛/泥土 -> "footstep_grass"
+## - 石板/沥青/水泥/建筑室内（默认） -> "footstep_concrete"
+func _detect_floor_footstep_key() -> String:
+	var collider: Object = null
+	# 1. 优先读取本帧滑动碰撞中法线向上的地面接触体（零额外射线开销）
+	for i in range(get_slide_collision_count()):
+		var col := get_slide_collision(i)
+		if col != null and col.get_normal().y > 0.55:
+			collider = col.get_collider()
+			break
+
+	# 2. 若本帧未记录滑动接触，用一条 0.35m 极短向下射线探测 Layer 1 地面
+	if collider == null and is_inside_tree():
+		var w := get_world_3d()
+		if w != null and w.direct_space_state != null:
+			var from_p: Vector3 = global_position + Vector3(0.0, 0.12, 0.0)
+			var to_p: Vector3 = global_position + Vector3(0.0, -0.35, 0.0)
+			var q := PhysicsRayQueryParameters3D.create(from_p, to_p, 1)
+			q.collide_with_areas = false
+			var hit: Dictionary = w.direct_space_state.intersect_ray(q)
+			if not hit.is_empty():
+				collider = hit.get("collider")
+
+	if collider == null or not (collider is Node):
+		return "footstep_concrete"
+
+	# 汇总碰撞体自身名、父节点名及首个 MeshInstance3D 的材质路径/资源名做关键字识别
+	var node := collider as Node
+	var tag: String = node.name.to_lower()
+	if node.get_parent() != null:
+		tag += " " + node.get_parent().name.to_lower()
+	for child in node.get_children():
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			var mat: Material = mi.material_override
+			if mat == null and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				mat = mi.get_active_material(0)
+			if mat != null:
+				tag += " " + mat.resource_name.to_lower() + " " + mat.resource_path.to_lower()
+			break
+
+	if (
+		tag.contains("wood") or tag.contains("plank") or tag.contains("bench")
+		or tag.contains("louver") or tag.contains("desk") or tag.contains("table")
+		or tag.contains("board") or tag.contains("stage") or tag.contains("crate_wood")
+	):
+		return "footstep_wood"
+	if (
+		tag.contains("grass") or tag.contains("lawn") or tag.contains("bush")
+		or tag.contains("planter") or tag.contains("garden") or tag.contains("dirt")
+		or tag.contains("soil") or tag.contains("turf") or tag.contains("sand")
+		or tag.contains("flower") or tag.contains("sakura")
+	):
+		return "footstep_grass"
+	return "footstep_concrete"
 
 
 ## 击杀播报回调：本机玩家击杀敌方目标时触发 0.04s 极微镜头顿挫震动

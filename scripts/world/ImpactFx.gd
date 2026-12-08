@@ -16,6 +16,7 @@ const POOL_VAPORS: int = 12               # AWP 淡双色气浪尾迹池
 const POOL_SPARK_GPUS: int = 12           # 墙面/身体溅射火星 GPUParticles3D 池
 const POOL_ICE_SHARD_GPUS: int = 8        # 爆头菱形冰晶碎片炸裂 GPUParticles3D 池
 const POOL_AUDIO_3D: int = 16             # 远端玩家 3D 枪声音效播放器池
+const POOL_IMPACT_AUDIO_3D: int = 12      # 弹着点多材质（玻璃/金属/木箱/石墙）3D 命中音效池
 
 const TRACER_LENGTH: float = 2.8          # 彗星曳光光带长度（米）
 const TRACER_WIDTH: float = 0.068         # 彗星曳光光带横截宽度（米）
@@ -62,6 +63,10 @@ var _ice_shard_gpu_cursor: int = 0
 
 var _audio_pool: Array[AudioStreamPlayer3D] = []
 var _audio_cursor: int = 0
+
+var _impact_audio_pool: Array[AudioStreamPlayer3D] = []
+var _impact_audio_cursor: int = 0
+var _last_impact_sfx_ms: int = 0
 
 
 func _ready() -> void:
@@ -188,11 +193,12 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 			if weapon_id == "awp":
 				_spawn_awp_shockwave_and_vapor(muzzle_pos, hit_pos, shot_dir)
 
-	# 2. 按命中部位爆发弹孔 / GPU 火星 / 爆头冰晶四角星芒与菱形碎片
+	# 2. 按命中部位爆发弹孔 / GPU 火星 / 爆头冰晶四角星芒与菱形碎片 + 材质命中音
 	match hit_type:
 		"world":
 			_spawn_bullet_hole(hit_pos, hit_normal)
 			_spawn_gpu_sparks(hit_pos, hit_normal, skin_col)
+			_play_world_impact_sound(hit_pos, hit_normal, weapon_id)
 			if not is_bot_shooter:
 				_spawn_ring(hit_pos + hit_normal * 0.018, hit_normal, Color(skin_col.r, skin_col.g, skin_col.b, 0.62), 0.04, 0.28, 0.20)
 		"body":
@@ -420,16 +426,27 @@ func _init_pools() -> void:
 		add_child(gp)
 		_ice_shard_gpu_pool.append(gp)
 
-	# 8. 远端 3D 枪声音效池（统一挂在 SFX 总线，与本地枪声同一混音层）
+	# 8. 远端 3D 枪声音效池（统一挂在 SFX 总线，按武器类型在播放时动态调整最大听距与衰减）
 	for _i in range(POOL_AUDIO_3D):
 		var a := AudioStreamPlayer3D.new()
-		a.max_distance = 75.0
-		a.unit_size = 12.0
-		a.volume_db = -6.0   # 基础 -6 dB（再叠加 SFX 总线 -5 dB，远端枪声不喧宾夺主）
+		a.max_distance = 92.0
+		a.unit_size = 14.0
+		a.volume_db = -5.5
 		if SettingsManager != null:
 			SettingsManager.assign_bus(a, "SFX")
 		add_child(a)
 		_audio_pool.append(a)
+
+	# 9. 弹着点多材质 3D 命中音效池（玻璃 / 金属 / 木箱 / 混凝土，挂在 SFX 总线）
+	for _i in range(POOL_IMPACT_AUDIO_3D):
+		var ia := AudioStreamPlayer3D.new()
+		ia.max_distance = 36.0
+		ia.unit_size = 6.5
+		ia.volume_db = -9.0
+		if SettingsManager != null:
+			SettingsManager.assign_bus(ia, "SFX")
+		add_child(ia)
+		_impact_audio_pool.append(ia)
 
 
 # ==============================================================================
@@ -633,9 +650,105 @@ func _play_remote_gunshot(weapon_id: String, pos: Vector3, is_silenced: bool) ->
 	_audio_cursor = (_audio_cursor + 1) % POOL_AUDIO_3D
 	audio.stop()
 	audio.stream = stream
-	audio.volume_db = SettingsManager.get_sfx_db(-6.0) if SettingsManager != null else -6.0
+	# 按武器口径设置 3D 远距衰减：AWP 重狙最远最震撼（120m），步枪 92m，M4 消音 62m 战术隐蔽
+	var max_dist: float = 92.0
+	var unit_sz: float = 14.0
+	var base_db: float = -5.5
+	if weapon_id == "awp":
+		max_dist = 120.0
+		unit_sz = 18.0
+		base_db = -3.0
+	elif weapon_id == "m4a1" and is_silenced:
+		max_dist = 62.0
+		unit_sz = 9.0
+		base_db = -8.5
+	elif weapon_id == "knife":
+		max_dist = 22.0
+		unit_sz = 5.0
+		base_db = -6.0
+	audio.max_distance = max_dist
+	audio.unit_size = unit_sz
+	audio.pitch_scale = randf_range(0.96, 1.04)
+	audio.volume_db = SettingsManager.get_sfx_db(base_db) if SettingsManager != null else base_db
 	audio.global_position = pos
 	audio.play()
+
+
+## 子弹命中世界物体时按表面材质播放 3D 物理冲击声（玻璃 / 金属 / 木箱 / 混凝土，40ms 节流防全自动刷爆）
+func _play_world_impact_sound(hit_pos: Vector3, hit_normal: Vector3, weapon_id: String) -> void:
+	if _impact_audio_pool.is_empty() or WeaponDB == null:
+		return
+	var now_ms: int = Time.get_ticks_msec()
+	if now_ms - _last_impact_sfx_ms < 40:
+		return
+	_last_impact_sfx_ms = now_ms
+
+	var stream: AudioStream = null
+	if weapon_id == "knife":
+		stream = WeaponDB.safe_load_audio(String(WeaponDB.get_weapon("knife").get("sounds", {}).get("hit_wall", "")))
+	else:
+		var mat_key: String = _detect_impact_surface_type(hit_pos, hit_normal)
+		stream = WeaponDB.safe_load_audio_variant(WeaponDB.IMPACT_SOUNDS.get(mat_key, []))
+	if stream == null:
+		return
+
+	var audio: AudioStreamPlayer3D = _impact_audio_pool[_impact_audio_cursor]
+	_impact_audio_cursor = (_impact_audio_cursor + 1) % POOL_IMPACT_AUDIO_3D
+	audio.stop()
+	audio.stream = stream
+	audio.pitch_scale = randf_range(0.92, 1.08)
+	var base_db: float = -7.5 if weapon_id == "awp" else -9.5
+	audio.volume_db = SettingsManager.get_sfx_db(base_db) if SettingsManager != null else base_db
+	audio.global_position = hit_pos
+	audio.play()
+
+
+## 用 0.18m 极短局部射线识别命中物体的材质类型（glass / metal / wood / concrete）
+func _detect_impact_surface_type(hit_pos: Vector3, hit_normal: Vector3) -> String:
+	var w := get_world_3d()
+	if w == null or w.direct_space_state == null:
+		return "concrete"
+	var n: Vector3 = hit_normal.normalized()
+	if n.length_squared() < 0.01:
+		n = Vector3.UP
+	var q := PhysicsRayQueryParameters3D.create(hit_pos + n * 0.08, hit_pos - n * 0.10, 1)
+	q.collide_with_areas = false
+	var hit: Dictionary = w.direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return "concrete"
+	var col_obj: Variant = hit.get("collider")
+	if not (col_obj is Node):
+		return "concrete"
+	var node := col_obj as Node
+	var tag: String = node.name.to_lower()
+	if node.get_parent() != null:
+		tag += " " + node.get_parent().name.to_lower()
+	for child in node.get_children():
+		if child is MeshInstance3D:
+			var mi := child as MeshInstance3D
+			var mat: Material = mi.material_override
+			if mat == null and mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				mat = mi.get_active_material(0)
+			if mat != null:
+				tag += " " + mat.resource_name.to_lower() + " " + mat.resource_path.to_lower()
+			break
+
+	if tag.contains("glass") or tag.contains("window"):
+		return "glass"
+	if (
+		tag.contains("metal") or tag.contains("iron") or tag.contains("steel")
+		or tag.contains("vending") or tag.contains("locker") or tag.contains("bike")
+		or tag.contains("bus") or tag.contains("lamp") or tag.contains("rail")
+		or tag.contains("hoop") or tag.contains("guard") or tag.contains("frame")
+	):
+		return "metal"
+	if (
+		tag.contains("wood") or tag.contains("crate") or tag.contains("bench")
+		or tag.contains("louver") or tag.contains("plank") or tag.contains("desk")
+		or tag.contains("box")
+	):
+		return "wood"
+	return "concrete"
 
 
 # ==============================================================================

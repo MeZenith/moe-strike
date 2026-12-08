@@ -107,18 +107,25 @@ func _process(delta: float) -> void:
 	rotation_degrees += _ang_vel_deg * delta
 
 
-## 播放轻巧的弹壳落地金属叮当声（走 SFX 总线）
+## 播放真实黄铜弹壳落地金属叮当声（优先走 CC0 真实弹壳音频，缺失时回退内存合成音，走 SFX 总线）
 func _play_clink_3d(hit_pos: Vector3) -> void:
-	if _shared_clink_wav == null:
+	var stream: AudioStream = null
+	if WeaponDB != null:
+		stream = WeaponDB.safe_load_audio_variant(WeaponDB.SHELL_DROP_SOUNDS)
+	if stream == null:
+		stream = _shared_clink_wav
+	if stream == null:
 		return
 	var parent_node: Node = get_parent()
 	if parent_node == null:
 		return
 	var player := AudioStreamPlayer3D.new()
-	player.stream = _shared_clink_wav
-	player.volume_db = SettingsManager.get_sfx_db(-15.0) if SettingsManager != null else -15.0
-	player.max_distance = 12.0
-	player.pitch_scale = randf_range(0.95, 1.12)
+	player.stream = stream
+	var base_db: float = -8.5 if stream != _shared_clink_wav else -15.0
+	player.volume_db = SettingsManager.get_sfx_db(base_db) if SettingsManager != null else base_db
+	player.unit_size = 4.0
+	player.max_distance = 14.0
+	player.pitch_scale = randf_range(0.94, 1.08)
 	if SettingsManager != null:
 		SettingsManager.assign_bus(player, "SFX")
 	parent_node.add_child(player)

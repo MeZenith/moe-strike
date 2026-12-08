@@ -5,8 +5,9 @@ extends Node
 ##       业务代码（PlayerController / ViewModelController / GameManager）
 ##       一律通过本单例取数据，不在别处硬编码数值。
 ##
-## 素材说明：`assets/cs16_local/` 下的 CS1.6 提取素材属于本地参考素材，
-##       不随仓库提交。因此所有路径都通过 safe_load_* 读取，缺失时优雅降级。
+## 素材说明：全套武器枪声、拉栓换弹、弹壳落地、多材质脚步、命中与 UI 音效
+##       已全面升级为 res://assets/audio/original/ 下的 100% CC0 现代音频，
+##       彻底摆脱对 assets/cs16_local/ 的默认依赖；所有加载仍走 safe_load_* 优雅降级。
 
 # ------------------------------------------------------------------
 # 武器槽位顺序：数字键 1/2/3/4 对应下面数组的下标 + 1
@@ -15,11 +16,14 @@ const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife"]
 
 # 资源根路径（集中写死，方便日后整体迁移）
 # 仓库内原创分件枪模从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb）
-# 说明：主线仓库保持 100% 原创资产，本地二创 Mod 统一放在 assets/mods_local/（.gitignore 隔离）
+# 说明：主线仓库保持 100% 原创/CC0 资产，本地二创 Mod 统一放在 assets/mods_local/（.gitignore 隔离）
 const CUSTOM_MODEL_ROOT := "res://assets/weapons/original/"
 const MODEL_ROOT := "res://assets/cs16_local/models/weapons/"
-const AUDIO_WEAPON_ROOT := "res://assets/cs16_local/audio/weapons/"
-const AUDIO_PLAYER_ROOT := "res://assets/cs16_local/audio/player/"
+const AUDIO_ORIGINAL_ROOT := "res://assets/audio/original/"
+const AUDIO_WEAPON_ROOT := AUDIO_ORIGINAL_ROOT + "weapons/"
+const AUDIO_FOOTSTEP_ROOT := AUDIO_ORIGINAL_ROOT + "footsteps/"
+const AUDIO_IMPACT_ROOT := AUDIO_ORIGINAL_ROOT + "impacts/"
+const AUDIO_UI_ROOT := AUDIO_ORIGINAL_ROOT + "ui/"
 
 # ------------------------------------------------------------------
 # 奥特飞踢彩蛋配置（F 键）
@@ -85,13 +89,17 @@ const WEAPONS := {
 			"deploy": "draw",
 		},
 		"sounds": {
-			"fire": [AUDIO_WEAPON_ROOT + "ak47/fire_1.wav", AUDIO_WEAPON_ROOT + "ak47/fire_2.wav"],
-			"reload_in": AUDIO_WEAPON_ROOT + "ak47/clipin.wav",
-			"reload_out": AUDIO_WEAPON_ROOT + "ak47/clipout.wav",
+			"fire": [
+				AUDIO_WEAPON_ROOT + "ak47/fire_1.wav",
+				AUDIO_WEAPON_ROOT + "ak47/fire_2.wav",
+				AUDIO_WEAPON_ROOT + "ak47/fire_3.wav",
+			],
+			"reload_in": AUDIO_WEAPON_ROOT + "ak47/mag_in.wav",
+			"reload_out": AUDIO_WEAPON_ROOT + "ak47/mag_out.wav",
 			"bolt": AUDIO_WEAPON_ROOT + "ak47/bolt_pull.wav",
-			"deploy": AUDIO_WEAPON_ROOT + "ak47/clipout.wav",
-			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire_rifle.wav",
-			"ricochet": AUDIO_WEAPON_ROOT + "_shared/ric1.wav",
+			"deploy": AUDIO_WEAPON_ROOT + "ak47/deploy.wav",
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
+			"ricochet": AUDIO_IMPACT_ROOT + "metal_1.wav",
 		},
 	},
 
@@ -147,19 +155,23 @@ const WEAPONS := {
 			"detach_silencer": "detach_silencer",
 		},
 		"sounds": {
-			"fire": [AUDIO_WEAPON_ROOT + "m4a1/fire.wav"],
-			"fire_unsilenced": [
-				AUDIO_WEAPON_ROOT + "m4a1/fire_unsilenced_1.wav",
-				AUDIO_WEAPON_ROOT + "m4a1/fire_unsilenced_2.wav",
+			"fire": [
+				AUDIO_WEAPON_ROOT + "m4a1/fire_sil_1.wav",
+				AUDIO_WEAPON_ROOT + "m4a1/fire_sil_2.wav",
+				AUDIO_WEAPON_ROOT + "m4a1/fire_sil_3.wav",
 			],
-			"reload_in": AUDIO_WEAPON_ROOT + "m4a1/clipin.wav",
-			"reload_out": AUDIO_WEAPON_ROOT + "m4a1/clipout.wav",
+			"fire_unsilenced": [
+				AUDIO_WEAPON_ROOT + "m4a1/fire_unsil_1.wav",
+				AUDIO_WEAPON_ROOT + "m4a1/fire_unsil_2.wav",
+			],
+			"reload_in": AUDIO_WEAPON_ROOT + "m4a1/mag_in.wav",
+			"reload_out": AUDIO_WEAPON_ROOT + "m4a1/mag_out.wav",
 			"bolt": AUDIO_WEAPON_ROOT + "m4a1/bolt_pull.wav",
 			"deploy": AUDIO_WEAPON_ROOT + "m4a1/deploy.wav",
 			"silencer_on": AUDIO_WEAPON_ROOT + "m4a1/silencer_on.wav",
 			"silencer_off": AUDIO_WEAPON_ROOT + "m4a1/silencer_off.wav",
-			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire_rifle.wav",
-			"ricochet": AUDIO_WEAPON_ROOT + "_shared/ric1.wav",
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
+			"ricochet": AUDIO_IMPACT_ROOT + "metal_2.wav",
 		},
 	},
 
@@ -198,17 +210,20 @@ const WEAPONS := {
 			"deploy": "draw",
 		},
 		"sounds": {
-			"fire": [AUDIO_WEAPON_ROOT + "awp/fire.wav"],
-			"reload_in": AUDIO_WEAPON_ROOT + "awp/clipin.wav",
-			"reload_out": AUDIO_WEAPON_ROOT + "awp/clipout.wav",
-			"bolt": AUDIO_WEAPON_ROOT + "_shared/boltup.wav",
-			"bolt_up": AUDIO_WEAPON_ROOT + "_shared/boltup.wav",
-			"bolt_pull": AUDIO_WEAPON_ROOT + "_shared/boltpull1.wav",
-			"bolt_down": AUDIO_WEAPON_ROOT + "_shared/boltdown.wav",
+			"fire": [
+				AUDIO_WEAPON_ROOT + "awp/fire_1.wav",
+				AUDIO_WEAPON_ROOT + "awp/fire_2.wav",
+			],
+			"reload_in": AUDIO_WEAPON_ROOT + "awp/mag_in.wav",
+			"reload_out": AUDIO_WEAPON_ROOT + "awp/mag_out.wav",
+			"bolt": AUDIO_WEAPON_ROOT + "awp/bolt_up.wav",
+			"bolt_up": AUDIO_WEAPON_ROOT + "awp/bolt_up.wav",
+			"bolt_pull": AUDIO_WEAPON_ROOT + "awp/bolt_pull.wav",
+			"bolt_down": AUDIO_WEAPON_ROOT + "awp/bolt_down.wav",
 			"deploy": AUDIO_WEAPON_ROOT + "awp/deploy.wav",
-			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire_rifle.wav",
-			"zoom": AUDIO_WEAPON_ROOT + "_shared/zoom.wav",
-			"ricochet": AUDIO_WEAPON_ROOT + "_shared/ric1.wav",
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
+			"zoom": AUDIO_WEAPON_ROOT + "awp/zoom.wav",
+			"ricochet": AUDIO_IMPACT_ROOT + "metal_3.wav",
 		},
 	},
 
@@ -256,65 +271,124 @@ const WEAPONS := {
 			"hit": [
 				AUDIO_WEAPON_ROOT + "knife/hit_1.wav",
 				AUDIO_WEAPON_ROOT + "knife/hit_2.wav",
-				AUDIO_WEAPON_ROOT + "knife/hit_3.wav",
-				AUDIO_WEAPON_ROOT + "knife/hit_4.wav",
 			],
 			"stab": [AUDIO_WEAPON_ROOT + "knife/stab.wav"],
 			"hit_wall": AUDIO_WEAPON_ROOT + "knife/hit_wall.wav",
-			"deploy": AUDIO_WEAPON_ROOT + "knife/deploy.wav",
-			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire1.wav",
+			"deploy": [
+				AUDIO_WEAPON_ROOT + "knife/deploy_1.wav",
+				AUDIO_WEAPON_ROOT + "knife/deploy_2.wav",
+				AUDIO_WEAPON_ROOT + "knife/deploy_3.wav",
+			],
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
 		},
 	},
 }
 
 # ------------------------------------------------------------------
-# 玩家受击 / 爆头 / 脚步音效（不属于某把枪，全局共用）
+# 玩家受击 / 爆头 / 多材质脚步音效（100% CC0 原创音频包）
 # ------------------------------------------------------------------
 const PLAYER_SOUNDS := {
 	"headshot": [
-		AUDIO_PLAYER_ROOT + "hit/headshot1.wav",
-		AUDIO_PLAYER_ROOT + "hit/headshot2.wav",
-		AUDIO_PLAYER_ROOT + "hit/headshot3.wav",
+		AUDIO_IMPACT_ROOT + "headshot_hit_1.wav",
+		AUDIO_IMPACT_ROOT + "headshot_hit_2.wav",
 	],
 	"body_hit": [
-		AUDIO_PLAYER_ROOT + "hit/bhit_flesh-1.wav",
-		AUDIO_PLAYER_ROOT + "hit/bhit_flesh-2.wav",
-		AUDIO_PLAYER_ROOT + "hit/bhit_flesh-3.wav",
+		AUDIO_IMPACT_ROOT + "body_hit_1.wav",
+		AUDIO_IMPACT_ROOT + "body_hit_2.wav",
+		AUDIO_IMPACT_ROOT + "body_hit_3.wav",
 	],
-	"armor_hit": [AUDIO_PLAYER_ROOT + "hit/bhit_kevlar-1.wav"],
-	"helmet_hit": [AUDIO_PLAYER_ROOT + "hit/bhit_helmet-1.wav"],
+	"armor_hit": [AUDIO_IMPACT_ROOT + "metal_1.wav", AUDIO_IMPACT_ROOT + "metal_2.wav"],
+	"helmet_hit": [AUDIO_IMPACT_ROOT + "headshot_hit_1.wav"],
 	"death": [
-		AUDIO_PLAYER_ROOT + "pain/die1.wav",
-		AUDIO_PLAYER_ROOT + "pain/die2.wav",
-		AUDIO_PLAYER_ROOT + "pain/die3.wav",
+		AUDIO_IMPACT_ROOT + "death_1.wav",
+		AUDIO_IMPACT_ROOT + "death_2.wav",
 	],
 	"pain": [
-		AUDIO_PLAYER_ROOT + "pain/pl_pain2.wav",
-		AUDIO_PLAYER_ROOT + "pain/pl_pain4.wav",
-		AUDIO_PLAYER_ROOT + "pain/pl_pain5.wav",
-	],
-	"footstep_dirt": [
-		AUDIO_PLAYER_ROOT + "footstep/pl_dirt1.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_dirt2.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_dirt3.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_dirt4.wav",
+		AUDIO_IMPACT_ROOT + "pain_1.wav",
+		AUDIO_IMPACT_ROOT + "pain_2.wav",
 	],
 	"footstep_concrete": [
-		AUDIO_PLAYER_ROOT + "footstep/pl_step1.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_step2.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_step3.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_step4.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_0.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_1.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_2.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_3.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_4.wav",
+	],
+	"footstep_wood": [
+		AUDIO_FOOTSTEP_ROOT + "wood_0.wav",
+		AUDIO_FOOTSTEP_ROOT + "wood_1.wav",
+		AUDIO_FOOTSTEP_ROOT + "wood_2.wav",
+		AUDIO_FOOTSTEP_ROOT + "wood_3.wav",
+		AUDIO_FOOTSTEP_ROOT + "wood_4.wav",
+	],
+	"footstep_grass": [
+		AUDIO_FOOTSTEP_ROOT + "grass_0.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_1.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_2.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_3.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_4.wav",
+	],
+	# 兼容别名（旧调用如 footstep_dirt / footstep_metal 自动映射至草地与混凝土）
+	"footstep_dirt": [
+		AUDIO_FOOTSTEP_ROOT + "grass_0.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_1.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_2.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_3.wav",
+		AUDIO_FOOTSTEP_ROOT + "grass_4.wav",
 	],
 	"footstep_metal": [
-		AUDIO_PLAYER_ROOT + "footstep/pl_metal1.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_metal2.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_metal3.wav",
-		AUDIO_PLAYER_ROOT + "footstep/pl_metal4.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_0.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_1.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_2.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_3.wav",
+		AUDIO_FOOTSTEP_ROOT + "concrete_4.wav",
 	],
 	"jump": [
-		AUDIO_PLAYER_ROOT + "move/pl_jump1.wav",
-		AUDIO_PLAYER_ROOT + "move/pl_jump2.wav",
+		AUDIO_FOOTSTEP_ROOT + "jump_1.wav",
+		AUDIO_FOOTSTEP_ROOT + "jump_2.wav",
 	],
+}
+
+# 黄铜弹壳落地叮当声（供 FpShellCasingFx 实时随机调用）
+const SHELL_DROP_SOUNDS: Array[String] = [
+	AUDIO_WEAPON_ROOT + "shells/shell_drop_1.wav",
+	AUDIO_WEAPON_ROOT + "shells/shell_drop_2.wav",
+	AUDIO_WEAPON_ROOT + "shells/shell_drop_3.wav",
+	AUDIO_WEAPON_ROOT + "shells/shell_drop_4.wav",
+]
+
+# 子弹命中场景不同材质时的 3D 物理冲击音效（玻璃 / 金属 / 木箱 / 混凝土）
+const IMPACT_SOUNDS := {
+	"glass": [
+		AUDIO_IMPACT_ROOT + "glass_1.wav",
+		AUDIO_IMPACT_ROOT + "glass_2.wav",
+		AUDIO_IMPACT_ROOT + "glass_3.wav",
+	],
+	"metal": [
+		AUDIO_IMPACT_ROOT + "metal_1.wav",
+		AUDIO_IMPACT_ROOT + "metal_2.wav",
+		AUDIO_IMPACT_ROOT + "metal_3.wav",
+	],
+	"wood": [
+		AUDIO_IMPACT_ROOT + "wood_1.wav",
+		AUDIO_IMPACT_ROOT + "wood_2.wav",
+		AUDIO_IMPACT_ROOT + "wood_3.wav",
+	],
+	"concrete": [
+		AUDIO_IMPACT_ROOT + "concrete_1.wav",
+		AUDIO_IMPACT_ROOT + "concrete_2.wav",
+		AUDIO_IMPACT_ROOT + "concrete_3.wav",
+	],
+}
+
+# 暗夜战术 UI 交互音效（全部通过 SettingsManager 的 UI 音频总线播放）
+const UI_SOUNDS := {
+	"hover": AUDIO_UI_ROOT + "hover.wav",
+	"click": AUDIO_UI_ROOT + "click.wav",
+	"tab_switch": AUDIO_UI_ROOT + "tab_switch.wav",
+	"equip_confirm": AUDIO_UI_ROOT + "equip_confirm.wav",
+	"select": AUDIO_UI_ROOT + "select.wav",
+	"back": AUDIO_UI_ROOT + "back.wav",
 }
 
 # ------------------------------------------------------------------
@@ -329,20 +403,38 @@ func _ready() -> void:
 	var missing: Array[String] = []
 	for id in WEAPONS.keys():
 		var w: Dictionary = WEAPONS[id]
-		for key in ["v_model", "p_model"]:
-			if not ResourceLoader.exists(w[key]):
-				missing.append("%s.%s -> %s" % [id, key, w[key]])
+		var sounds: Dictionary = w.get("sounds", {})
+		for skey in sounds.keys():
+			var sv: Variant = sounds[skey]
+			if sv is Array:
+				for p in sv:
+					if not ResourceLoader.exists(String(p)):
+						missing.append("weapon_sound %s.%s -> %s" % [id, skey, p])
+			elif sv is String and not String(sv).is_empty():
+				if not ResourceLoader.exists(String(sv)):
+					missing.append("weapon_sound %s.%s -> %s" % [id, skey, sv])
 	for id in PLAYER_SOUNDS.keys():
 		for p in PLAYER_SOUNDS[id]:
 			if not ResourceLoader.exists(p):
 				missing.append("player_sound -> %s" % p)
+	for p in SHELL_DROP_SOUNDS:
+		if not ResourceLoader.exists(p):
+			missing.append("shell_sound -> %s" % p)
+	for mat_k in IMPACT_SOUNDS.keys():
+		for p in IMPACT_SOUNDS[mat_k]:
+			if not ResourceLoader.exists(p):
+				missing.append("impact_sound %s -> %s" % [mat_k, p])
+	for ui_k in UI_SOUNDS.keys():
+		var p: String = String(UI_SOUNDS[ui_k])
+		if not ResourceLoader.exists(p):
+			missing.append("ui_sound %s -> %s" % [ui_k, p])
 	# 仓库原创分件枪模（主线资产，缺失会让第一人称直接空枪，必须提示）
 	for wid in ["ak47", "m4a1", "awp"]:
 		var opath: String = CUSTOM_MODEL_ROOT + wid + ".glb"
 		if not model_file_exists(opath):
 			missing.append("original_model -> %s" % opath)
 	if missing.is_empty():
-		print("[WeaponDB] 全部武器/音效素材就绪，共 %d 把武器。" % WEAPONS.size())
+		print("[WeaponDB] 全部原创武器与 100%% CC0 音频素材就绪，共 %d 把武器。" % WEAPONS.size())
 	else:
 		print("[WeaponDB] 以下素材缺失（已优雅降级，运行不受影响）：")
 		for m in missing:

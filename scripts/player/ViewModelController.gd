@@ -377,7 +377,7 @@ func _locate_suppressor_node(root: Node3D) -> void:
 func play_draw() -> void:
 	_stop_procedural_tweens()
 	var w := WeaponDB.get_weapon(current_weapon_id)
-	_play_foley_sound(String(w.get("sounds", {}).get("deploy", "")))
+	_play_foley_sound(w.get("sounds", {}).get("deploy", ""))
 
 	if _is_baked_fp_anim:
 		_play_baked_clip("fp_idle")
@@ -640,6 +640,12 @@ func play_dryfire() -> void:
 	_play_foley_sound(String(w.get("sounds", {}).get("dryfire", "")))
 
 
+## 播放 AWP 光学倍镜切换机械咔哒声（走 SFX 总线）
+func play_zoom() -> void:
+	var w := WeaponDB.get_weapon(current_weapon_id)
+	_play_foley_sound(w.get("sounds", {}).get("zoom", ""), 1.0, -3.5)
+
+
 func _stop_procedural_tweens() -> void:
 	if _action_tween != null and _action_tween.is_valid():
 		_action_tween.kill()
@@ -835,23 +841,40 @@ func _play_anim(anim_name: String) -> void:
 func _play_fire_sound(paths: Array) -> void:
 	var s := WeaponDB.safe_load_audio_variant(paths)
 	if s != null and _audio_fire != null:
+		# AWP 重狙略抬高 2 dB 增强震撼感，M4 消音略克制保持隐蔽顺耳；随机音高消除连发机械复读感
+		var base_db: float = -6.0
+		if current_weapon_id == "awp":
+			base_db = -4.0
+		elif current_weapon_id == "m4a1" and is_silenced:
+			base_db = -7.5
 		if SettingsManager != null:
-			_audio_fire.volume_db = SettingsManager.get_sfx_db(-6.0)   # 基础 -6 dB，音量衰减交给 SFX 总线
+			_audio_fire.volume_db = SettingsManager.get_sfx_db(base_db)
+		else:
+			_audio_fire.volume_db = base_db
+		_audio_fire.pitch_scale = randf_range(0.96, 1.04)
 		_audio_fire.stream = s
 		_audio_fire.play()
 
 
-func _play_foley_sound(path: String, pitch_scale: float = 1.0, db_offset: float = 0.0) -> void:
-	var s := WeaponDB.safe_load_audio(path)
+## 播放机械/拉栓/换弹/切枪音效（同时兼容单条路径 String 与多变体 Array，带微幅音高自然起伏）
+func _play_foley_sound(sound_ref: Variant, pitch_scale: float = 1.0, db_offset: float = 0.0) -> void:
+	var s: AudioStream = null
+	if sound_ref is Array:
+		s = WeaponDB.safe_load_audio_variant(sound_ref as Array)
+	else:
+		var path: String = String(sound_ref)
+		if not path.is_empty():
+			s = WeaponDB.safe_load_audio(path)
 	if s == null or _audio_foley_pool.is_empty():
 		return
 	var player: AudioStreamPlayer = _audio_foley_pool[_foley_cursor % _audio_foley_pool.size()]
 	_foley_cursor += 1
 	if SettingsManager != null:
-		player.volume_db = SettingsManager.get_sfx_db(-7.0 + db_offset)   # 基础 -7 dB，多通道轮询不互砍
+		player.volume_db = SettingsManager.get_sfx_db(-6.5 + db_offset)   # 多通道轮询不互砍
 	else:
-		player.volume_db = -7.0 + db_offset
-	player.pitch_scale = clampf(pitch_scale, 0.5, 2.0)
+		player.volume_db = -6.5 + db_offset
+	var jitter: float = randf_range(0.98, 1.02)
+	player.pitch_scale = clampf(pitch_scale * jitter, 0.5, 2.0)
 	player.stream = s
 	player.play()
 

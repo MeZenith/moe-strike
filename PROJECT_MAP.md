@@ -35,6 +35,7 @@ res://
 │   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
 │   │   └── kill_icons/miku_ak/         # 早期 10 张 Flood Fill 透明三玖连杀/爆头徽章 (备用)
 │   ├── audio/
+│   │   ├── original/                   # 85 条 100% CC0 44.1kHz/-1.5dBFS/0ms 延迟现代音频（weapons/{ak47,m4a1,awp,knife,shells,_shared}, footsteps/{concrete,wood,grass,jump}, impacts/{glass,metal,wood,concrete,body,headshot}, ui/，总计 ~2MB）
 │   │   ├── kill_sfx/v4/                # 10 条全 CC0 48kHz 破冰击杀/爆头音效 (kill_1..5, headshot_1..5)
 │   │   └── kill_sfx/ice/               # 早期冰晶击杀音效 (备用)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
@@ -80,6 +81,7 @@ res://
 │   ├── blender_build_campus_props_p1.py # Blender P1 氛围道具脚本（亚克力篮板校园篮球架 + 日系通学单车减面归一化）
 │   ├── blender_build_vending_machine.py # Blender 精准硬表面二次元自动贩卖机建模脚本（倒角/锐利透明玻璃橱窗/18瓶发光饮料/LED面板，~3.3k面 2 Draw Call）
 │   ├── bake_tactical_minimaps.gd       # 正交俯拍自动烘焙 512×512 战术小地图底图工具（含 A/B 战区与出生区标注）
+│   ├── build_cc0_audio_pack.py         # 本地 CC0 音效源归档解压 + FFmpeg/SciPy 自动精剪/0ms 裁切/-1.5dBFS 归一化导出脚本（产出 assets/audio/original/）
 │   └── upgrade_and_audit_starview.gd   # 星见学园场景资产总装（全景天空/去白柱/真 3D 道具替换/高大樱花树+飘樱粒子/导视标牌）与全图空气墙自动体检脚本
 ├── default_bus_layout.tres             # 音频混音总线配置（Master / SFX / HitFeedback / UI）
 ├── scenes/
@@ -95,19 +97,19 @@ res://
 │   ├── scenes/ui/GameHUD.tscn          # CF 布局 + 无黑框极简 HUD + 左上 156×156 实时旋转战术雷达(底图/视野扇形锥/队友蓝点/开火与视野敌人红点) + FPS/Ping + CF A/B/C型自绘准星 + 底部原创连杀徽章
 └── scripts/
     ├── autoload/
-    │   ├── WeaponDB.gd                 # 武器配置表（正统 CS 护甲穿透 armor_penetration：AK 0.775 / M4 0.70 / AWP 0.98 全身秒杀 + 真实首发精度与压枪曲线）+ 奥特飞踢配置
+    │   ├── WeaponDB.gd                 # 武器配置表（正统 CS 护甲穿透 + 真实首发精度与压枪曲线 + 全套 100% CC0 武器/弹壳/多材质脚步/命中/UI 音频路径）+ 奥特飞踢配置
     │   ├── SkinDB.gd                   # 通用皮肤与角色系统（每款皮肤独立配置模型/弹道色/击杀图标/击杀音效 + 自动探测 mods_local + 角色列表）
-    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/4套实时光影画风预设/实时阴影开关/1px 二次元建筑描边开关/默认显示 FPS + AudioBus 混音）
+    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星/光影预设/阴影/描边/AudioBus 混音 + 全局 4 通道 UI 音效播放器池）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算（支持穿透最多 2 块可碎玻璃与靶场护甲穿透）、计分板、击杀播报、3秒重生调度
     ├── player/
     │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳 + 亲民版 CF 静音鬼跳(0.18s 宽容窗/Jump Buffer/1.22x 移速上限)与跳蹲二段高跳算法
-    │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/亲民静音鬼跳与跳蹲二段上箱/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/物理帧动态追踪骨骼受击盒/星型同步 + BOT驱动
+    │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/亲民静音鬼跳与跳蹲二段上箱/多材质自动脚步声/AWP开镜音效/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/物理帧动态追踪骨骼受击盒/星型同步 + BOT驱动
     │   ├── BotAI.gd                    # 服务端权威通用型 BOT AI（墙体防挤保护、0.6s 卡死脱困绕障、0.42~0.72s 反应延迟与 3~5 发短点射、BFS 巡逻）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并切分 AWP/AK/M4 待机/拉栓/换弹/M4消音器拆装动画）
-    │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + 轻落地金属声 + 共享预热接口）
-    │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
+    │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + CC0 真实黄铜落地叮当声 + 共享预热接口）
+    │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、随机音高枪声与对帧三段拉栓/换弹/拧消音器机械音、0.7° 向上镜头微顿挫）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与双脚骨骼自动贴地对齐 Y=0、深蹲真实屈膝校准(~1.25m)与鬼跳全程深蹲锁定、动态骨骼受击盒查询、大厅双手0mm闭环Low-Ready站姿、局内 Slim 挺拔动作/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与彩旗光影 / FacadeAndPropsPolish 三材立面、MultiMesh 80扇3D真窗、倒角箱与篮球架单车 / Materials / Props / BreakableGlassPane / PreviewPlayer / 着色器）
@@ -116,7 +118,7 @@ res://
     │   ├── RangeTarget.gd              # 靶场双形态目标（默认 1:1 原创三姐妹真人假人实时骨骼 Head/Chest/Limb 受击盒 + 传统十环纸片靶切换、100AC/0AC 护甲穿透、3D 部位与扣甲浮字）
     │   ├── RangeTargetHitbox.gd        # 靶场目标 Layer 3 受击盒代理（供 GameManager 权威射线统一命中并读取目标护甲）
     │   ├── LightingPresetManager.gd    # 4套去过曝通透二次元光影画风预设（新海诚/卡拉彼丘/瓦罗兰特/纯平动漫）、实时阴影开关与 1px 淡藏青动漫描边相机统一同步器（星见学园/大厅/靶场/Dust2 零重启秒切）
-    │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D+开局0.2s全特效/抛壳/碎玻璃Shader预热（防编译尖峰卡顿）
+    │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D+3D远距衰减随机音高枪声+多材质3D命中音效池+开局0.2s全特效Shader预热
     └── ui/
         ├── LobbyUI.gd
         └── GameHUD.gd

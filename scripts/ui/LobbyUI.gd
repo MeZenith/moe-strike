@@ -213,6 +213,43 @@ func _connect_signals() -> void:
 	_attach_hover_lift(btn_nav_join, -3.0)
 	_attach_deploy_hover_fx()
 
+	# 绑定暗夜战术 UI 音效（全部严格走 SettingsManager 的 UI 音频总线）
+	_bind_lobby_ui_sfx()
+
+
+## 为大厅导航、仓库页签、分类按钮及操作按钮统一绑定轻柔清脆的 UI 音效
+func _bind_lobby_ui_sfx() -> void:
+	if SettingsManager == null:
+		return
+	# 顶部导航与主功能按钮
+	SettingsManager.bind_button_sfx(btn_nav_lobby, "tab_switch")
+	SettingsManager.bind_button_sfx(btn_nav_armory, "tab_switch")
+	SettingsManager.bind_button_sfx(btn_nav_range, "equip_confirm")
+	SettingsManager.bind_button_sfx(btn_nav_settings, "click")
+	SettingsManager.bind_button_sfx(btn_nav_quit, "back")
+	SettingsManager.bind_button_sfx(btn_nav_play, "click")
+	SettingsManager.bind_button_sfx(btn_nav_join, "click")
+	SettingsManager.bind_button_sfx(btn_close_warehouse, "back")
+	SettingsManager.bind_button_sfx(btn_profile_team, "select")
+
+	# 个人仓库大标签页 & 6 大武器子分类
+	SettingsManager.bind_button_sfx(btn_tab_weapons, "tab_switch")
+	SettingsManager.bind_button_sfx(btn_tab_characters, "tab_switch")
+	for cat_btn in [btn_cat_rifle, btn_cat_sniper, btn_cat_smg, btn_cat_shotgun, btn_cat_pistol, btn_cat_melee]:
+		SettingsManager.bind_button_sfx(cat_btn, "tab_switch")
+
+	# 建房 / 加入抽屉操作按钮
+	for team_btn in [btn_host_blue, btn_host_red, btn_join_blue, btn_join_red]:
+		SettingsManager.bind_button_sfx(team_btn, "select")
+	SettingsManager.bind_button_sfx(btn_start_host, "equip_confirm")
+	SettingsManager.bind_button_sfx(btn_start_dedi, "click")
+	SettingsManager.bind_button_sfx(btn_do_join, "equip_confirm")
+	for opt in [host_size_opt, host_bot_diff_opt]:
+		if opt != null:
+			SettingsManager.bind_button_sfx(opt, "click")
+			opt.item_selected.connect(func(_i: int) -> void: SettingsManager.play_ui_sound("select"))
+	SettingsManager.bind_button_sfx(host_bot_chk, "select")
+
 
 ## 允许玩家在 3D 背景空白处按住鼠标左键拖动，360° 自由旋转天台上的持枪美少女
 func _gui_input(event: InputEvent) -> void:
@@ -681,6 +718,8 @@ func _make_weapon_card(skin: Dictionary) -> PanelContainer:
 	eq_btn.custom_minimum_size = Vector2(0, 34)
 	eq_btn.text = "已装备" if is_eq else "装备"
 	_style_action_btn(eq_btn, SAKURA_PINK if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
+	if SettingsManager != null:
+		SettingsManager.bind_button_sfx(eq_btn, "equip_confirm")
 	eq_btn.pressed.connect(func() -> void:
 		SkinDB.equip_skin(wid, sid)
 		# 立刻刷新右侧 3D 预览（人物手里的枪同步换成新皮肤）
@@ -852,6 +891,8 @@ func _make_character_card(cfg: Dictionary) -> PanelContainer:
 	eq_btn.custom_minimum_size = Vector2(0, 34)
 	eq_btn.text = "已装备" if is_eq else "装备"
 	_style_action_btn(eq_btn, accent if is_eq else Color(0.06, 0.58, 0.88), SKY_CYAN)
+	if SettingsManager != null:
+		SettingsManager.bind_button_sfx(eq_btn, "equip_confirm")
 	eq_btn.pressed.connect(func() -> void: _equip_character(cid, cname))
 	col.add_child(eq_btn)
 

@@ -304,16 +304,25 @@ func _clear_shards() -> void:
 	set_process(false)
 
 
-## 播放清脆的 3D 玻璃碎裂音效（复用预创建的 AudioStreamPlayer3D，零瞬时创建开销）
+## 播放清脆的 3D 玻璃碎裂音效（优先使用 100% CC0 真实碎玻璃音频，缺失时回退程序化合成音）
 func _play_shatter_sfx(world_pos: Vector3) -> void:
 	if _shatter_audio == null or not is_instance_valid(_shatter_audio):
 		ensure_shared_assets()
 		_init_shard_and_audio_pool()
 	if _shatter_audio == null:
 		return
+	var s: AudioStream = null
+	if WeaponDB != null:
+		s = WeaponDB.safe_load_audio_variant(WeaponDB.IMPACT_SOUNDS.get("glass", []))
+	if s == null:
+		s = _cached_shatter_wav
+	if s == null:
+		return
 	_shatter_audio.stop()
+	_shatter_audio.stream = s
 	_shatter_audio.global_position = world_pos
-	_shatter_audio.volume_db = SettingsManager.get_sfx_db(-3.0) if SettingsManager != null else -3.0
+	_shatter_audio.pitch_scale = randf_range(0.92, 1.08)
+	_shatter_audio.volume_db = SettingsManager.get_sfx_db(-2.5) if SettingsManager != null else -2.5
 	_shatter_audio.play()
 
 
