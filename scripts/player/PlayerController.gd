@@ -170,6 +170,9 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		# 初始化相机 FOV 基准值（击杀顿挫的 FOV 微收叠加在它之上）
 		_cam_fov_base = SettingsManager.fov if SettingsManager != null else 75.0
 		camera.fov = _cam_fov_base
+		# 为本地玩家主相机挂载可开关的 1px 淡藏青二次元建筑描边后处理
+		if SettingsManager != null and SettingsManager.has_method("attach_anime_outline_to_camera"):
+			SettingsManager.attach_anime_outline_to_camera(camera)
 		_equip_weapon("ak47", false)
 		_emit_hud_state()
 

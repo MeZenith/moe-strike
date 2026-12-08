@@ -79,6 +79,7 @@ var fps_limit_idx: int = 0          # 对应 FPS_OPTIONS 下标（0=不限制）
 var show_fps: bool = true
 var shadow_mode: String = "on"      # "on"（开启柔和动态阴影）| "off"（关闭/电竞无影）
 var lighting_preset: String = "shinkai"  # "shinkai" | "strinova" | "valorant" | "flat_anime"
+var anime_outline: bool = true      # 1px 淡藏青屏幕空间二次元建筑描边（默认开启，支持局内秒切）
 
 # === 音频（0.0 ~ 1.0 线性比例）===
 var master_volume: float = 0.85
@@ -128,6 +129,7 @@ func load_settings() -> void:
 	show_fps = bool(cfg.get_value("video", "show_fps", true))
 	shadow_mode = _sanitize_shadow_mode(String(cfg.get_value("video", "shadow_mode", "on")))
 	lighting_preset = _sanitize_lighting_preset(String(cfg.get_value("video", "lighting_preset", "shinkai")))
+	anime_outline = bool(cfg.get_value("video", "anime_outline", true))
 
 	master_volume = clampf(float(cfg.get_value("audio", "master_volume", 0.85)), 0.0, 1.0)
 	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", 0.85)), 0.0, 1.0)
@@ -165,6 +167,7 @@ func save_settings() -> void:
 	cfg.set_value("video", "show_fps", show_fps)
 	cfg.set_value("video", "shadow_mode", shadow_mode)
 	cfg.set_value("video", "lighting_preset", lighting_preset)
+	cfg.set_value("video", "anime_outline", anime_outline)
 
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
@@ -203,6 +206,7 @@ func reset_defaults() -> void:
 	show_fps = true
 	shadow_mode = "on"
 	lighting_preset = "shinkai"
+	anime_outline = true
 	master_volume = 0.85
 	sfx_volume = 0.85
 	hit_volume = 0.90
@@ -248,11 +252,18 @@ func apply_video_and_audio() -> void:
 	apply_lighting_to_active_tree()
 
 
-## 立即将当前选中的光影画风预设与实时阴影模式同步到场景树中所有活跃 3D 世界
+## 立即将当前选中的光影画风预设、实时阴影模式与 1px 二次元建筑描边同步到场景树中所有活跃 3D 世界
 func apply_lighting_to_active_tree() -> int:
 	if not is_inside_tree():
 		return 0
-	return LightingPresetMgr.apply_to_active_tree(get_tree(), lighting_preset, shadow_mode)
+	var count: int = LightingPresetMgr.apply_to_active_tree(get_tree(), lighting_preset, shadow_mode)
+	LightingPresetMgr.sync_anime_outline_in_tree(get_tree(), anime_outline)
+	return count
+
+
+## 为指定 3D 相机挂载并同步当前「1px 淡藏青二次元建筑描边」后处理网格（局内主相机 / 大厅相机共用）
+func attach_anime_outline_to_camera(cam: Camera3D) -> void:
+	LightingPresetMgr.ensure_anime_outline_on_camera(cam, anime_outline)
 
 
 ## 对刚加载完成的指定场景（星见学园 / 大厅 / 靶场 / Dust2）应用当前光影画风与阴影模式

@@ -309,8 +309,14 @@ size_flags_horizontal = 3
 [node name="LightingHint" type="Label" parent="Center/Card/VBox/Tabs/画面与性能"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 13
-text = "提示：切换光影画风与阴影模式后立即秒切生效，局内按 Esc 即可实时预览对比"
+text = "提示：切换光影画风、阴影与二次元描边后立即秒切生效，局内按 Esc 即可实时预览对比"
 autowrap_mode = 3
+
+[node name="AnimeOutlineChk" type="CheckButton" parent="Center/Card/VBox/Tabs/画面与性能"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "二次元建筑描边（1px 淡藏青动漫墨线，零天空黑线）"
 
 [node name="VsyncChk" type="CheckButton" parent="Center/Card/VBox/Tabs/画面与性能"]
 unique_name_in_owner = true

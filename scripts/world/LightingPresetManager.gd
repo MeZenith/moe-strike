@@ -14,101 +14,104 @@ extends RefCounted
 ## - apply_to_scene(scene_root, preset_id, shadow_mode) -> bool
 ## - get_preset_config(preset_id) -> Dictionary
 
-## 4 套光影画风预设完整参数表（以星见学园室外日光为 1.0 基准）
+const ANIME_OUTLINE_SHADER_PATH := "res://assets/shaders/anime_edge_outline.gdshader"
+const ANIME_OUTLINE_NODE_NAME := "AnimeEdgeOutlineQuad"
+
+## 4 套光影画风预设完整参数表（以星见学园室外日光为 1.0 基准；针对二次元双色阶去过曝与高饱和通透调校）
 const PRESETS: Dictionary = {
-	# 1. 新海诚 · 夏日午后：35° 温暖金色斜阳 + 高饱和通透钴蓝紫冷影 + 柔和夏日 Glow 泛光
+	# 1. 新海诚 · 夏日午后：温暖金色 35° 斜阳 + 通透浅蓝紫冷影 + 鲜活日漫饱和度 + 克制夏日微光
 	"shinkai": {
 		"label": "新海诚 · 夏日午后",
-		"sky_energy": 1.12,
+		"sky_energy": 1.08,
 		"ambient_source": Environment.AMBIENT_SOURCE_SKY,
-		"ambient_color": Color(0.50, 0.66, 1.0, 1.0),
-		"ambient_sky_contrib": 0.80,
-		"ambient_energy": 0.46,
+		"ambient_color": Color(0.56, 0.70, 1.0, 1.0),
+		"ambient_sky_contrib": 0.74,
+		"ambient_energy": 0.44,
 		"tonemap_mode": Environment.TONE_MAPPER_AGX,
-		"tonemap_exposure": 1.04,
-		"tonemap_white": 4.8,
-		"adj_brightness": 1.01,
-		"adj_contrast": 1.07,
-		"adj_saturation": 1.15,
+		"tonemap_exposure": 0.97,
+		"tonemap_white": 4.6,
+		"adj_brightness": 1.00,
+		"adj_contrast": 1.05,
+		"adj_saturation": 1.16,
 		"ssao_enabled": true,
-		"ssao_radius": 0.74,
-		"ssao_intensity": 1.24,
-		"ssao_power": 1.36,
-		"ssao_detail": 0.48,
+		"ssao_radius": 0.68,
+		"ssao_intensity": 1.02,
+		"ssao_power": 1.32,
+		"ssao_detail": 0.42,
 		"glow_enabled": true,
-		"glow_intensity": 0.36,
-		"glow_bloom": 0.09,
+		"glow_intensity": 0.26,
+		"glow_bloom": 0.06,
 		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SOFTLIGHT,
-		"glow_hdr_threshold": 1.06,
+		"glow_hdr_threshold": 1.16,
 		"fog_enabled": true,
 		"fog_color": Color(0.74, 0.86, 1.0, 1.0),
-		"fog_sun_scatter": 0.28,
-		"fog_density": 0.00022,
+		"fog_sun_scatter": 0.26,
+		"fog_density": 0.00018,
 		"sun_rot": Vector3(-35.0, 38.0, 0.0),
 		"sun_color": Color(1.0, 0.84, 0.60, 1.0),
-		"sun_energy": 1.96,
-		"shadow_blur": 1.25,
-		"shadow_opacity": 1.0,
+		"sun_energy": 1.72,
+		"shadow_blur": 1.20,
+		"shadow_opacity": 0.92,
 		"fill_rot": Vector3(-28.0, -142.0, 0.0),
-		"fill_color": Color(0.40, 0.62, 1.0, 1.0),
-		"fill_energy": 0.46,
+		"fill_color": Color(0.42, 0.62, 1.0, 1.0),
+		"fill_energy": 0.42,
 	},
-	# 2. 卡拉彼丘 · 明亮洁净：极高明度干净纯白日光 + 极浅天青强补光 + 零雾效 + 零发灰发脏
+	# 2. 卡拉彼丘 · 明亮洁净：干净纯白日光 + 极浅天青补光 + 零雾效 + 零漂白发脏，像二次元手办展柜
 	"strinova": {
 		"label": "卡拉彼丘 · 明亮洁净",
-		"sky_energy": 1.24,
+		"sky_energy": 1.12,
 		"ambient_source": Environment.AMBIENT_SOURCE_SKY,
-		"ambient_color": Color(0.86, 0.96, 1.0, 1.0),
+		"ambient_color": Color(0.80, 0.92, 1.0, 1.0),
 		"ambient_sky_contrib": 0.56,
-		"ambient_energy": 0.76,
-		"tonemap_mode": Environment.TONE_MAPPER_FILMIC,
-		"tonemap_exposure": 1.14,
-		"tonemap_white": 6.2,
-		"adj_brightness": 1.06,
-		"adj_contrast": 1.02,
-		"adj_saturation": 1.04,
+		"ambient_energy": 0.56,
+		"tonemap_mode": Environment.TONE_MAPPER_AGX,
+		"tonemap_exposure": 0.99,
+		"tonemap_white": 5.2,
+		"adj_brightness": 1.01,
+		"adj_contrast": 1.03,
+		"adj_saturation": 1.12,
 		"ssao_enabled": true,
 		"ssao_radius": 0.48,
-		"ssao_intensity": 0.46,
+		"ssao_intensity": 0.42,
 		"ssao_power": 1.12,
-		"ssao_detail": 0.35,
+		"ssao_detail": 0.32,
 		"glow_enabled": true,
-		"glow_intensity": 0.12,
+		"glow_intensity": 0.10,
 		"glow_bloom": 0.02,
 		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SOFTLIGHT,
-		"glow_hdr_threshold": 1.30,
+		"glow_hdr_threshold": 1.32,
 		"fog_enabled": false,
-		"fog_color": Color(0.88, 0.96, 1.0, 1.0),
+		"fog_color": Color(0.86, 0.95, 1.0, 1.0),
 		"fog_sun_scatter": 0.0,
 		"fog_density": 0.0,
-		"sun_rot": Vector3(-52.0, 32.0, 0.0),
+		"sun_rot": Vector3(-50.0, 32.0, 0.0),
 		"sun_color": Color(0.99, 0.99, 1.0, 1.0),
-		"sun_energy": 1.88,
-		"shadow_blur": 1.55,
-		"shadow_opacity": 0.82,
+		"sun_energy": 1.48,
+		"shadow_blur": 1.45,
+		"shadow_opacity": 0.72,
 		"fill_rot": Vector3(-38.0, -148.0, 0.0),
-		"fill_color": Color(0.76, 0.93, 1.0, 1.0),
-		"fill_energy": 0.72,
+		"fill_color": Color(0.72, 0.90, 1.0, 1.0),
+		"fill_energy": 0.54,
 	},
-	# 3. 瓦罗兰特 · 竞技通透：清爽中性微暖日光 + 利落建筑明暗对比 + 关闭多余泛光，极致竞技锁敌
+	# 3. 瓦罗兰特 · 竞技通透：清爽中性微暖日光 + 利落建筑明暗对比 + 关多余泛光，色彩干净绝不漂白
 	"valorant": {
 		"label": "瓦罗兰特 · 竞技通透",
 		"sky_energy": 1.00,
 		"ambient_source": Environment.AMBIENT_SOURCE_SKY,
-		"ambient_color": Color(0.70, 0.79, 0.90, 1.0),
-		"ambient_sky_contrib": 0.74,
-		"ambient_energy": 0.40,
-		"tonemap_mode": Environment.TONE_MAPPER_ACES,
-		"tonemap_exposure": 1.02,
-		"tonemap_white": 5.0,
-		"adj_brightness": 1.00,
-		"adj_contrast": 1.12,
-		"adj_saturation": 0.96,
+		"ambient_color": Color(0.68, 0.78, 0.92, 1.0),
+		"ambient_sky_contrib": 0.70,
+		"ambient_energy": 0.42,
+		"tonemap_mode": Environment.TONE_MAPPER_AGX,
+		"tonemap_exposure": 0.96,
+		"tonemap_white": 4.8,
+		"adj_brightness": 0.99,
+		"adj_contrast": 1.08,
+		"adj_saturation": 1.06,
 		"ssao_enabled": true,
-		"ssao_radius": 0.68,
-		"ssao_intensity": 1.15,
-		"ssao_power": 1.32,
-		"ssao_detail": 0.45,
+		"ssao_radius": 0.64,
+		"ssao_intensity": 0.96,
+		"ssao_power": 1.28,
+		"ssao_detail": 0.42,
 		"glow_enabled": false,
 		"glow_intensity": 0.0,
 		"glow_bloom": 0.0,
@@ -120,27 +123,27 @@ const PRESETS: Dictionary = {
 		"fog_density": 0.00007,
 		"sun_rot": Vector3(-44.0, 48.0, 0.0),
 		"sun_color": Color(1.0, 0.95, 0.87, 1.0),
-		"sun_energy": 1.82,
-		"shadow_blur": 0.78,
-		"shadow_opacity": 1.0,
+		"sun_energy": 1.56,
+		"shadow_blur": 0.80,
+		"shadow_opacity": 0.92,
 		"fill_rot": Vector3(-30.0, -134.0, 0.0),
-		"fill_color": Color(0.60, 0.74, 0.92, 1.0),
+		"fill_color": Color(0.60, 0.75, 0.94, 1.0),
 		"fill_energy": 0.34,
 	},
-	# 4. 纯平动漫 · 高帧电竞：高均匀环境光 + 柔和平光 + 关 SSAO/Glow/Fog + 极轻/零阴影，人物剪影最突出、帧率拉满
+	# 4. 纯平动漫 · 高帧电竞：柔和均匀环境光 + 轻盈平光 + 关 SSAO/Glow/Fog + 饱和清甜动漫色块，零过曝高帧拉满
 	"flat_anime": {
 		"label": "纯平动漫 · 高帧电竞",
-		"sky_energy": 1.14,
+		"sky_energy": 1.08,
 		"ambient_source": Environment.AMBIENT_SOURCE_COLOR,
-		"ambient_color": Color(0.93, 0.96, 1.0, 1.0),
-		"ambient_sky_contrib": 0.28,
-		"ambient_energy": 1.02,
-		"tonemap_mode": Environment.TONE_MAPPER_FILMIC,
-		"tonemap_exposure": 1.02,
-		"tonemap_white": 6.8,
-		"adj_brightness": 1.05,
-		"adj_contrast": 0.92,
-		"adj_saturation": 1.08,
+		"ambient_color": Color(0.86, 0.92, 1.0, 1.0),
+		"ambient_sky_contrib": 0.30,
+		"ambient_energy": 0.72,
+		"tonemap_mode": Environment.TONE_MAPPER_AGX,
+		"tonemap_exposure": 0.95,
+		"tonemap_white": 5.4,
+		"adj_brightness": 1.00,
+		"adj_contrast": 0.96,
+		"adj_saturation": 1.13,
 		"ssao_enabled": false,
 		"ssao_radius": 0.50,
 		"ssao_intensity": 0.0,
@@ -155,16 +158,20 @@ const PRESETS: Dictionary = {
 		"fog_color": Color(0.90, 0.95, 1.0, 1.0),
 		"fog_sun_scatter": 0.0,
 		"fog_density": 0.0,
-		"sun_rot": Vector3(-66.0, 24.0, 0.0),
-		"sun_color": Color(1.0, 0.99, 0.97, 1.0),
-		"sun_energy": 1.08,
+		"sun_rot": Vector3(-64.0, 24.0, 0.0),
+		"sun_color": Color(1.0, 0.98, 0.95, 1.0),
+		"sun_energy": 1.06,
 		"shadow_blur": 2.20,
 		"shadow_opacity": 0.28,
 		"fill_rot": Vector3(-48.0, -156.0, 0.0),
-		"fill_color": Color(0.92, 0.96, 1.0, 1.0),
-		"fill_energy": 0.80,
+		"fill_color": Color(0.86, 0.93, 1.0, 1.0),
+		"fill_energy": 0.62,
 	},
 }
+
+## 缓存共享的 1px 淡藏青动漫描边材质与 QuadMesh，避免每个相机重复编译 Shader
+static var _outline_quad_mesh: QuadMesh = null
+static var _outline_shader_mat: ShaderMaterial = null
 
 
 ## 查询预设配置（无效 ID 安全回退到 shinkai）
@@ -345,3 +352,57 @@ static func _find_fill_light(scene_root: Node, main_light: DirectionalLight3D) -
 		if child is DirectionalLight3D and child != main_light:
 			return child as DirectionalLight3D
 	return null
+
+
+## 为指定相机挂载/同步「1px 淡藏青二次元建筑描边」全屏后处理 QuadMesh（无头模式自动跳过）
+static func ensure_anime_outline_on_camera(cam: Camera3D, enabled: bool) -> MeshInstance3D:
+	if cam == null or not is_instance_valid(cam):
+		return null
+	if DisplayServer.get_name() == "headless":
+		return null
+
+	var quad := cam.get_node_or_null(ANIME_OUTLINE_NODE_NAME) as MeshInstance3D
+	if quad == null:
+		if not ResourceLoader.exists(ANIME_OUTLINE_SHADER_PATH):
+			return null
+		if _outline_quad_mesh == null:
+			_outline_quad_mesh = QuadMesh.new()
+			_outline_quad_mesh.size = Vector2(2.0, 2.0)
+			_outline_quad_mesh.flip_faces = true
+		if _outline_shader_mat == null:
+			var sh: Shader = load(ANIME_OUTLINE_SHADER_PATH) as Shader
+			if sh == null:
+				return null
+			_outline_shader_mat = ShaderMaterial.new()
+			_outline_shader_mat.shader = sh
+		quad = MeshInstance3D.new()
+		quad.name = ANIME_OUTLINE_NODE_NAME
+		quad.mesh = _outline_quad_mesh
+		quad.material_override = _outline_shader_mat
+		quad.position = Vector3(0.0, 0.0, -0.5)
+		quad.extra_cull_margin = 16384.0
+		quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		quad.ignore_occlusion_culling = true
+		cam.add_child(quad)
+
+	quad.visible = enabled
+	return quad
+
+
+## 实时同步场景树中所有已挂载的二次元描边网格（并自动检查当前活跃主相机），支持局内 Esc 秒切开关
+static func sync_anime_outline_in_tree(tree: SceneTree, enabled: bool) -> int:
+	if tree == null or tree.root == null:
+		return 0
+	if DisplayServer.get_name() == "headless":
+		return 0
+
+	var count: int = 0
+	for n in tree.root.find_children(ANIME_OUTLINE_NODE_NAME, "MeshInstance3D", true, false):
+		(n as MeshInstance3D).visible = enabled
+		count += 1
+
+	var cur_cam: Camera3D = tree.root.get_camera_3d()
+	if cur_cam != null and cur_cam.get_node_or_null(ANIME_OUTLINE_NODE_NAME) == null:
+		if ensure_anime_outline_on_camera(cur_cam, enabled) != null:
+			count += 1
+	return count

@@ -55,6 +55,7 @@ res://
 │   │   ├── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
 │   │   ├── campus_banner_wind.gdshader # 星见学园悬链线校园彩旗随风轻摆 + 斜阳逆光半透着色器
 │   │   ├── tactical_radar.gdshader     # 左上角正宗 CF / CS 战术小地图圆形实时旋转平移着色器
+│   │   ├── anime_edge_outline.gdshader # 真·二次元 1px 淡藏青屏幕空间动漫描边着色器（天空零描边 / 22m~55m 距离淡出 / <1.2m 第一人称武器保护）
 │   │   └── char_fresnel_rim.gdshader   # 局内敌我可见度《瓦罗兰特》风菲涅尔边缘高亮着色器（敌赤红 / 友淡蓝 / 兼容受击闪烁，严禁穿墙）
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
@@ -85,7 +86,7 @@ res://
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
 │   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + 全屏 CF 端游风「个人仓库」（左 55% 分类网格 + 右 45% 3D 联动预览）
 │   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（新海诚全景天空盒 + 手绘 rooftop_tile/wall_white + 3D 贩卖机/长椅/栏杆外樱花树 + 电影浅景深 DOF Far + 远景高反光玻璃）
-│   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping/4套实时光影画风预设与实时阴影开关，持久到 user://settings.cfg）
+│   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping/4套实时光影画风预设/实时阴影开关/二次元建筑描边开关，持久到 user://settings.cfg）
 │   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（新海诚全景天空盒 + 14 张手绘材质 + 8 套 3D 校园道具 + 三向地下通道 + 3 块可碎玻璃 + 零幽灵空气墙）
 │   ├── world/StarviewAcademyPreview.tscn # 独立 F6 跑图预览器（含 1~7 瞬移 / 跳蹲 / G 键复原玻璃）
 │   ├── world/Dust2World.tscn           # 旧版 Dust2 测试地图场景（保留备用）
@@ -96,7 +97,7 @@ res://
     ├── autoload/
     │   ├── WeaponDB.gd                 # 武器配置表（正统 CS 护甲穿透 armor_penetration：AK 0.775 / M4 0.70 / AWP 0.98 全身秒杀 + 真实首发精度与压枪曲线）+ 奥特飞踢配置
     │   ├── SkinDB.gd                   # 通用皮肤与角色系统（每款皮肤独立配置模型/弹道色/击杀图标/击杀音效 + 自动探测 mods_local + 角色列表）
-    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/4套实时光影画风预设与实时阴影开关/默认显示 FPS + AudioBus 混音）
+    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/4套实时光影画风预设/实时阴影开关/1px 二次元建筑描边开关/默认显示 FPS + AudioBus 混音）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算（支持穿透最多 2 块可碎玻璃与靶场护甲穿透）、计分板、击杀播报、3秒重生调度
     ├── player/
@@ -114,7 +115,7 @@ res://
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台含「真人假人/纸片靶」与「100AC/0AC」护甲开关）
     │   ├── RangeTarget.gd              # 靶场双形态目标（默认 1:1 原创三姐妹真人假人实时骨骼 Head/Chest/Limb 受击盒 + 传统十环纸片靶切换、100AC/0AC 护甲穿透、3D 部位与扣甲浮字）
     │   ├── RangeTargetHitbox.gd        # 靶场目标 Layer 3 受击盒代理（供 GameManager 权威射线统一命中并读取目标护甲）
-    │   ├── LightingPresetManager.gd    # 4套实时光影画风预设（新海诚/卡拉彼丘/瓦罗兰特/纯平动漫）与实时动态阴影开关统一同步器（星见学园/大厅/靶场/Dust2 零重启秒切）
+    │   ├── LightingPresetManager.gd    # 4套去过曝通透二次元光影画风预设（新海诚/卡拉彼丘/瓦罗兰特/纯平动漫）、实时阴影开关与 1px 淡藏青动漫描边相机统一同步器（星见学园/大厅/靶场/Dust2 零重启秒切）
     │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D+开局0.2s全特效/抛壳/碎玻璃Shader预热（防编译尖峰卡顿）
     └── ui/
         ├── LobbyUI.gd

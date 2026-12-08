@@ -2,13 +2,13 @@ shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 
 // ============================================================================
-// 星见学园 v3.0 · 清爽二次元风格化 PBR 三平面着色器（《瓦罗兰特》/《卡拉彼丘》质感）
+// 星见学园 v4.0 · 真·二次元动漫双色阶三平面着色器（柔和奶油受光 × 清澈淡蓝紫阴影）
 // 核心升级：
-// 1. 彻底取消硬 3 阶卡通色阶，回归 Godot 4 Forward+ 原生 PBR 光照 + SSAO 环境光遮蔽
-// 2. 支持世界坐标 Triplanar（不拉伸 UV）与 Mesh UV 双模式，完整接入 Color / NormalGL / Roughness
-// 3. 风格化去脏：压低真实照片杂色饱和度（保留约 25%~40% 原色与清晰砖缝肌理），
-//    再提亮并叠加干净明亮的二次元学园色板，绝不发灰脏、也绝不发闷像塑料盒！
-// 4. 可选叠加原有功能导视图（教学楼窗格、地铁蓝/橙腰带、战术箱边框）
+// 1. 告别写实 PBR 刺眼高光与发灰渐变：压低非玻璃高光（SPECULAR 0.05~0.08）、
+//    柔化法线凹凸（0.25~0.35 保留手绘笔触感且绝不发脏）
+// 2. 自定义柔和动漫双色阶 light()：暖奶油受光面 + 通透浅天蓝/淡紫阴影面，
+//    并严格遵循 1/PI 物理归一化与白点柔压，彻底根治地面与白墙过曝惨白
+// 3. 完整兼容世界坐标 Triplanar 与 Mesh UV、原有导视叠层以及高反光天空盒反射玻璃
 // ============================================================================
 
 // --- 真实 CC0 PBR 贴图通道 ---
@@ -41,8 +41,16 @@ uniform float specular_value : hint_range(0.0, 1.0) = 0.42;
 uniform vec2 world_uv_scale = vec2(0.35, 0.35);
 uniform bool use_mesh_uv = false;
 
+// --- 动漫双色阶参数（受光暖奶油 / 背光清透浅蓝紫）---
+uniform vec3 toon_lit_tint : source_color = vec3(1.03, 0.99, 0.94);
+uniform vec3 toon_shadow_tint : source_color = vec3(0.58, 0.68, 0.90);
+uniform float toon_shadow_edge : hint_range(-0.2, 0.35) = 0.04;
+uniform float toon_softness : hint_range(0.04, 0.35) = 0.14;
+uniform float toon_shadow_lift : hint_range(0.10, 0.60) = 0.36;
+
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
+varying float v_glass_mask;
 
 
 void vertex() {
@@ -117,6 +125,9 @@ void fragment() {
 	float raw_rough;
 	vec3 overlay_rgb = vec3(1.0);
 
+	// 柔化法线凹凸强度至 0.25~0.35（保留细腻手绘笔触与砖缝肌理，彻底告别写实粗糙脏感）
+	float anime_normal_strength = normal_strength > 0.001 ? clamp(normal_strength * 0.56, 0.18, 0.35) : 0.0;
+
 	if (use_mesh_uv) {
 		vec2 pbr_uv = UV * world_uv_scale;
 		raw_rgb = texture(albedo_texture, pbr_uv).rgb;
@@ -125,15 +136,15 @@ void fragment() {
 			overlay_rgb = texture(detail_overlay_texture, UV * overlay_uv_scale).rgb;
 		}
 		NORMAL_MAP = texture(normal_texture, pbr_uv).rgb;
-		NORMAL_MAP_DEPTH = normal_strength;
+		NORMAL_MAP_DEPTH = anime_normal_strength;
 	} else {
 		raw_rgb = sample_triplanar_rgb(albedo_texture, v_world_pos, w, world_uv_scale);
 		raw_rough = sample_triplanar_r(roughness_texture, v_world_pos, w, world_uv_scale);
 		if (overlay_strength > 0.001) {
 			overlay_rgb = sample_triplanar_rgb(detail_overlay_texture, v_world_pos, w, overlay_uv_scale);
 		}
-		if (normal_strength > 0.001) {
-			vec3 world_n = sample_triplanar_world_normal(v_world_pos, wn, w, world_uv_scale, normal_strength);
+		if (anime_normal_strength > 0.001) {
+			vec3 world_n = sample_triplanar_world_normal(v_world_pos, wn, w, world_uv_scale, anime_normal_strength);
 			NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
 		}
 	}
@@ -156,23 +167,57 @@ void fragment() {
 		}
 	}
 
-	float final_rough = clamp(mix(roughness_min, roughness_max, raw_rough), 0.06, 0.98);
-	float final_metal = metallic_value;
-	float final_spec = specular_value;
+	// 压低写实刺眼高光（非玻璃区 SPECULAR 严格控制在 0.05~0.08，粗糙度更柔顺干净，消除地面惨白反光）
+	float final_rough = clamp(mix(max(roughness_min, 0.70), max(roughness_max, 0.92), raw_rough), 0.68, 0.98);
+	float final_metal = metallic_value * 0.35;
+	float final_spec = clamp(specular_value * 0.16, 0.05, 0.08);
 	if (glass_mask > 0.01) {
-		// 窗户玻璃区压低粗糙度并提高反射，实时倒映新海诚蓝天白云全景天空盒
-		stylized = mix(stylized, vec3(0.56, 0.78, 0.96), glass_mask * 0.42);
-		final_rough = mix(final_rough, 0.045, glass_mask);
-		final_metal = mix(final_metal, 0.68, glass_mask);
-		final_spec = mix(final_spec, 1.0, glass_mask);
+		// 窗户玻璃区保持清透反射，实时倒映新海诚蓝天白云全景天空盒
+		stylized = mix(stylized, vec3(0.54, 0.78, 0.96), glass_mask * 0.42);
+		final_rough = mix(final_rough, 0.05, glass_mask);
+		final_metal = mix(final_metal, 0.64, glass_mask);
+		final_spec = mix(final_spec, 0.92, glass_mask);
 	}
+	v_glass_mask = glass_mask;
 
-	ALBEDO = clamp(stylized, vec3(0.05), vec3(0.96));
+	// 柔压最高反射率至 0.88，防止纯白墙面与浅色地砖在明亮预设下过曝漂白丢失笔触层次
+	vec3 clean_albedo = clamp(stylized, vec3(0.05), vec3(0.88));
+	// 略微提纯鲜活色彩（防止砖墙与暖木格栅发灰褪色）
+	float al_luma = dot(clean_albedo, vec3(0.299, 0.587, 0.114));
+	clean_albedo = clamp(mix(vec3(al_luma), clean_albedo, 1.07), vec3(0.05), vec3(0.88));
+
+	ALBEDO = clean_albedo;
 	ROUGHNESS = final_rough;
 	METALLIC = final_metal;
 	SPECULAR = final_spec;
 
-	// 给砖缝凹陷处一点点克制的微环境光遮蔽，近看更有立体层次（玻璃区不加暗 AO）
-	AO = mix(1.0, clamp(luma * 1.15 + 0.15, 0.68, 1.0), 0.24 * (1.0 - glass_mask));
-	AO_LIGHT_AFFECT = 0.20;
+	// 砖缝/木纹极轻微环境光层次，绝不发黑发脏
+	AO = mix(1.0, clamp(luma * 1.12 + 0.22, 0.76, 1.0), 0.18 * (1.0 - glass_mask));
+	AO_LIGHT_AFFECT = 0.15;
+}
+
+
+// ============================================================================
+// 自定义柔和二次元动漫双色阶光照（Smoothstep 柔和二阶：暖奶油亮面 × 清透蓝紫影面）
+// ============================================================================
+void light() {
+	float ndotl = dot(NORMAL, LIGHT);
+	// 柔和二阶漫反射过渡：保留干净动画色块边界，无写实灰暗渐变
+	float diffuse_band = smoothstep(toon_shadow_edge - toon_softness, toon_shadow_edge + toon_softness, ndotl);
+	float shadow_band = smoothstep(0.14, 0.86, ATTENUATION);
+	float lit_factor = diffuse_band * shadow_band;
+
+	// 受光面保持清爽暖奶油色，阴影面切入通透天蓝/淡紫冷影（含温和冷影托底，永不发黑）
+	vec3 ramp_color = mix(toon_shadow_tint * toon_shadow_lift, toon_lit_tint, lit_factor);
+	// 严格除以 PI 对齐 Forward+ 能量基准，再轻度柔压极端高亮防止多光源叠加漂白地面
+	vec3 contrib = ALBEDO * LIGHT_COLOR * ramp_color / PI;
+	DIFFUSE_LIGHT += contrib / (vec3(1.0) + contrib * 0.14);
+
+	// 非玻璃面几乎无刺眼写实高光；窗户玻璃面保留干净天空感镜面高光
+	vec3 half_v = normalize(LIGHT + VIEW);
+	float ndoth = max(dot(NORMAL, half_v), 0.0);
+	float spec_power = mix(18.0, 96.0, v_glass_mask);
+	float spec_scale = mix(0.035, 0.42, v_glass_mask);
+	float spec_term = pow(ndoth, spec_power) * spec_scale * lit_factor;
+	SPECULAR_LIGHT += LIGHT_COLOR * spec_term;
 }

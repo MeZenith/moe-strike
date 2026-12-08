@@ -31,6 +31,7 @@ signal closed
 @onready var fps_opt: OptionButton = %FpsOpt
 @onready var lighting_preset_opt: OptionButton = %LightingPresetOpt
 @onready var shadow_mode_opt: OptionButton = %ShadowModeOpt
+@onready var anime_outline_chk: CheckButton = %AnimeOutlineChk
 @onready var show_fps_chk: CheckButton = %ShowFpsChk
 
 @onready var master_slider: HSlider = %MasterSlider
@@ -211,6 +212,11 @@ func _connect_controls() -> void:
 			SettingsManager.shadow_mode = String(SettingsManager.SHADOW_MODES[i]["id"])
 			SettingsManager.save_settings()
 	)
+	anime_outline_chk.toggled.connect(func(on: bool) -> void:
+		if not _loading_ui:
+			SettingsManager.anime_outline = on
+			SettingsManager.save_settings()
+	)
 	show_fps_chk.toggled.connect(func(on: bool) -> void:
 		if not _loading_ui:
 			SettingsManager.show_fps = on
@@ -290,6 +296,7 @@ func refresh_from_manager() -> void:
 	fps_opt.selected = SettingsManager.fps_limit_idx
 	lighting_preset_opt.selected = SettingsManager.get_lighting_preset_index()
 	shadow_mode_opt.selected = SettingsManager.get_shadow_mode_index()
+	anime_outline_chk.button_pressed = SettingsManager.anime_outline
 	show_fps_chk.button_pressed = SettingsManager.show_fps
 
 	master_slider.value = SettingsManager.master_volume
