@@ -53,8 +53,16 @@ var _ally_marker: Node3D = null
 
 var current_weapon_id: String = "ak47"
 var last_weapon_id: String = "knife"
-var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7}
-var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28}
+var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7, "usps": 12, "deagle": 7}
+var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28, "usps": 24, "deagle": 35}
+
+# === M2-1 真实槽位背包（primary 主武器 / secondary 副武器 / melee 近战）===
+# 空字符串表示该槽位没有武器（丢枪后变空，可被地面武器自动拾取填充）
+var owned_slots: Dictionary = {"primary": "ak47", "secondary": "usps", "melee": "knife"}
+const DROP_FORWARD_DISTANCE := 0.8   # G 键丢枪：在相机前方 0.8m 生成掉落物
+const DROP_UPWARD_SPEED := 2.2       # 丢出瞬间的上扬初速（m/s）
+const PICKUP_RANGE := 1.45           # 自动拾取判定距离（m）
+var _pending_pickup_check: float = 0.0
 var _mag_refilled_early: bool = false  # M200 在 1.500s 拍紧弹夹瞬间提前补满，避免尾段重复扣备弹
 var infinite_ammo: bool = false     # 靶场训练场默认开启无限备弹（按 B 控台可随时开关）
 var is_reloading: bool = false
@@ -176,7 +184,7 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		infinite_ammo = NetworkManager.is_training_range
 		if infinite_ammo:
-			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999}
+			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999, "usps": 999, "deagle": 999}
 		# 初始化相机 FOV 基准值（击杀顿挫的 FOV 微收叠加在它之上）
 		_cam_fov_base = SettingsManager.fov if SettingsManager != null else 70.0
 		camera.fov = _cam_fov_base
@@ -267,19 +275,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif wheel.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				_tp_distance = clampf(_tp_distance + 0.25, TP_MIN_DISTANCE, TP_MAX_DISTANCE)
 
-	# 切枪快捷键 1/2/3/4/5/Q
+	# 切枪快捷键（M2-1 真实槽位）：1=主武器 2=副武器 3=匕首；4/5/6 保留靶场自由换枪（AWP / M200 / M4A1）
 	if event.is_action_pressed("weapon_1"):
-		_equip_weapon("ak47")
+		_try_switch_slot("primary")
 	elif event.is_action_pressed("weapon_2"):
-		_equip_weapon("m4a1")
+		_try_switch_slot("secondary")
 	elif event.is_action_pressed("weapon_3"):
-		_equip_weapon("awp")
+		_try_switch_slot("melee")
 	elif event.is_action_pressed("weapon_4"):
-		_equip_weapon("knife")
+		_equip_free_weapon("awp")
 	elif event.is_action_pressed("weapon_5"):
-		_equip_weapon("m200_huanying")
+		_equip_free_weapon("m200_huanying")
+	elif InputMap.has_action("weapon_6") and event.is_action_pressed("weapon_6"):
+		_equip_free_weapon("m4a1")
 	elif event.is_action_pressed("weapon_last"):
 		_equip_weapon(last_weapon_id)
+	elif event.is_action_pressed("drop_weapon"):
+		# G 键丢枪：把当前武器连余弹抛到地面，自动切下一把
+		_try_drop_current_weapon()
 	elif event.is_action_pressed("reload"):
 		_try_start_reload()
 	elif event.is_action_pressed("alt_fire"):
@@ -440,6 +453,9 @@ func _process_local_player(delta: float) -> void:
 	_fire_cd = maxf(0.0, _fire_cd - delta)
 	kick_cooldown_left = maxf(0.0, kick_cooldown_left - delta)
 	_kick_active_timer = maxf(0.0, _kick_active_timer - delta)
+
+	# M2-1：靠近地面武器且对应槽位为空时自动拾取
+	_process_auto_pickup(delta)
 
 	if is_reloading:
 		_reload_timer -= delta
@@ -884,6 +900,160 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	_emit_hud_state()
 
 
+## ==============================================================================
+## M2-1 真实槽位背包：切槽 / G 键丢枪 / 自动拾取
+## ==============================================================================
+
+## 取某槽位当前持有的武器 id（没有则返回空字符串）
+func get_slot_weapon(slot: String) -> String:
+	return String(owned_slots.get(slot, ""))
+
+
+## 取某槽位武器的余弹快照（供死亡掉落 / 地面掉落携带原余弹使用）
+func get_slot_snapshot(slot: String) -> Dictionary:
+	var wid := get_slot_weapon(slot)
+	if wid.is_empty():
+		return {}
+	return {
+		"weapon_id": wid,
+		"equip_slot": slot,
+		"mag": int(ammo_in_mag.get(wid, WeaponDB.get_weapon(wid).get("mag_size", 0))),
+		"reserve": int(ammo_reserve.get(wid, WeaponDB.get_weapon(wid).get("reserve_max", 0))),
+	}
+
+
+## 按槽位切枪：目标槽位为空时自动跳到下一把持有的武器（primary → secondary → melee）
+func _try_switch_slot(slot: String) -> void:
+	var order: Array[String] = ["primary", "secondary", "melee"]
+	var start: int = maxi(0, order.find(slot))
+	for i in range(order.size()):
+		var s: String = order[(start + i) % order.size()]
+		var wid := get_slot_weapon(s)
+		if not wid.is_empty():
+			_equip_weapon(wid)
+			return
+
+
+## 靶场自由换枪（数字键 4/5/6 直接切 AW / M200 / M4A1）：同时写入对应槽位，保持背包一致
+func _equip_free_weapon(weapon_id: String) -> void:
+	var w := WeaponDB.get_weapon(weapon_id)
+	if w.is_empty():
+		return
+	var slot := String(w.get("equip_slot", ""))
+	if not slot.is_empty():
+		owned_slots[slot] = weapon_id
+	_equip_weapon(weapon_id)
+
+
+## G 键丢枪：把当前武器连同余弹抛到相机前方，并自动切到下一把持有的武器
+func _try_drop_current_weapon() -> void:
+	if not is_alive or is_reloading:
+		return
+	var wid := current_weapon_id
+	var w := WeaponDB.get_weapon(wid)
+	if w.is_empty() or not bool(w.get("droppable", false)):
+		# 匕首等不可丢弃武器：直接拒绝
+		return
+	var slot := String(w.get("equip_slot", ""))
+	if slot.is_empty() or get_slot_weapon(slot) != wid:
+		return
+	if not multiplayer.is_server() and multiplayer.multiplayer_peer != null:
+		# 联机：由本机算出初速后请求服务端生成，服务端广播给所有端
+		_request_drop_weapon.rpc_id(1, wid, slot, int(ammo_in_mag.get(wid, 0)),
+			int(ammo_reserve.get(wid, 0)), _calc_drop_velocity())
+	else:
+		_spawn_dropped_weapon_local(wid, slot, int(ammo_in_mag.get(wid, 0)),
+			int(ammo_reserve.get(wid, 0)), _calc_drop_velocity(), peer_id)
+	owned_slots[slot] = ""
+	_switch_after_drop()
+
+
+## 丢枪初速：相机前方 0.8m + 略微上扬
+func _calc_drop_velocity() -> Vector3:
+	var aim := _get_aim_transform()
+	return aim.basis.z.normalized() * -3.2 + Vector3.UP * DROP_UPWARD_SPEED
+
+
+## 丢出后切到下一把持有的武器（primary → secondary → melee）
+func _switch_after_drop() -> void:
+	for s in ["primary", "secondary", "melee"]:
+		var wid := get_slot_weapon(s)
+		if not wid.is_empty():
+			_equip_weapon(wid)
+			return
+	# 三槽全空（极端情况）：空手也算一种状态，直接收起视图模型
+	current_weapon_id = ""
+	_emit_hud_state()
+
+
+## 生成掉落物并登记（所有端统一走这里，保证联机一致）
+func _spawn_dropped_weapon_local(wid: String, slot: String, mag: int, reserve: int,
+		init_vel: Vector3, dropper_id: int) -> Node3D:
+	var drop := GameManager.spawn_dropped_weapon(wid, slot, mag, reserve,
+		_get_drop_spawn_position(), init_vel, dropper_id)
+	return drop
+
+
+## 掉落物生成点：相机前方 0.8m、略微抬高，避免一落地就和玩家脚底重叠
+func _get_drop_spawn_position() -> Vector3:
+	var aim := _get_aim_transform()
+	var forward: Vector3 = -aim.basis.z.normalized()
+	var base: Vector3 = aim.origin + forward * DROP_FORWARD_DISTANCE
+	base.y = global_position.y + 1.05
+	return base
+
+
+## 联机客户端丢枪请求（服务端权威生成）
+@rpc("any_peer", "call_remote", "reliable")
+func _request_drop_weapon(wid: String, slot: String, mag: int, reserve: int, init_vel: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	if not owned_slots.has(slot) or String(owned_slots.get(slot, "")) != wid:
+		return
+	_spawn_dropped_weapon_local(wid, slot, mag, reserve, init_vel, peer_id)
+	owned_slots[slot] = ""
+	_switch_after_drop()
+
+
+## 自动拾取：存活且距离 < 1.45m、且对应槽位为空时自动拾取（已有同槽位武器则不抢）
+func try_auto_pickup(drop_node: Node3D) -> bool:
+	if not is_alive or drop_node == null or not is_instance_valid(drop_node):
+		return false
+	if drop_node.has_method("can_be_picked_by") and not drop_node.can_be_picked_by(peer_id):
+		return false
+	if global_position.distance_to(drop_node.global_position) >= PICKUP_RANGE:
+		return false
+	var slot := String(drop_node.get("equip_slot"))
+	if slot != "primary" and slot != "secondary":
+		return false
+	if not get_slot_weapon(slot).is_empty():
+		return false   # 已有同槽位武器：不自动强抢
+	var wid := String(drop_node.get("weapon_id"))
+	if WeaponDB.get_weapon(wid).is_empty():
+		return false
+	owned_slots[slot] = wid
+	ammo_in_mag[wid] = int(drop_node.get("mag_ammo"))
+	ammo_reserve[wid] = int(drop_node.get("reserve_ammo"))
+	_equip_weapon(wid)
+	drop_node.pick_up()
+	return true
+
+
+## 每帧扫描附近地面武器并尝试自动拾取（只有本地玩家执行，避免多人重复拾取）
+func _process_auto_pickup(delta: float) -> void:
+	if not is_local_player() or not is_alive:
+		return
+	_pending_pickup_check -= delta
+	if _pending_pickup_check > 0.0:
+		return
+	_pending_pickup_check = 0.2   # 5Hz 扫描，足够跟手又不浪费性能
+	for drop in GameManager.get_dropped_weapons():
+		if drop == null or not is_instance_valid(drop):
+			continue
+		if try_auto_pickup(drop):
+			break
+
+
 func _execute_primary_fire() -> void:
 	var w: Dictionary = WeaponDB.get_weapon(current_weapon_id)
 	var is_melee: bool = String(w.get("category", "")) == "melee"
@@ -1119,12 +1289,12 @@ func _apply_mag_refill_numbers() -> void:
 func set_infinite_ammo(enabled: bool) -> void:
 	infinite_ammo = enabled
 	if infinite_ammo:
-		ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999}
-		for wid in ["ak47", "m4a1", "awp", "m200_huanying"]:
+		ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999, "usps": 999, "deagle": 999}
+		for wid in ["ak47", "m4a1", "awp", "m200_huanying", "usps", "deagle"]:
 			var w := WeaponDB.get_weapon(wid)
 			ammo_in_mag[wid] = int(w.get("mag_size", 30))
 	else:
-		ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28}
+		ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28, "usps": 24, "deagle": 35}
 	_emit_hud_state()
 
 
@@ -1401,8 +1571,14 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	_air_double_jump_used = false
 	_air_saved_horiz_vel = Vector3.ZERO
 	# 重生补满所有武器弹药
-	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7}
-	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28}
+	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7, "usps": 12, "deagle": 7}
+	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28, "usps": 24, "deagle": 35}
+	# 重生恢复默认槽位背包（对局规则：重生自带主武器 + USP-S + 匕首）
+	owned_slots = {"primary": "ak47", "secondary": "usps", "melee": "knife"}
+	if not owned_slots.values().has(current_weapon_id):
+		# 死亡前拿着已丢弃/已不在背包里的武器 → 回到主武器
+		current_weapon_id = "ak47"
+	last_weapon_id = "knife"
 
 	hitbox_head.monitorable = true
 	hitbox_chest.monitorable = true

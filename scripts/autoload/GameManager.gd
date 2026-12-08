@@ -11,6 +11,8 @@ const RESPAWN_DELAY: float = 3.0
 const ROUND_DURATION: float = 600.0
 const FIRE_MASK: int = 5     # Layer 1 (World=1) + Layer 3 (Hitbox=4)
 const HITBOX_MASK: int = 4   # 仅 Layer 3 (Hitbox=4)
+## M2-1 地面掉落武器脚本（用 preload 而不是 class_name，避免自动加载顺序问题）
+const DroppedWeaponScript := preload("res://scripts/world/DroppedWeapon.gd")
 
 signal kill_feed_received(entry: Dictionary)
 signal damage_feedback_received(data: Dictionary)
@@ -65,6 +67,8 @@ func register_world(world: Node3D) -> void:
 	_last_fire_msec.clear()
 	_last_kick_msec.clear()
 	_spawn_counter = {0: 0, 1: 0}
+	# M2-1：回合 / 对局重置时清空上一局遗留的地面掉落武器
+	DroppedWeaponScript.clear_all()
 
 	if multiplayer.is_server():
 		round_time_left = ROUND_DURATION
@@ -80,6 +84,7 @@ func register_world(world: Node3D) -> void:
 func unregister_world() -> void:
 	world_root = null
 	player_nodes.clear()
+	DroppedWeaponScript.clear_all()
 
 
 func _on_returned_to_lobby() -> void:
@@ -503,10 +508,82 @@ func _apply_authoritative_damage(
 		client_on_player_died.rpc(victim_id, attacker_id, is_headshot)
 		NetworkManager.broadcast_player_list()
 
+		# M2-1：阵亡掉落——在尸体上方 0.9m 抛出主武器（无主武器时掉非默认副武器沙鹰）
+		_drop_weapons_on_death(victim_id, hit_pos if hit_pos != Vector3.ZERO else from_pos)
+
 		# 启动 3 秒后权威重生计时器
 		_schedule_respawn(victim_id)
 	else:
 		NetworkManager.broadcast_player_list()
+
+
+# ==============================================================================
+# M2-1 地面掉落武器（G 键丢枪 / 死亡掉落）
+# ==============================================================================
+
+## 生成一把地面掉落武器（服务端权威；联机时广播给所有客户端）
+func spawn_dropped_weapon(wid: String, slot: String, mag: int, reserve: int,
+		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> Node3D:
+	var drop: Node3D = _create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
+	if multiplayer.is_server() and multiplayer.multiplayer_peer != null:
+		client_spawn_dropped_weapon.rpc(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
+	return drop
+
+
+## 本地真正实例化掉落物并登记进全局上限表
+func _create_drop_local(wid: String, slot: String, mag: int, reserve: int,
+		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> Node3D:
+	var parent: Node = world_root if world_root != null else get_tree().current_scene
+	if parent == null:
+		return null
+	var drop: Node3D = DroppedWeaponScript.new()
+	parent.add_child(drop)
+	drop.global_position = world_pos
+	if drop.has_method("setup"):
+		drop.setup(wid, mag, reserve, init_vel, dropper_id)
+	# 槽位由 WeaponDB 推导，确保与 PlayerController 的背包口径一致
+	if drop.get("equip_slot") != slot and not slot.is_empty():
+		drop.set("equip_slot", slot)
+	return drop
+
+
+## 取当前所有存活的地面掉落武器
+func get_dropped_weapons() -> Array:
+	return DroppedWeaponScript.get_live_drops()
+
+
+## 清空所有地面掉落（切场景 / 回合重置）
+func clear_dropped_weapons() -> void:
+	DroppedWeaponScript.clear_all()
+
+
+## 阵亡掉落：优先抛主武器，其次抛非默认副武器（沙鹰），保留当前余弹
+func _drop_weapons_on_death(peer_id: int, death_pos: Vector3) -> void:
+	if world_root == null:
+		return
+	if not player_nodes.has(peer_id):
+		return
+	var node: Node = player_nodes[peer_id]
+	if not is_instance_valid(node) or not node.has_method("get_slot_snapshot"):
+		return
+	var base_pos: Vector3 = node.global_position if node is Node3D else death_pos
+	var snap: Dictionary = node.get_slot_snapshot("primary")
+	if snap.is_empty():
+		snap = node.get_slot_snapshot("secondary")
+		# 默认副武器 USP-S 不值钱，只有花钱买的沙鹰才值得掉
+		if snap.is_empty() or String(snap.get("weapon_id", "")) == "usps":
+			return
+	var drop_pos: Vector3 = base_pos + Vector3.UP * 0.9
+	var init_vel := Vector3(randf_range(-1.3, 1.3), randf_range(1.4, 2.0), randf_range(-1.3, 1.3))
+	spawn_dropped_weapon(
+		String(snap.get("weapon_id", "")),
+		String(snap.get("equip_slot", "")),
+		int(snap.get("mag", 0)),
+		int(snap.get("reserve", 0)),
+		drop_pos,
+		init_vel,
+		peer_id
+	)
 
 
 func _schedule_respawn(peer_id: int) -> void:
@@ -532,6 +609,13 @@ func _schedule_respawn(peer_id: int) -> void:
 # ==============================================================================
 # 服务端广播给各客户端的反馈 RPC
 # ==============================================================================
+
+## M2-1：把服务端权威生成的掉落武器同步到各客户端（本机由 spawn_dropped_weapon 直接创建）
+@rpc("authority", "call_remote", "reliable")
+func client_spawn_dropped_weapon(wid: String, slot: String, mag: int, reserve: int,
+		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> void:
+	_create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
+
 
 @rpc("authority", "call_local", "unreliable")
 func client_on_shot_fx(shooter_id: int, weapon_id: String, start_pos: Vector3, hit_pos: Vector3, hit_normal: Vector3, hit_type: String) -> void:

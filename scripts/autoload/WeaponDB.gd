@@ -12,7 +12,12 @@ extends Node
 # ------------------------------------------------------------------
 # 武器槽位顺序：数字键 1/2/3/4/5 对应下面数组的下标 + 1
 # ------------------------------------------------------------------
-const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife", "m200_huanying"]
+const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife", "m200_huanying", "usps", "deagle"]
+
+# 装备槽位分类（primary 主武器 / secondary 副武器 / melee 近战）
+const SLOT_PRIMARY := "primary"
+const SLOT_SECONDARY := "secondary"
+const SLOT_MELEE := "melee"
 
 # 资源根路径（集中写死，方便日后整体迁移）
 # 仓库内原创分件枪模从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb 或 <weapon_id>/<model>.glb）
@@ -51,6 +56,9 @@ const WEAPONS := {
 		"display_name": "AK-47",
 		"slot": 1,
 		"category": "rifle",
+		"equip_slot": SLOT_PRIMARY,   # 主武器槽
+		"price": 2700,                # 商店售价（$）
+		"droppable": true,            # 可 G 键丢弃 / 死亡掉落
 		"damage": 36.0,          # 基础伤害（躯干）
 		"head_mult": 4.0,        # 爆头倍率
 		"limb_mult": 0.75,       # 四肢倍率
@@ -110,6 +118,9 @@ const WEAPONS := {
 		"display_name": "M4A1-S",
 		"slot": 2,
 		"category": "rifle",
+		"equip_slot": SLOT_PRIMARY,   # 主武器槽
+		"price": 2900,
+		"droppable": true,
 		"damage": 32.0,
 		"head_mult": 4.0,
 		"limb_mult": 0.75,
@@ -182,6 +193,9 @@ const WEAPONS := {
 		"display_name": "AWP",
 		"slot": 3,
 		"category": "sniper",
+		"equip_slot": SLOT_PRIMARY,   # 主武器槽
+		"price": 4750,
+		"droppable": true,
 		"damage": 145.0,          # 重狙高额基础伤害（任意部位无论有无护甲均 > 115 一枪秒杀）
 		"head_mult": 4.0,
 		"limb_mult": 1.0,         # 四肢不衰减，确保打腿也一枪带走
@@ -234,6 +248,9 @@ const WEAPONS := {
 		"display_name": "战术匕首",
 		"slot": 4,
 		"category": "melee",
+		"equip_slot": SLOT_MELEE,     # 近战槽（不可丢弃）
+		"price": 0,
+		"droppable": false,
 		"damage": 42.0,           # 轻划（主键）
 		"head_mult": 4.0,
 		"limb_mult": 0.75,
@@ -291,6 +308,9 @@ const WEAPONS := {
 		"display_name": "M200 · 幻樱",
 		"slot": 5,
 		"category": "sniper",
+		"equip_slot": SLOT_PRIMARY,   # 主武器槽
+		"price": 4750,
+		"droppable": true,
 		"damage": 110.0,           # 躯干 110 一枪秒杀
 		"head_mult": 2.54545,      # 爆头精准 280!
 		"limb_mult": 0.59091,      # 四肢精准 65（两枪致死，奖励精准拉枪）
@@ -336,6 +356,107 @@ const WEAPONS := {
 			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
 			"zoom": AUDIO_WEAPON_ROOT + "awp/zoom.wav",
 			"ricochet": AUDIO_IMPACT_ROOT + "metal_3.wav",
+		},
+	},
+
+	# ================= USP-S（副武器 · 槽 6 · 战术消音手枪）=================
+	"usps": {
+		"id": "usps",
+		"display_name": "USP-S",
+		"slot": 6,
+		"category": "pistol",
+		"equip_slot": SLOT_SECONDARY,  # 副武器槽
+		"price": 0,                    # 自带副武器，无需购买
+		"droppable": true,
+		"damage": 34.0,
+		"head_mult": 4.0,
+		"limb_mult": 0.75,
+		"armor_penetration": 0.505,    # 有甲爆头 68 不秒杀，无甲爆头 136 秒杀
+		"fire_rate": 0.17,             # 半自动，约 353 RPM
+		"auto": false,
+		"mag_size": 12,
+		"reserve_max": 24,
+		"reload_time": 2.1,
+		"draw_time": 0.42,
+		"move_speed": 6.10,            # 手枪最高机动（高于 AK 的 5.35）
+		"scoped_speed": 0.0,
+		"recoil_pitch": 0.010,         # 消音手枪后坐力极小
+		"recoil_yaw": 0.0035,
+		"spread_base": 0.14,
+		"spread_move": 1.9,
+		"spread_air": 5.6,
+		"spray_pattern": [
+			Vector2(0.00, 0.00), Vector2(0.02, 0.12), Vector2(-0.03, 0.20),
+			Vector2(0.05, 0.24), Vector2(-0.04, 0.27), Vector2(0.03, 0.29),
+		],
+		"has_scope": false,
+		"has_silencer": true,          # 自带一体式消音器（不参与 m4a1 的消音器切换）
+		"v_model": CUSTOM_MODEL_ROOT + "usps.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "usps.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "usps.glb",
+		"anims": {},                   # 无骨骼动画 → ViewModelController 自动走程序化开火/后坐/换弹
+		"sounds": {
+			"fire": [
+				AUDIO_WEAPON_ROOT + "m4a1/fire_sil_1.wav",
+				AUDIO_WEAPON_ROOT + "m4a1/fire_sil_2.wav",
+				AUDIO_WEAPON_ROOT + "m4a1/fire_sil_3.wav",
+			],
+			"reload_out": AUDIO_WEAPON_ROOT + "m4a1/mag_out.wav",
+			"reload_in": AUDIO_WEAPON_ROOT + "m4a1/mag_in.wav",
+			"bolt": AUDIO_WEAPON_ROOT + "m4a1/bolt_pull.wav",
+			"deploy": AUDIO_WEAPON_ROOT + "m4a1/deploy.wav",
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
+			"ricochet": AUDIO_IMPACT_ROOT + "metal_1.wav",
+		},
+	},
+
+	# ================= 沙漠之鹰（副武器 · 槽 7 · 大口径手枪）=================
+	"deagle": {
+		"id": "deagle",
+		"display_name": "沙漠之鹰",
+		"slot": 7,
+		"category": "pistol",
+		"equip_slot": SLOT_SECONDARY,
+		"price": 700,
+		"droppable": true,
+		"damage": 58.0,
+		"head_mult": 4.0,              # 58*4=232 → 有头盔也一枪爆头秒杀
+		"limb_mult": 0.75,
+		"armor_penetration": 0.932,    # 高穿甲：100AC 爆头结算 216 伤害
+		"fire_rate": 0.28,             # 半自动，约 214 RPM
+		"auto": false,
+		"mag_size": 7,
+		"reserve_max": 35,
+		"reload_time": 2.2,
+		"draw_time": 0.55,
+		"move_speed": 5.85,            # 重手枪略低于 USP-S
+		"scoped_speed": 0.0,
+		"recoil_pitch": 0.034,         # 大口径单发后坐力
+		"recoil_yaw": 0.010,
+		"spread_base": 0.18,
+		"spread_move": 2.4,
+		"spread_air": 7.0,
+		"spray_pattern": [
+			Vector2(0.00, 0.00), Vector2(0.06, 0.34), Vector2(-0.08, 0.52),
+			Vector2(0.10, 0.62), Vector2(-0.06, 0.70), Vector2(0.08, 0.75),
+		],
+		"has_scope": false,
+		"has_silencer": false,
+		"v_model": CUSTOM_MODEL_ROOT + "deagle.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "deagle.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "deagle.glb",
+		"anims": {},
+		"sounds": {
+			"fire": [
+				AUDIO_WEAPON_ROOT + "ak47/fire_1.wav",
+				AUDIO_WEAPON_ROOT + "ak47/fire_3.wav",
+			],
+			"reload_out": AUDIO_WEAPON_ROOT + "ak47/mag_out.wav",
+			"reload_in": AUDIO_WEAPON_ROOT + "ak47/mag_in.wav",
+			"bolt": AUDIO_WEAPON_ROOT + "ak47/bolt_pull.wav",
+			"deploy": AUDIO_WEAPON_ROOT + "ak47/deploy.wav",
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
+			"ricochet": AUDIO_IMPACT_ROOT + "metal_2.wav",
 		},
 	},
 }

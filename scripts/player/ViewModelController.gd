@@ -79,6 +79,22 @@ const CUSTOM_WEAPON_TRANSFORMS: Dictionary = {
 		"scale": 0.875,
 		"muzzle": Vector3(0.24, -0.17, -1.25),
 	},
+	# ---- 副武器（M2-1）：右下角紧凑持枪位姿，程序化开火/后坐/换弹 ----
+	# usps.glb  : 包围盒 x=[-0.285..0.053] 全长 0.338m（含消音器）→ 1.32 倍得 0.45m 视觉长度
+	# 枪身轴线在模型 z=+0.026（→ 世界 x 偏移 -0.034），枪口在模型 x=-0.285
+	"usps": {
+		"pos": Vector3(0.165, -0.150, -0.360),
+		"rot_y": -78.0,
+		"scale": 1.32,
+		"muzzle": Vector3(0.053, -0.116, -0.721),
+	},
+	# deagle.glb: 包围盒 x=[-0.220..0.049] 全长 0.269m → 1.26 倍得 0.34m
+	"deagle": {
+		"pos": Vector3(0.175, -0.155, -0.345),
+		"rot_y": -78.0,
+		"scale": 1.26,
+		"muzzle": Vector3(0.081, -0.117, -0.604),
+	},
 }
 
 ## 原版 CS1.6 武器回退位姿表（当某把枪用不了仓库原创枪模时使用）
@@ -294,6 +310,9 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	_is_custom_model = WeaponDB.has_custom_viewmodel(weapon_id)
 	var model_path: String = WeaponDB.resolve_viewmodel_path(weapon_id)
 	var cfg: Dictionary = CUSTOM_WEAPON_TRANSFORMS.get(weapon_id, {}) if _is_custom_model else LEGACY_WEAPON_TRANSFORMS.get(weapon_id, {})
+	# 副武器（usps/deagle）没有原版 CS1.6 模型可回退，直接用自有位姿表
+	if cfg.is_empty() and CUSTOM_WEAPON_TRANSFORMS.has(weapon_id):
+		cfg = CUSTOM_WEAPON_TRANSFORMS[weapon_id]
 	if cfg.is_empty():
 		cfg = LEGACY_WEAPON_TRANSFORMS.get(weapon_id, {"pos": Vector3(0.22, -0.20, -0.36), "rot_y": -90.0, "scale": 0.78, "muzzle": Vector3(0.20, -0.12, -0.75)})
 
@@ -542,6 +561,13 @@ func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
 	# 同步普通/痛枪模型为硬朗向后撞肩手感（压低上仰角、强化 +Z 顶肩）
 	var kick_z: float = 0.075 if current_weapon_id == "awp" else (randf_range(0.055, 0.065) if current_weapon_id == "ak47" else randf_range(0.040, 0.048))
 	var kick_pitch: float = 1.5 if current_weapon_id == "awp" else (randf_range(0.9, 1.2) if current_weapon_id == "ak47" else randf_range(0.6, 0.8))
+	# 副武器（M2-1）：手枪单发干脆，沙鹰后坐更重、USP-S 消音更稳
+	if current_weapon_id == "deagle":
+		kick_z = randf_range(0.052, 0.060)
+		kick_pitch = randf_range(2.1, 2.6)
+	elif current_weapon_id == "usps":
+		kick_z = randf_range(0.026, 0.032)
+		kick_pitch = randf_range(0.9, 1.3)
 	_recoil_offset = Vector3(randf_range(-0.0025, 0.0025), randf_range(0.001, 0.002), kick_z)
 	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-0.25, 0.25), randf_range(-0.4, 0.4))
 
