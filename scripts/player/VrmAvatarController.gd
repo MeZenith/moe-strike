@@ -2095,7 +2095,7 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 	if _head_bone_idx < 0:
 		_head_bone_idx = _find_alias_bone(skel, "head")
 
-	# 缓存左右手臂与左右大腿骨骼索引（供物理帧贴骨生成手臂 + 大腿受击胶囊）
+	# 缓存左右手臂与左右大小腿/双脚骨骼索引（供物理帧贴骨生成 8 根全肢受击胶囊）
 	_limb_bone_indices = {
 		"l_arm": _find_alias_bone(skel, "leftarm"),
 		"l_fore": _find_alias_bone(skel, "leftforearm"),
@@ -2105,8 +2105,10 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 		"r_hand": _find_alias_bone(skel, "righthand"),
 		"l_thigh": _find_alias_bone(skel, "leftupleg"),
 		"l_calf": _find_alias_bone(skel, "leftleg"),
+		"l_foot": _find_alias_bone(skel, "leftfoot"),
 		"r_thigh": _find_alias_bone(skel, "rightupleg"),
 		"r_calf": _find_alias_bone(skel, "rightleg"),
+		"r_foot": _find_alias_bone(skel, "rightfoot"),
 	}
 
 	# 缓存双脚（脚踝 + 脚趾）骨骼索引与 Rest Pose 鞋底基准偏置，供物理帧末自动贴地对齐 Y = 0
@@ -2197,12 +2199,12 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	var chest_top_y: float = maxf(chest_bottom_y + 0.36, head_base_world.y - 0.02)
 	var chest_h: float = clampf(chest_top_y - chest_bottom_y, 0.38, 0.68)
 	var chest_world := Vector3(spine2_world.x, (chest_bottom_y + chest_top_y) * 0.5, spine2_world.z)
-	# 下肢主受击盒：从脚底无缝顶到骨盆中心上方 +0.04m，彻底消除原先 Y=0.72~0.96m 的 24cm 大腿真空带！
-	var hip_rel_h: float = maxf(0.38, (hip_world.y + 0.04) - feet_world_y)
-	var limb_h: float = clampf(hip_rel_h, 0.42, 1.06)
-	var limb_world := Vector3(hip_world.x, feet_world_y + limb_h * 0.5, hip_world.z)
+	# 骨盆/裙摆核心受击盒（不再用巨大方盒乱包双腿空气，改为紧贴骨盆无缝衔接胸腹与双大腿胶囊！）
+	var pelvis_h: float = clampf((hip_world.y - feet_world_y) * 0.42, 0.28, 0.40)
+	var limb_world := Vector3(hip_world.x, hip_world.y - pelvis_h * 0.32, hip_world.z)
 
-	# 贴骨四肢胶囊列表（4 根弯曲手臂胶囊 + 2 根跨步大腿胶囊）：解决侧身托枪手臂与迈步大腿漏判！
+	# 8 根 100% 贴骨全肢受击胶囊（4 根弯曲手臂+手掌 + 2 根大腿 + 2 根小腿+脚踝）：
+	# 无论站立侧身弓步、蹲姿屈膝还是移动跑动，从指尖到脚尖零死角全覆盖！
 	var limb_capsules: Array[Dictionary] = []
 	var l_arm_i: int = int(_limb_bone_indices.get("l_arm", -1))
 	var l_fore_i: int = int(_limb_bone_indices.get("l_fore", -1))
@@ -2210,11 +2212,11 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	if l_arm_i >= 0 and l_fore_i >= 0:
 		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_arm_i).origin
 		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_fore_i).origin
-		limb_capsules.append({"a": pa, "b": pf, "r": 0.090})
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.096})
 		if l_hand_i >= 0:
 			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_hand_i).origin
-			var ext: Vector3 = (ph - pf).normalized() * 0.10 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
-			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.088})
+			var ext: Vector3 = (ph - pf).normalized() * 0.12 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.095})
 
 	var r_arm_i: int = int(_limb_bone_indices.get("r_arm", -1))
 	var r_fore_i: int = int(_limb_bone_indices.get("r_fore", -1))
@@ -2222,25 +2224,33 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	if r_arm_i >= 0 and r_fore_i >= 0:
 		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_arm_i).origin
 		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_fore_i).origin
-		limb_capsules.append({"a": pa, "b": pf, "r": 0.090})
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.096})
 		if r_hand_i >= 0:
 			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_hand_i).origin
-			var ext: Vector3 = (ph - pf).normalized() * 0.10 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
-			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.088})
+			var ext: Vector3 = (ph - pf).normalized() * 0.12 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.095})
 
 	var l_th_i: int = int(_limb_bone_indices.get("l_thigh", -1))
 	var l_ca_i: int = int(_limb_bone_indices.get("l_calf", -1))
+	var l_ft_i: int = int(_limb_bone_indices.get("l_foot", -1))
 	if l_th_i >= 0 and l_ca_i >= 0:
 		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_th_i).origin
 		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ca_i).origin
-		limb_capsules.append({"a": pt, "b": pc, "r": 0.125})
+		limb_capsules.append({"a": pt + Vector3(0.0, 0.04, 0.0), "b": pc, "r": 0.130})
+		if l_ft_i >= 0:
+			var pft: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ft_i).origin
+			limb_capsules.append({"a": pc, "b": Vector3(pft.x, maxf(feet_world_y + 0.03, pft.y - 0.06), pft.z), "r": 0.105})
 
 	var r_th_i: int = int(_limb_bone_indices.get("r_thigh", -1))
 	var r_ca_i: int = int(_limb_bone_indices.get("r_calf", -1))
+	var r_ft_i: int = int(_limb_bone_indices.get("r_foot", -1))
 	if r_th_i >= 0 and r_ca_i >= 0:
 		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_th_i).origin
 		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ca_i).origin
-		limb_capsules.append({"a": pt, "b": pc, "r": 0.125})
+		limb_capsules.append({"a": pt + Vector3(0.0, 0.04, 0.0), "b": pc, "r": 0.130})
+		if r_ft_i >= 0:
+			var pft: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ft_i).origin
+			limb_capsules.append({"a": pc, "b": Vector3(pft.x, maxf(feet_world_y + 0.03, pft.y - 0.06), pft.z), "r": 0.105})
 
 	return {
 		"valid": true,
@@ -2249,7 +2259,7 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 		"limb": limb_world,
 		"hip": hip_world,
 		"chest_height": chest_h,
-		"limb_height": limb_h,
+		"limb_height": pelvis_h,
 		"limb_capsules": limb_capsules,
 	}
 

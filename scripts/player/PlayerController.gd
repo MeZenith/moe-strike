@@ -39,7 +39,7 @@ const TP_MAX_PITCH: float = 1.13      # 约 +65°（从上往下看头顶）
 
 const BOT_AI_SCRIPT: Script = preload("res://scripts/player/BotAI.gd")
 const VRM_AVATAR_HELPER := preload("res://scripts/player/VrmAvatarController.gd")
-## 6 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿），全部归属 limb 分区，杜绝打手/大腿无伤害
+## 8 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿 / 左右小腿+脚），全部归属 limb 分区，杜绝打手/腿无伤害
 var _extra_limb_hitboxes: Array[Dictionary] = []
 
 var peer_id: int = 1
@@ -757,7 +757,7 @@ func _sync_hitboxes_to_skeleton() -> void:
 				(chest_col.shape as BoxShape3D).size.y = float(bone_pos["chest_height"])
 			if limb_col != null and limb_col.shape is BoxShape3D and bone_pos.has("limb_height"):
 				var lb := limb_col.shape as BoxShape3D
-				lb.size = Vector3(0.50, float(bone_pos["limb_height"]), 0.42)
+				lb.size = Vector3(0.42, float(bone_pos["limb_height"]), 0.34)
 			_sync_extra_limb_capsules(bone_pos.get("limb_capsules", []))
 			return
 	# 无可用骨架时安全回退默认站/蹲局部坐标
@@ -771,13 +771,13 @@ func _sync_hitboxes_to_skeleton() -> void:
 	_sync_extra_limb_capsules([])
 
 
-## 构建 6 根贴骨手臂+大腿受击胶囊（hit_zone="limb"，Layer 3），解决端枪手臂与跨步大腿漏判
+## 构建 8 根贴骨手臂+大小腿受击胶囊（hit_zone="limb"，Layer 3），解决端枪手臂与跨步大小腿漏判
 func _ensure_extra_limb_hitboxes() -> void:
 	var hb_root: Node = get_node_or_null("Hitboxes")
 	if hb_root == null:
 		return
 	if _extra_limb_hitboxes.is_empty():
-		for i in range(6):
+		for i in range(8):
 			var area := HitboxArea.new()
 			area.name = "ExtraLimbHitbox_%d" % i
 			area.collision_layer = 4

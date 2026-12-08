@@ -45,7 +45,7 @@ var _hitbox_root: Node3D = null
 var _hp_label: Label3D = null
 var _hitboxes: Array[RangeTargetHitbox] = []
 var _hitbox_by_zone: Dictionary = {}   # zone -> RangeTargetHitbox
-var _extra_limb_capsules: Array[Dictionary] = []   # 真人假人专属 6 根贴骨手臂+大腿受击胶囊
+var _extra_limb_capsules: Array[Dictionary] = []   # 真人假人专属 8 根贴骨手臂+大小腿受击胶囊
 var _body_meshes: Dictionary = {}      # zone -> MeshInstance3D
 var _base_colors: Dictionary = {}      # zone -> Color
 var _tilt_tween: Tween = null
@@ -104,7 +104,8 @@ func set_armor_enabled(enabled: bool) -> void:
 	_refresh_hp_label()
 
 
-func _process(delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	# 移动靶位姿推进与受击盒同步严格放在同一物理帧内完成，彻底消除高帧率下视觉模型与受击盒错位！
 	var move_vx: float = 0.0
 	if is_moving and not is_down and speed_multiplier > 0.01:
 		move_vx = _move_dir * base_move_speed * speed_multiplier
@@ -116,16 +117,12 @@ func _process(delta: float) -> void:
 			position.x = _origin_x - move_half_span
 			_move_dir = 1.0
 
-	# 真人假人同步驱动站立待机 / 横移步态动画
-	if is_dummy_mode and _dummy_avatar != null and is_instance_valid(_dummy_avatar) and not is_down:
-		# 假人面向 +Z（rotation.y = PI），世界 +X 方向在假人局部坐标系中对应 -X
-		var local_vel := Vector3(-move_vx, 0.0, 0.0)
-		if _dummy_avatar.has_method("update_locomotion"):
-			_dummy_avatar.update_locomotion(local_vel, true, false, false)
-
-
-func _physics_process(_delta: float) -> void:
 	if is_dummy_mode and not is_down:
+		# 真人假人同步驱动站立待机 / 横移步态动画，随后立刻把受击盒钉死到本帧真实骨骼坐标
+		if _dummy_avatar != null and is_instance_valid(_dummy_avatar):
+			var local_vel := Vector3(-move_vx, 0.0, 0.0)
+			if _dummy_avatar.has_method("update_locomotion"):
+				_dummy_avatar.update_locomotion(local_vel, true, false, false)
 		_sync_dummy_hitboxes_to_skeleton()
 
 
@@ -357,7 +354,7 @@ func _sync_dummy_hitboxes_to_skeleton() -> void:
 		hb_limb.global_position = bone_pos["limb"]
 		var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
 		if col_l != null and col_l.shape is BoxShape3D and bone_pos.has("limb_height"):
-			(col_l.shape as BoxShape3D).size = Vector3(0.50, float(bone_pos["limb_height"]), 0.42)
+			(col_l.shape as BoxShape3D).size = Vector3(0.42, float(bone_pos["limb_height"]), 0.34)
 
 	var caps: Array = bone_pos.get("limb_capsules", [])
 	for i in range(_extra_limb_capsules.size()):
@@ -372,11 +369,11 @@ func _sync_dummy_hitboxes_to_skeleton() -> void:
 			area.monitorable = false
 
 
-## 为靶场 1:1 真人假人挂载 6 根贴骨手臂+大腿受击胶囊（与实战 PlayerController 100% 同源）
+## 为靶场 1:1 真人假人挂载 8 根贴骨手臂+大小腿受击胶囊（与实战 PlayerController 100% 同源）
 func _ensure_dummy_limb_capsules() -> void:
 	if _hitbox_root == null or not _extra_limb_capsules.is_empty():
 		return
-	for i in range(6):
+	for i in range(8):
 		var hb := RangeTargetHitbox.new()
 		hb.name = "Hitbox_LimbCap_%d" % i
 		hb.setup(self, "limb")

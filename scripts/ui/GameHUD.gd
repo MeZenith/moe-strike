@@ -404,7 +404,9 @@ func _on_player_hud_state(state: Dictionary) -> void:
 				_m200_scope_mat.set_shader_parameter("max_ammo", max_m)
 			elif _awp_scope_mat != null and scope_rect.material != _awp_scope_mat:
 				scope_rect.material = _awp_scope_mat
-	crosshair_root.visible = alive and (scope_lv == 0) and not is_tp
+	# 狙击枪（AWP / M200 · 幻樱）腰射未开镜时不显示中心准星（正统 CS/CF 硬核狙击体验）
+	var is_sniper_no_hip_crosshair: bool = bool(WeaponDB.get_weapon(wid).get("has_scope", false))
+	crosshair_root.visible = alive and (scope_lv == 0) and not is_tp and not is_sniper_no_hip_crosshair
 	_update_crosshair_gap(spread)
 
 	death_banner.visible = not alive
