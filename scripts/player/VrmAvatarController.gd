@@ -1720,10 +1720,13 @@ func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool
 	var horiz_spd := Vector2(local_vel.x, local_vel.z).length()
 	var target_anim := "rifle_aim_idle"
 
-	if not is_on_floor:
-		target_anim = "rifle_jump"
-	elif is_crouching:
-		if horiz_spd > 0.3:
+	# 蹲姿优先级高于离地状态：只要按住 Ctrl 保持蹲姿（含连续静音鬼跳与跳蹲收脚滞空），
+	# 始终维持稳定的低重心屈膝深蹲姿态，绝不在起跳瞬间切去站立 rifle_jump 导致半悬弹起
+	if is_crouching:
+		if not is_on_floor:
+			# 鬼跳 / 跳蹲滞空：锁定双脚均衡收拢的低重心深蹲待机姿态，干脆利落不空中蹬腿
+			target_anim = "rifle_crouch_idle" if (_anim_player != null and _anim_player.has_animation("rifle_crouch_idle")) else "rifle_crouch_fwd"
+		elif horiz_spd > 0.3:
 			if local_vel.x < -0.4:
 				target_anim = "rifle_crouch_left"
 			elif local_vel.x > 0.4:
@@ -1732,6 +1735,8 @@ func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool
 				target_anim = "rifle_crouch_fwd"
 		else:
 			target_anim = "rifle_crouch_idle" if (_anim_player != null and _anim_player.has_animation("rifle_crouch_idle")) else "rifle_crouch_fwd"
+	elif not is_on_floor:
+		target_anim = "rifle_jump"
 	elif horiz_spd > 0.45:
 		if local_vel.z > 0.5:
 			target_anim = "rifle_walk_back"
@@ -1784,7 +1789,8 @@ func play_action(action_name: String) -> void:
 				_avatar_root.rotation_degrees.x = 0.0
 			_play_if_exists("rifle_aim_idle", true)
 		"fire":
-			if _override_timer <= 0.0:
+			# 蹲姿 / 鬼跳开火绝不切回站立 rifle_fire，防止深蹲姿态瞬间弹回半站姿
+			if _override_timer <= 0.0 and not _last_is_crouching:
 				_play_if_exists("rifle_fire", true)
 		"draw_rifle":
 			# 切换主武器时的侧身拔枪过渡动作（约 0.63s，播完后由 update_locomotion 平滑混合回待机/移动）
@@ -1810,7 +1816,9 @@ func _play_if_exists(anim_name: String, force_restart: bool = false) -> void:
 	if _current_anim == anim_name and _anim_player.is_playing() and not force_restart:
 		return
 	_current_anim = anim_name
-	_anim_player.play(anim_name, 0.12)
+	# 深蹲 / 鬼跳状态切换使用更短的 0.07s 利落混合，避免与站立或迈步之间半悬过渡
+	var blend_sec: float = 0.07 if anim_name.begins_with("rifle_crouch_") else 0.12
+	_anim_player.play(anim_name, blend_sec)
 
 
 ## 联动触发 VRM 面部表情（例如爆头敌人时露出 happy 开心笑脸，受击时触发 surprised）
@@ -2036,10 +2044,11 @@ func _cache_hitbox_bone_indices(skel: Skeleton3D) -> void:
 
 
 ## 运行时物理帧末自动贴地对齐：根据双脚骨骼最低点实时校准 _avatar_pivot.position.y，彻底消除站/蹲/走浮空与穿地
+## 注意：按住 Ctrl 鬼跳滞空期间同样保持鞋底骨骼与角色物理脚底 Y=0 对齐，确保空中深蹲稳固且落地瞬间 0 延迟精准贴地
 func align_feet_to_ground() -> void:
 	if _avatar_pivot == null:
 		return
-	if _is_showcase or _is_dead or _current_anim == "ultra_flying_kick" or not _last_on_floor:
+	if _is_showcase or _is_dead or _current_anim == "ultra_flying_kick" or (not _last_on_floor and not _last_is_crouching):
 		if absf(_avatar_pivot.position.y) > 0.001:
 			_avatar_pivot.position.y = lerpf(_avatar_pivot.position.y, 0.0, 0.35)
 		return

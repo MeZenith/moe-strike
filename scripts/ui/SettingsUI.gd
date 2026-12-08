@@ -29,6 +29,8 @@ signal closed
 @onready var res_opt: OptionButton = %ResOpt
 @onready var vsync_chk: CheckButton = %VsyncChk
 @onready var fps_opt: OptionButton = %FpsOpt
+@onready var lighting_preset_opt: OptionButton = %LightingPresetOpt
+@onready var shadow_mode_opt: OptionButton = %ShadowModeOpt
 @onready var show_fps_chk: CheckButton = %ShowFpsChk
 
 @onready var master_slider: HSlider = %MasterSlider
@@ -102,6 +104,14 @@ func _populate_dropdowns() -> void:
 	fps_opt.clear()
 	for f in SettingsManager.FPS_OPTIONS:
 		fps_opt.add_item("无限制" if f == 0 else ("%d FPS" % f))
+
+	lighting_preset_opt.clear()
+	for p in SettingsManager.LIGHTING_PRESETS:
+		lighting_preset_opt.add_item(String(p["name"]))
+
+	shadow_mode_opt.clear()
+	for s in SettingsManager.SHADOW_MODES:
+		shadow_mode_opt.add_item(String(s["name"]))
 
 	profile_team_opt.clear()
 	profile_team_opt.add_item("蓝方 · 蔚蓝小队")
@@ -191,6 +201,16 @@ func _connect_controls() -> void:
 			SettingsManager.fps_limit_idx = i
 			SettingsManager.save_settings()
 	)
+	lighting_preset_opt.item_selected.connect(func(i: int) -> void:
+		if not _loading_ui and i >= 0 and i < SettingsManager.LIGHTING_PRESETS.size():
+			SettingsManager.lighting_preset = String(SettingsManager.LIGHTING_PRESETS[i]["id"])
+			SettingsManager.save_settings()
+	)
+	shadow_mode_opt.item_selected.connect(func(i: int) -> void:
+		if not _loading_ui and i >= 0 and i < SettingsManager.SHADOW_MODES.size():
+			SettingsManager.shadow_mode = String(SettingsManager.SHADOW_MODES[i]["id"])
+			SettingsManager.save_settings()
+	)
 	show_fps_chk.toggled.connect(func(on: bool) -> void:
 		if not _loading_ui:
 			SettingsManager.show_fps = on
@@ -268,6 +288,8 @@ func refresh_from_manager() -> void:
 	res_opt.selected = SettingsManager.resolution_idx
 	vsync_chk.button_pressed = SettingsManager.vsync
 	fps_opt.selected = SettingsManager.fps_limit_idx
+	lighting_preset_opt.selected = SettingsManager.get_lighting_preset_index()
+	shadow_mode_opt.selected = SettingsManager.get_shadow_mode_index()
 	show_fps_chk.button_pressed = SettingsManager.show_fps
 
 	master_slider.value = SettingsManager.master_volume

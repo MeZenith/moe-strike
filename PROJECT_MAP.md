@@ -85,7 +85,7 @@ res://
 │   ├── main/Main.tscn                  # 入口节点（Headless 直启服务端 / 客户端显示 3D 实景主界面 + 切场 Loading 海报遮罩）
 │   ├── main/LobbyUI.tscn               # 概念图非对称大厂主界面 + 全屏 CF 端游风「个人仓库」（左 55% 分类网格 + 右 45% 3D 联动预览）
 │   ├── main/MainMenu3D.tscn            # 校园天台 3D 展示台（新海诚全景天空盒 + 手绘 rooftop_tile/wall_white + 3D 贩卖机/长椅/栏杆外樱花树 + 电影浅景深 DOF Far + 远景高反光玻璃）
-│   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping默认开启，持久到 user://settings.cfg）
+│   ├── ui/SettingsUI.tscn              # 完整设置菜单（自由准星调色盘+快捷色块/外线开关/CF三型准星/FPS+Ping/4套实时光影画风预设与实时阴影开关，持久到 user://settings.cfg）
 │   ├── world/StarviewAcademy.tscn      # 【默认主战场】原创 82m×74m《星见学园》烘焙静态可编辑场景（新海诚全景天空盒 + 14 张手绘材质 + 8 套 3D 校园道具 + 三向地下通道 + 3 块可碎玻璃 + 零幽灵空气墙）
 │   ├── world/StarviewAcademyPreview.tscn # 独立 F6 跑图预览器（含 1~7 瞬移 / 跳蹲 / G 键复原玻璃）
 │   ├── world/Dust2World.tscn           # 旧版 Dust2 测试地图场景（保留备用）
@@ -96,7 +96,7 @@ res://
     ├── autoload/
     │   ├── WeaponDB.gd                 # 武器配置表（正统 CS 护甲穿透 armor_penetration：AK 0.775 / M4 0.70 / AWP 0.98 全身秒杀 + 真实首发精度与压枪曲线）+ 奥特飞踢配置
     │   ├── SkinDB.gd                   # 通用皮肤与角色系统（每款皮肤独立配置模型/弹道色/击杀图标/击杀音效 + 自动探测 mods_local + 角色列表）
-    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/默认显示 FPS + AudioBus 混音）
+    │   ├── SettingsManager.gd          # 游戏设置持久化（user://settings.cfg，含自由准星 Color/外线开关/CF A/B/C 样式/4套实时光影画风预设与实时阴影开关/默认显示 FPS + AudioBus 混音）
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算（支持穿透最多 2 块可碎玻璃与靶场护甲穿透）、计分板、击杀播报、3秒重生调度
     ├── player/
@@ -107,13 +107,14 @@ res://
     │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并切分 AWP/AK/M4 待机/拉栓/换弹/M4消音器拆装动画）
     │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + 轻落地金属声 + 共享预热接口）
     │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、硬朗向后撞肩后坐力、CF/CS 拍匣金属声与 0.7° 向上镜头微顿挫、M4 真手拆装消音器）
-    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与双脚骨骼自动贴地对齐 Y=0、深蹲真实屈膝校准(~1.25m)与动态骨骼受击盒查询、大厅双手0mm闭环Low-Ready站姿、局内 Slim 挺拔动作/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
+    │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与双脚骨骼自动贴地对齐 Y=0、深蹲真实屈膝校准(~1.25m)与鬼跳全程深蹲锁定、动态骨骼受击盒查询、大厅双手0mm闭环Low-Ready站姿、局内 Slim 挺拔动作/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与彩旗光影 / FacadeAndPropsPolish 三材立面、MultiMesh 80扇3D真窗、倒角箱与篮球架单车 / Materials / Props / BreakableGlassPane / PreviewPlayer / 着色器）
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台含「真人假人/纸片靶」与「100AC/0AC」护甲开关）
     │   ├── RangeTarget.gd              # 靶场双形态目标（默认 1:1 原创三姐妹真人假人实时骨骼 Head/Chest/Limb 受击盒 + 传统十环纸片靶切换、100AC/0AC 护甲穿透、3D 部位与扣甲浮字）
     │   ├── RangeTargetHitbox.gd        # 靶场目标 Layer 3 受击盒代理（供 GameManager 权威射线统一命中并读取目标护甲）
+    │   ├── LightingPresetManager.gd    # 4套实时光影画风预设（新海诚/卡拉彼丘/瓦罗兰特/纯平动漫）与实时动态阴影开关统一同步器（星见学园/大厅/靶场/Dust2 零重启秒切）
     │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D+开局0.2s全特效/抛壳/碎玻璃Shader预热（防编译尖峰卡顿）
     └── ui/
         ├── LobbyUI.gd

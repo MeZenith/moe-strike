@@ -7,6 +7,9 @@ extends Node
 ## 对外主要方法：save_settings(), load_settings(), apply_video_and_audio(), reset_defaults()
 
 signal settings_changed
+signal lighting_settings_changed(preset_id: String, shadow_mode: String)
+
+const LightingPresetMgr = preload("res://scripts/world/LightingPresetManager.gd")
 
 const SETTINGS_PATH: String = "user://settings.cfg"
 const BASE_MOUSE_RAD: float = 0.0022   # 灵敏度 = 1.0 时每像素对应的弧度
@@ -40,6 +43,20 @@ const RESOLUTIONS: Array[Vector2i] = [
 
 const FPS_OPTIONS: Array[int] = [0, 60, 120, 144, 240]
 
+## 实时阴影模式：on=开启柔和动态阴影，off=关闭电竞无影（高帧防暗角藏人）
+const SHADOW_MODES: Array[Dictionary] = [
+	{"id": "on",  "name": "开启 · 柔和动态阴影"},
+	{"id": "off", "name": "关闭 · 电竞无影（高帧防藏人）"},
+]
+
+## 4 套风格鲜明的实时光影画风预设（支持局内按 Esc 秒切预览对比）
+const LIGHTING_PRESETS: Array[Dictionary] = [
+	{"id": "shinkai",    "name": "新海诚 · 夏日午后"},
+	{"id": "strinova",   "name": "卡拉彼丘 · 明亮洁净"},
+	{"id": "valorant",   "name": "瓦罗兰特 · 竞技通透"},
+	{"id": "flat_anime", "name": "纯平动漫 · 高帧电竞"},
+]
+
 # === 操作与准星 ===
 var mouse_sensitivity: float = 1.0
 var scope_sens_mult: float = 0.55
@@ -55,11 +72,13 @@ var crosshair_outline: bool = true # 默认开启 1px 深色描边，明亮地�
 var crosshair_dynamic: bool = true
 
 # === 画面与性能 ===
-var window_mode: int = 0       # 0=窗口, 1=无边框全屏, 2=独占全屏
-var resolution_idx: int = 0    # 对应 RESOLUTIONS 下标
+var window_mode: int = 0            # 0=窗口, 1=无边框全屏, 2=独占全屏
+var resolution_idx: int = 0         # 对应 RESOLUTIONS 下标
 var vsync: bool = true
-var fps_limit_idx: int = 0     # 对应 FPS_OPTIONS 下标（0=不限制）
+var fps_limit_idx: int = 0          # 对应 FPS_OPTIONS 下标（0=不限制）
 var show_fps: bool = true
+var shadow_mode: String = "on"      # "on"（开启柔和动态阴影）| "off"（关闭/电竞无影）
+var lighting_preset: String = "shinkai"  # "shinkai" | "strinova" | "valorant" | "flat_anime"
 
 # === 音频（0.0 ~ 1.0 线性比例）===
 var master_volume: float = 0.85
@@ -107,6 +126,8 @@ func load_settings() -> void:
 	vsync = bool(cfg.get_value("video", "vsync", true))
 	fps_limit_idx = clampi(int(cfg.get_value("video", "fps_limit_idx", 0)), 0, FPS_OPTIONS.size() - 1)
 	show_fps = bool(cfg.get_value("video", "show_fps", true))
+	shadow_mode = _sanitize_shadow_mode(String(cfg.get_value("video", "shadow_mode", "on")))
+	lighting_preset = _sanitize_lighting_preset(String(cfg.get_value("video", "lighting_preset", "shinkai")))
 
 	master_volume = clampf(float(cfg.get_value("audio", "master_volume", 0.85)), 0.0, 1.0)
 	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", 0.85)), 0.0, 1.0)
@@ -142,6 +163,8 @@ func save_settings() -> void:
 	cfg.set_value("video", "vsync", vsync)
 	cfg.set_value("video", "fps_limit_idx", fps_limit_idx)
 	cfg.set_value("video", "show_fps", show_fps)
+	cfg.set_value("video", "shadow_mode", shadow_mode)
+	cfg.set_value("video", "lighting_preset", lighting_preset)
 
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.set_value("audio", "sfx_volume", sfx_volume)
@@ -156,6 +179,7 @@ func save_settings() -> void:
 	cfg.save(SETTINGS_PATH)
 	apply_video_and_audio()
 	settings_changed.emit()
+	lighting_settings_changed.emit(lighting_preset, shadow_mode)
 
 
 ## 恢复出厂推荐默认值并保存
@@ -177,6 +201,8 @@ func reset_defaults() -> void:
 	vsync = true
 	fps_limit_idx = 0
 	show_fps = true
+	shadow_mode = "on"
+	lighting_preset = "shinkai"
 	master_volume = 0.85
 	sfx_volume = 0.85
 	hit_volume = 0.90
@@ -217,6 +243,51 @@ func apply_video_and_audio() -> void:
 		_:
 			if DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_WINDOWED:
 				DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+
+	# 4. 实时同步光影画风预设与动态阴影开关到当前运行的所有 3D 场景（星见学园 / 大厅 / 靶场）
+	apply_lighting_to_active_tree()
+
+
+## 立即将当前选中的光影画风预设与实时阴影模式同步到场景树中所有活跃 3D 世界
+func apply_lighting_to_active_tree() -> int:
+	if not is_inside_tree():
+		return 0
+	return LightingPresetMgr.apply_to_active_tree(get_tree(), lighting_preset, shadow_mode)
+
+
+## 对刚加载完成的指定场景（星见学园 / 大厅 / 靶场 / Dust2）应用当前光影画风与阴影模式
+func apply_lighting_to_scene(scene_root: Node) -> bool:
+	return LightingPresetMgr.apply_to_scene(scene_root, lighting_preset, shadow_mode)
+
+
+## 获取当前 shadow_mode 在 SHADOW_MODES 中的下标（供 SettingsUI 下拉框绑定）
+func get_shadow_mode_index() -> int:
+	for i in range(SHADOW_MODES.size()):
+		if String(SHADOW_MODES[i]["id"]) == shadow_mode:
+			return i
+	return 0
+
+
+## 获取当前 lighting_preset 在 LIGHTING_PRESETS 中的下标（供 SettingsUI 下拉框绑定）
+func get_lighting_preset_index() -> int:
+	for i in range(LIGHTING_PRESETS.size()):
+		if String(LIGHTING_PRESETS[i]["id"]) == lighting_preset:
+			return i
+	return 0
+
+
+func _sanitize_shadow_mode(val: String) -> String:
+	for item in SHADOW_MODES:
+		if String(item["id"]) == val:
+			return val
+	return "on"
+
+
+func _sanitize_lighting_preset(val: String) -> String:
+	for item in LIGHTING_PRESETS:
+		if String(item["id"]) == val:
+			return val
+	return "shinkai"
 
 
 ## 把某条混音总线的音量写入引擎（总线缺失时安全跳过，绝不报错）

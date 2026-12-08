@@ -15,6 +15,7 @@ const BANNER_WIND_SHADER_PATH := "res://assets/shaders/campus_banner_wind.gdshad
 const FONT_SC_PATH := "res://assets/fonts/SourceHanSansSC-Regular.otf"
 const DETAIL_NODE_NAME := "ArchitecturalPolish"
 const FacadeAndPropsPolishScript = preload("res://scripts/world/starview/StarviewFacadeAndPropsPolish.gd")
+const LightingPresetMgrScript = preload("res://scripts/world/LightingPresetManager.gd")
 
 ## 新海诚夏日学园祭彩旗调色板（高明度低脏感：晴空蓝 / 樱花粉 / 向日葵金 / 薄荷青 / 纯净白 / 暖杏橙）
 const BANNER_PALETTE: Array[Color] = [
@@ -129,79 +130,15 @@ func _make_std_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D
 
 
 # ============================================================================
-# 1. 新海诚午后斜阳电影光影精调
-#    - 暖金 35° 斜阳拉出修长建筑/栏杆光影
-#    - 钴蓝紫天空反向补光营造通透冷影
-#    - 克制 Glow + 极微空气透视，保证敌我轮廓一眼可见绝不晃眼
+# 1. 实时光影画风预设与动态阴影接入（默认新海诚夏日午后，支持局内 Esc 秒切 4 套画风与无影模式）
 # ============================================================================
 func _tune_shinkai_cinematic_lighting(scene_root: Node3D) -> void:
-	var we := scene_root.get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if we != null and we.environment != null:
-		var env: Environment = we.environment.duplicate() as Environment
-		we.environment = env
-
-		# 保持原有天空盒资源不动（兼容天空贴图修复），仅微调亮度增益与通透冷暖平衡
-		if env.sky != null and env.sky.sky_material is PanoramaSkyMaterial:
-			var pmat := (env.sky.sky_material as PanoramaSkyMaterial).duplicate() as PanoramaSkyMaterial
-			pmat.energy_multiplier = 1.08
-			var sky_dup := env.sky.duplicate() as Sky
-			sky_dup.sky_material = pmat
-			env.sky = sky_dup
-
-		# 通透钴蓝紫环境天光：暗部透亮不发黑，敌人轮廓极清晰
-		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-		env.ambient_light_color = Color(0.58, 0.72, 1.0, 1.0)
-		env.ambient_light_sky_contribution = 0.82
-		env.ambient_light_energy = 0.46
-
-		# AGX 电影级色域映射 + 轻度动漫彩度提升（绝不刺眼过曝）
-		env.tonemap_mode = Environment.TONE_MAPPER_AGX
-		env.tonemap_exposure = 1.03
-		env.tonemap_white = 4.8
-		env.adjustment_enabled = true
-		env.adjustment_brightness = 1.01
-		env.adjustment_contrast = 1.05
-		env.adjustment_saturation = 1.09
-
-		# 干净克制的 SSAO：强化窗台/檐口/墙角立体感，不弄脏地面
-		env.ssao_enabled = true
-		env.ssao_radius = 0.74
-		env.ssao_intensity = 1.24
-		env.ssao_power = 1.36
-		env.ssao_detail = 0.48
-
-		# 克制夏日柔和泛光：仅给亮云边与校门灯微晕光，绝不糊准星
-		env.glow_enabled = true
-		env.glow_intensity = 0.28
-		env.glow_bloom = 0.06
-		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-		env.glow_hdr_threshold = 1.12
-
-		# 极轻晴空空气透视 + 迎光微暖散射（近中距零遮挡）
-		env.fog_enabled = true
-		env.fog_light_color = Color(0.72, 0.86, 1.0, 1.0)
-		env.fog_sun_scatter = 0.22
-		env.fog_density = 0.00018
-		env.fog_sky_affect = 0.0
-
-	# 主太阳光：夏日午后 4 点半暖金斜阳（俯角 ~35°，斜穿中路与广场，投出绝美几何影）
-	var sun := scene_root.get_node_or_null("SunLight") as DirectionalLight3D
-	if sun != null:
-		sun.rotation_degrees = Vector3(-35.0, 38.0, 0.0)
-		sun.light_color = Color(1.0, 0.88, 0.70, 1.0)
-		sun.light_energy = 1.88
-		sun.shadow_enabled = true
-		sun.shadow_blur = 1.25
-		sun.shadow_bias = 0.035
-		sun.directional_shadow_blend_splits = true
-		sun.directional_shadow_max_distance = 120.0
-
-	# 反向天空冷蓝紫补光：让建筑阴影面呈现新海诚标志性青蓝通透感
-	var fill := scene_root.get_node_or_null("SkyFillLight") as DirectionalLight3D
-	if fill != null:
-		fill.rotation_degrees = Vector3(-28.0, -142.0, 0.0)
-		fill.light_color = Color(0.48, 0.66, 1.0, 1.0)
-		fill.light_energy = 0.42
+	var tree: SceneTree = scene_root.get_tree()
+	var sm: Node = tree.root.get_node_or_null("SettingsManager") if (tree != null and tree.root != null) else null
+	if sm != null and sm.has_method("apply_lighting_to_scene"):
+		sm.call("apply_lighting_to_scene", scene_root)
+	else:
+		LightingPresetMgrScript.apply_to_scene(scene_root, "shinkai", "on")
 
 
 # ============================================================================

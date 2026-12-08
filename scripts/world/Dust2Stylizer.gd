@@ -80,6 +80,8 @@ func _ready() -> void:
 	_build_dust2_map()
 	_build_poster_decal_spots()
 	_init_bot_waypoints()
+	if not NetworkManager.is_headless_mode() and SettingsManager != null and SettingsManager.has_method("apply_lighting_to_scene"):
+		SettingsManager.apply_lighting_to_scene(self)
 
 
 func _build_dust2_map() -> void:

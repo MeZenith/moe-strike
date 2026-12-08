@@ -67,6 +67,9 @@ func _ready() -> void:
 
 	_build_campus_rooftop()
 	_spawn_sakura_petals(32)
+	# 启动时立即同步当前设置的光影画风预设与实时阴影模式
+	if SettingsManager != null and SettingsManager.has_method("apply_lighting_to_scene"):
+		SettingsManager.apply_lighting_to_scene(self)
 
 	var init_team: int = SettingsManager.preferred_team if SettingsManager != null else 0
 	set_preview_team(init_team)

@@ -57,6 +57,8 @@ func _ready() -> void:
 		_bind_local_player(lp)
 	if not NetworkManager.is_headless_mode():
 		_build_range_ui()
+		if SettingsManager != null and SettingsManager.has_method("apply_lighting_to_scene"):
+			SettingsManager.apply_lighting_to_scene(self)
 
 
 func _bind_local_player(player: Node) -> void:
