@@ -19,43 +19,45 @@ const ANIME_OUTLINE_NODE_NAME := "AnimeEdgeOutlineQuad"
 
 ## 4 套光影画风预设完整参数表（以星见学园室外日光为 1.0 基准；针对二次元双色阶去过曝与高饱和通透调校）
 const PRESETS: Dictionary = {
-	# 1. 新海诚 · 夏日午后：温暖金色 35° 斜阳 + 通透浅蓝紫冷影 + 鲜活日漫饱和度 + 克制夏日微光
+	# 1. 新海诚 · 夏日午后（阳光治愈版）：48°高仰角暖金斜阳 + 通透浅薰衣草蓝影 + 轻空气透视 + 高阈值微泛光
 	"shinkai": {
 		"label": "新海诚 · 夏日午后",
-		"sky_energy": 1.08,
+		"sky_energy": 1.10,
 		"ambient_source": Environment.AMBIENT_SOURCE_SKY,
-		"ambient_color": Color(0.56, 0.70, 1.0, 1.0),
-		"ambient_sky_contrib": 0.74,
-		"ambient_energy": 0.44,
+		"ambient_color": Color(0.76, 0.86, 1.0, 1.0),
+		"ambient_sky_contrib": 0.80,
+		"ambient_energy": 0.56,
 		"tonemap_mode": Environment.TONE_MAPPER_AGX,
-		"tonemap_exposure": 0.97,
-		"tonemap_white": 4.6,
-		"adj_brightness": 1.00,
+		"tonemap_exposure": 1.02,
+		"tonemap_white": 5.0,
+		"adj_brightness": 1.02,
 		"adj_contrast": 1.05,
-		"adj_saturation": 1.16,
-		# 关闭半分辨率 SSAO 与低分辨率 Glow 泛光，彻底根治墙脚与地砖交界处半透明方块模糊感
+		"adj_saturation": 1.12,
+		# 关闭半分辨率 SSAO 防墙角灰块；仅开放 1~3 级高阈值微泛光，禁用 4~6 级低分辨率模糊块
 		"ssao_enabled": false,
 		"ssao_radius": 0.25,
 		"ssao_intensity": 0.0,
 		"ssao_power": 1.5,
 		"ssao_detail": 0.5,
-		"glow_enabled": false,
-		"glow_intensity": 0.0,
-		"glow_bloom": 0.0,
+		"glow_enabled": true,
+		"glow_intensity": 0.24,
+		"glow_bloom": 0.05,
 		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SCREEN,
-		"glow_hdr_threshold": 1.45,
+		"glow_hdr_threshold": 1.12,
 		"fog_enabled": true,
-		"fog_color": Color(0.74, 0.86, 1.0, 1.0),
-		"fog_sun_scatter": 0.26,
-		"fog_density": 0.00018,
-		"sun_rot": Vector3(-35.0, 38.0, 0.0),
-		"sun_color": Color(1.0, 0.84, 0.60, 1.0),
-		"sun_energy": 1.72,
-		"shadow_blur": 1.20,
-		"shadow_opacity": 0.92,
+		"fog_color": Color(0.84, 0.91, 1.0, 1.0),
+		"fog_sun_scatter": 0.30,
+		"fog_density": 0.0010,
+		"sun_rot": Vector3(-48.0, 30.0, 0.0),
+		"sun_color": Color(1.0, 0.90, 0.74, 1.0),
+		"sun_energy": 2.18,
+		"shadow_blur": 0.68,
+		"shadow_opacity": 0.86,
 		"fill_rot": Vector3(-28.0, -142.0, 0.0),
-		"fill_color": Color(0.42, 0.62, 1.0, 1.0),
-		"fill_energy": 0.42,
+		"fill_color": Color(0.58, 0.74, 1.0, 1.0),
+		# 室外战场禁用反方向补光以免冲淡明暗交界；大厅/靶场仍保留各自温和轮廓与补光
+		"fill_energy": 0.0,
+		"lobby_fill_energy": 0.42,
 	},
 	# 2. 卡拉彼丘 · 明亮洁净：干净纯白日光 + 极浅天青补光 + 零雾效 + 零漂白发脏，像二次元手办展柜
 	"strinova": {
@@ -275,14 +277,15 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 		env.ssao_power = float(cfg["ssao_power"])
 		env.ssao_detail = float(cfg["ssao_detail"])
 
-		env.glow_enabled = bool(cfg["glow_enabled"])
+		env.glow_enabled = bool(cfg["glow_enabled"]) and scene_kind != "range"
 		env.glow_intensity = float(cfg["glow_intensity"])
 		env.glow_bloom = float(cfg["glow_bloom"])
 		env.glow_blend_mode = int(cfg["glow_blend_mode"])
 		env.glow_hdr_threshold = float(cfg["glow_hdr_threshold"])
-		# 显式清空全部 Glow Mipmap（尤其禁用 5~7 级低分辨率模糊块），杜绝半透明方格泛光污染
+		# 仅在开启泛光时启用细腻的 1~3 级 Mipmap，彻底禁用 4~6 级低分辨率模糊块防方格泛光污染
 		for lv in range(7):
-			env.set_glow_level(lv, 0.0)
+			var lv_w: float = 1.0 if (env.glow_enabled and lv >= 1 and lv <= 3) else 0.0
+			env.set_glow_level(lv, lv_w)
 
 		# 雾效：大厅保留深度雾模式（仅切换开关与配色），室外战场按指数雾密度精确同步
 		var orig_fog_mode: int = int(we.get_meta("_orig_fog_mode", Environment.FOG_MODE_EXPONENTIAL))
@@ -314,12 +317,14 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 		if scene_kind == "starview":
 			main_light.directional_shadow_max_distance = 120.0
 
-	# 3. 更新冷暖反向补光（不投射阴影，负责拉开暗部通透色彩层次）
+	# 3. 更新冷暖反向补光（大厅保留轮廓/肖像补光；室外战场若配置 fill_energy<=0 则关闭以免冲平明暗交界）
 	if fill_light != null:
 		if scene_kind == "starview" or scene_kind == "dust2":
 			fill_light.rotation_degrees = cfg["fill_rot"] as Vector3
+		var target_fill_e: float = float(cfg.get("lobby_fill_energy", cfg["fill_energy"])) if (scene_kind == "lobby" or scene_kind == "range") else float(cfg["fill_energy"])
 		fill_light.light_color = cfg["fill_color"] as Color
-		fill_light.light_energy = float(cfg["fill_energy"]) * fill_mult
+		fill_light.light_energy = target_fill_e * fill_mult
+		fill_light.visible = (target_fill_e * fill_mult) > 0.005
 		fill_light.shadow_enabled = false
 
 	return true

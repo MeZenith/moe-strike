@@ -81,7 +81,7 @@ var fps_limit_idx: int = 0          # 对应 FPS_OPTIONS 下标（0=不限制）
 var show_fps: bool = true
 var shadow_mode: String = "on"      # "on"（开启柔和动态阴影）| "off"（关闭/电竞无影）
 var lighting_preset: String = "shinkai"  # "shinkai" | "strinova" | "valorant" | "flat_anime"
-var anime_outline: bool = true      # 1px 淡藏青屏幕空间二次元建筑描边（默认开启，支持局内秒切）
+var anime_outline: bool = false     # 1px 淡藏青屏幕空间二次元建筑描边（默认关闭以保持场景干净通透，支持设置页随时开启）
 
 # === 音频（0.0 ~ 1.0 线性比例）===
 var master_volume: float = 0.85
@@ -141,7 +141,7 @@ func load_settings() -> void:
 	show_fps = bool(cfg.get_value("video", "show_fps", true))
 	shadow_mode = _sanitize_shadow_mode(String(cfg.get_value("video", "shadow_mode", "on")))
 	lighting_preset = _sanitize_lighting_preset(String(cfg.get_value("video", "lighting_preset", "shinkai")))
-	anime_outline = bool(cfg.get_value("video", "anime_outline", true))
+	anime_outline = bool(cfg.get_value("video", "anime_outline", false))
 
 	master_volume = clampf(float(cfg.get_value("audio", "master_volume", 0.85)), 0.0, 1.0)
 	sfx_volume = clampf(float(cfg.get_value("audio", "sfx_volume", 0.85)), 0.0, 1.0)
@@ -232,7 +232,7 @@ func reset_defaults() -> void:
 	show_fps = true
 	shadow_mode = "on"
 	lighting_preset = "shinkai"
-	anime_outline = true
+	anime_outline = false
 	master_volume = 0.85
 	sfx_volume = 0.85
 	hit_volume = 0.90
