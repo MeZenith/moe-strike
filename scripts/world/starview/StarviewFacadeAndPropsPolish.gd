@@ -19,6 +19,12 @@ const PROP_CRATE_WOOD := "res://assets/maps/starview_academy/props/crate_wood_be
 const PROP_HOOP := "res://assets/maps/starview_academy/props/basketball_hoop.glb"
 const PROP_BIKE := "res://assets/maps/starview_academy/props/student_bike.glb"
 
+# 校园宣传海报贴图路径（用于装点中路/广场侧翼与二楼连廊大白墙视觉死角）
+const POSTER_MAIN_16X9 := "res://assets/decals/moe_strike_poster_16x9.png"
+const POSTER_LINGXUE := "res://assets/decals/lingxue_mascot_3x4.png"
+const POSTER_TAONAI := "res://assets/maps/starview_academy/posters/poster_taonai.jpg"
+const POSTER_QINGLAN := "res://assets/maps/starview_academy/posters/poster_qinglan.jpg"
+
 var _mat_white: Material = null
 var _mat_brick: Material = null
 var _mat_louvers: Material = null
@@ -177,6 +183,10 @@ func _restyle_building_facades(scene_root: Node3D, holder: Node3D) -> void:
 	_add_brick_wainscot_z(accent_grp, 35.0, -1.0, -17.2, 18.8, 0.40, 1.52)
 	# 红方出生点南墙文化砖墙裙
 	_add_brick_wainscot_x(accent_grp, 33.5, -1.0, -15.4, 16.2, 2.40, 1.50)
+	# 蓝方升旗广场侧翼大白墙死角补齐：WestWingNorth 东/南墙 + WestWingMid_North 朝北面文化砖墙裙
+	_add_brick_wainscot_z(accent_grp, -8.50, 1.0, -31.8, -24.7, 0.02, 1.50)
+	_add_brick_wainscot_x(accent_grp, -24.52, 1.0, -13.8, -8.7, 0.02, 1.50)
+	_add_brick_wainscot_x(accent_grp, -13.00, -1.0, -13.6, -6.55, 0.02, 1.50)
 
 	# --- 2) 日系竖向暖木格栅重点建筑幕墙区（带深藏青精致边框，形成疏密有致的现代名校节奏！）---
 	# [焦点 1] 中路西翼教学楼中段竖向木格栅装饰幕墙（Z = 3.2..7.6, Y = 3.55..8.15，在广场一眼吸睛！）
@@ -196,6 +206,32 @@ func _restyle_building_facades(scene_root: Node3D, holder: Node3D) -> void:
 	_add_louver_panel_z(accent_grp, 23.48, 1.0, -7.6, -3.0, 3.60, 9.20)
 	# [焦点 6] A 包点北主楼挂钟右侧木格栅区（X = 24.4..30.6, Y = 3.80..11.65）
 	_add_louver_panel_x(accent_grp, -32.0, 1.0, 24.4, 30.6, 3.80, 11.65)
+	# [焦点 7] 消除中路与二楼连廊大白墙死角（纯视觉暖木格栅装饰带 + 校园海报框，零碰撞零挡路！）
+	#          - 蓝方广场西侧翼 WestWingNorth 南墙暖木格栅竖带（Z=-24.52 朝 +Z，避开底层砖裙）
+	_add_louver_panel_x(accent_grp, -24.52, 1.0, -13.1, -9.3, 3.30, 7.60)
+	#          - 校门北侧 WestWingMid_North 朝北立面右侧暖木格栅竖带（Z=-13.0 朝 -Z）
+	_add_louver_panel_x(accent_grp, -13.00, -1.0, -9.2, -6.9, 3.40, 7.50)
+	#          - 二楼玻璃连廊北段外白墙（CorridorWallW_N: X=4.48 朝 -X，Z=-21.9..-18.3）暖木格栅装饰带
+	_add_louver_panel_z(accent_grp, 4.48, -1.0, -21.8, -18.4, 3.88, 5.76)
+	#          - 二楼玻璃连廊南段 8m 长外白墙（CorridorWallW_S: X=4.48 朝 -X，Z=-8.5..-0.8）分段暖木格栅带
+	_add_louver_panel_z(accent_grp, 4.48, -1.0, -8.3, -4.9, 3.88, 5.76)
+	_add_louver_panel_z(accent_grp, 4.48, -1.0, -4.1, -1.0, 3.88, 5.76)
+	#          - 二楼玻璃连廊内侧东墙（EastWingMidCore: X=9.82 朝 -X）两段暖木格栅装饰带（避开壁灯与海报）
+	_add_louver_panel_z(accent_grp, 9.82, -1.0, -16.8, -14.0, 3.85, 5.78)
+	_add_louver_panel_z(accent_grp, 9.82, -1.0, -5.4, -2.6, 3.85, 5.78)
+	#          - 二楼楼梯迎面背墙（EastWingStairBackWall: Z=8.42 朝 -Z）暖木格栅主背景
+	_add_louver_panel_x(accent_grp, 8.42, -1.0, 5.1, 9.1, 3.35, 7.10)
+
+	# --- 3) 精致校园铝框宣传海报（装点广场侧翼、校门北白墙与二楼连廊内墙，彻底告别毛坯大白板！）---
+	# 校门右侧面向蓝方广场的大白墙（WestWingMid_North 北立面一楼）挂 16:9 校园主视觉宣传栏
+	_add_framed_poster_x(accent_grp, -13.00, -1.0, -10.4, 2.55, 2.72, 1.54, POSTER_MAIN_16X9)
+	# 蓝方广场西侧翼 WestWingNorth 东墙一楼挂桃奈竖版学园海报
+	_add_framed_poster_z(accent_grp, -8.50, 1.0, -28.2, 2.65, 1.36, 1.82, POSTER_TAONAI)
+	# 二楼玻璃连廊内侧东墙挂青岚 & 凌雪双海报（严格居中避让 Z=-15.0/-10.5/-6.0/-2.0 走廊壁灯，零穿模！）
+	_add_framed_poster_z(accent_grp, 9.82, -1.0, -12.6, 4.78, 1.24, 1.65, POSTER_QINGLAN)
+	_add_framed_poster_z(accent_grp, 9.82, -1.0, -8.25, 4.78, 1.24, 1.65, POSTER_LINGXUE)
+	# 二楼楼梯南端迎面背墙挂 16:9 学园海报
+	_add_framed_poster_x(accent_grp, 8.42, -1.0, 7.1, 4.95, 2.56, 1.44, POSTER_MAIN_16X9)
 
 
 func _set_node_mat(n: Node, mat: Material) -> void:
@@ -254,6 +290,55 @@ func _add_panel_box(parent: Node3D, center: Vector3, sz: Vector3, mat: Material)
 	parent.add_child(mi)
 
 
+## 在 X 方向墙面（法线沿 ±Z）挂装带深藏青铝合金边框的校园海报（纯视觉无阴影）
+func _add_framed_poster_x(parent: Node3D, wall_z: float, nz: float, cx: float, cy: float, w: float, h: float, tex_path: String) -> void:
+	if not ResourceLoader.exists(tex_path):
+		return
+	var tex := load(tex_path) as Texture2D
+	if tex == null:
+		return
+	# 深藏青金属外框背板
+	_add_panel_box(parent, Vector3(cx, cy, wall_z + nz * 0.03), Vector3(w + 0.16, h + 0.16, 0.05), _std_mats["louver_trim"])
+	var quad := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(w, h)
+	quad.mesh = qm
+	quad.position = Vector3(cx, cy, wall_z + nz * 0.062)
+	quad.rotation.y = 0.0 if nz > 0.0 else PI
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.roughness = 0.72
+	mat.metallic = 0.0
+	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	quad.material_override = mat
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(quad)
+
+
+## 在 Z 方向墙面（法线沿 ±X）挂装带深藏青铝合金边框的校园海报（纯视觉无阴影）
+func _add_framed_poster_z(parent: Node3D, wall_x: float, nx: float, cz: float, cy: float, w: float, h: float, tex_path: String) -> void:
+	if not ResourceLoader.exists(tex_path):
+		return
+	var tex := load(tex_path) as Texture2D
+	if tex == null:
+		return
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.03, cy, cz), Vector3(0.05, h + 0.16, w + 0.16), _std_mats["louver_trim"])
+	var quad := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(w, h)
+	quad.mesh = qm
+	quad.position = Vector3(wall_x + nx * 0.062, cy, cz)
+	quad.rotation.y = PI * 0.5 if nx > 0.0 else -PI * 0.5
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = tex
+	mat.roughness = 0.72
+	mat.metallic = 0.0
+	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	quad.material_override = mat
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(quad)
+
+
 # ============================================================================
 # 2. MultiMeshInstance3D 合批 3D 立体凹陷真玻璃窗（全图 ~90 扇窗 = 仅 6 Draw Calls！）
 # ============================================================================
@@ -272,6 +357,9 @@ func _build_batched_3d_windows(holder: Node3D) -> void:
 	_queue_win_row_z(-6.42, 1.0, [-11.0, -7.8], 5.65, Vector2(1.0, 1.0))
 	_queue_win_row_z(-6.42, 1.0, [-4.2, -0.8], 5.55, Vector2(1.0, 1.0))
 	_queue_win_row_z(-6.42, 1.0, [10.6, 13.8, 16.6], 5.45, Vector2(0.96, 0.96))
+	#    补齐蓝方广场侧翼大白墙 3D 真窗：WestWingNorth 东墙（X=-8.5 朝 +X）+ WestWingMid_North 朝北面（Z=-13.0 朝 -Z）
+	_queue_win_row_z(-8.50, 1.0, [-29.8, -26.4], 5.55, Vector2(0.94, 0.96))
+	_queue_win_row_x(-13.00, -1.0, [-11.4], 5.55, Vector2(0.98, 0.96))
 
 	# 2) 中路东侧偏楼（朝 -X，X = 4.42）：过街楼北/南留木格栅，偏楼中段 1 组精致双窗
 	_queue_win_row_z(4.42, -1.0, [16.4], 5.45, Vector2(0.92, 0.96))

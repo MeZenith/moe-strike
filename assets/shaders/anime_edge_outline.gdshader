@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode unshaded, fog_disabled, depth_test_disabled, depth_draw_never, cull_disabled;
+render_mode unshaded, fog_disabled, depth_test_disabled, depth_draw_never, cull_disabled, shadows_disabled, ambient_light_disabled;
 
 // ============================================================================
 // 真·二次元 1px 淡藏青屏幕空间动漫描边着色器（Godot 4.7 Forward+ Reverse-Z）
@@ -122,10 +122,11 @@ void fragment() {
 
 	float edge = max(depth_edge, normal_edge);
 	float final_alpha = edge * outline_opacity * visibility;
-	if (final_alpha <= 0.01) {
+	// 无清晰边缘处严格 discard，杜绝全屏透明 Quad 对底色产生任何半透明底雾污染
+	if (final_alpha <= 0.03) {
 		discard;
 	}
 
 	ALBEDO = outline_color;
-	ALPHA = clamp(final_alpha, 0.0, 0.58);
+	ALPHA = clamp(final_alpha, 0.0, 0.55);
 }

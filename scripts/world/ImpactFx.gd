@@ -83,8 +83,10 @@ func _prewarm_fx_shaders() -> void:
 	if cam != null and is_instance_valid(cam):
 		anchor = cam.global_position - cam.global_transform.basis.z * 2.2
 
-	var temp_nodes: Array[Node] = []
-	var tiny := Vector3.ONE * 0.0006
+	var prewarm_holder := Node3D.new()
+	prewarm_holder.name = "PrewarmTempHolder"
+	add_child(prewarm_holder)
+	var tiny := Vector3.ONE * 0.0004
 
 	# 1. 预热弹孔 / 星焰 / 冰晶星芒 / 气环 / 彗星曳光 / AWP 气浪材质
 	var prewarm_pairs: Array = [
@@ -104,9 +106,8 @@ func _prewarm_fx_shaders() -> void:
 		mi.material_override = pair[1]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.scale = tiny
-		add_child(mi)
+		prewarm_holder.add_child(mi)
 		mi.global_position = anchor
-		temp_nodes.append(mi)
 
 	# 2. 预热火星与爆头冰晶碎片 GPUParticles3D 管线（缩极小触发一次 GPU 计算着色器编译）
 	var warmed_gpus: Array[GPUParticles3D] = []
@@ -115,6 +116,7 @@ func _prewarm_fx_shaders() -> void:
 	if not _ice_shard_gpu_pool.is_empty():
 		warmed_gpus.append(_ice_shard_gpu_pool[0])
 	for gp in warmed_gpus:
+		gp.visible = true
 		gp.global_position = anchor
 		gp.scale = tiny
 		gp.restart()
@@ -122,18 +124,17 @@ func _prewarm_fx_shaders() -> void:
 
 	# 等待 2 个渲染帧让 Forward+ 完成管线编译与缓存落盘
 	await get_tree().process_frame
-	if not is_inside_tree():
-		return
-	await get_tree().process_frame
-	if not is_inside_tree():
-		return
+	if is_inside_tree():
+		await get_tree().process_frame
 
-	for n in temp_nodes:
-		if is_instance_valid(n):
-			n.queue_free()
+	# 无论节点状态如何，100% 彻底回收临时预热节点并隐藏/移走已预热的 GPU 粒子，绝不在镜头前残留方块或残粒
+	if is_instance_valid(prewarm_holder):
+		prewarm_holder.queue_free()
 	for gp in warmed_gpus:
 		if is_instance_valid(gp):
 			gp.emitting = false
+			gp.visible = false
+			gp.global_position = Vector3(0.0, -500.0, 0.0)
 			gp.scale = Vector3.ONE
 
 
@@ -591,6 +592,7 @@ func _spawn_gpu_sparks(pos: Vector3, normal: Vector3, col: Color) -> void:
 	var pm := gp.process_material as ParticleProcessMaterial
 	if pm != null:
 		pm.color = col.lightened(0.18)
+	gp.visible = true
 	gp.emitting = false
 	gp.restart()
 	gp.emitting = true
@@ -611,6 +613,7 @@ func _spawn_headshot_ice_crystal_burst(pos: Vector3, normal: Vector3, _skin_col:
 	gp.global_position = pos + n * 0.03
 	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
 	gp.look_at(gp.global_position + n, up_ref)
+	gp.visible = true
 	gp.emitting = false
 	gp.restart()
 	gp.emitting = true

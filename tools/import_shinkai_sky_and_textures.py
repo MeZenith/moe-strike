@@ -11,6 +11,7 @@
 """
 
 import os
+import sys
 import shutil
 import zipfile
 from collections import deque
@@ -133,57 +134,83 @@ def build_seamless_sky_panorama(sky_path: str, out_path: str) -> None:
     #    左滚 420px 让壮观不对称的夏日积雨云群正好落入主视角天际，纯蓝无缝区留在背后高空
     pano_band = np.roll(pano_band, shift=-420, axis=1)
 
-    # 7. 合成 4096x2048 等距柱状投影全景画布
+    # 7. 合成 4096x2048 等距柱状投影全景画布（高精度 float64 计算，彻底消除天顶同心圆环断层！）
     #    y = 0..1024 为上半球天空（0 = 天顶 +90°, 1024 = 地平线 0°）
-    #    y = 1024..2048 为下半球（地平线过渡到明亮动漫晴空反光地面色，保证玻璃与 PBR 环境反射清透）
-    canvas = np.zeros((out_h, out_w, 3), dtype=np.float32)
+    #    顶部 30%（y = 0..614，对应仰角 36°~90° 整个天顶半球）改为丝滑无条带的钴蓝纯色渐变
+    #    并通过 C2 连续五次多项式无缝融入下方积雨云，最后施加 16-bit 等效 TPDF 抖动消除 8-bit 量化圆环！
+    canvas = np.zeros((out_h, out_w, 3), dtype=np.float64)
 
-    zenith_col = np.mean(pure_smooth[:28, :], axis=0)
-    zenith_deep = np.clip(zenith_col * np.array([0.62, 0.78, 1.04]), 0.0, 255.0)
-    horizon_row = np.mean(pano_band[-24:, :, :], axis=0)  # shape (4096, 3)
+    # 提取原图纯净晴空蓝天参考色，构筑清澈深邃的新海诚钴蓝天顶曲线
+    sky_upper_ref = np.mean(pure_smooth[:64, :], axis=0).astype(np.float64)
+    sky_mid_ref = np.mean(pure_smooth[220:320, :], axis=0).astype(np.float64)
+    # 极顶深钴蓝 -> 高空澄澈天蓝 -> 过渡段亮天青蓝（全程纯蓝无杂色，零极点拉伸）
+    zenith_deep = np.clip(
+        np.array([
+            min(sky_upper_ref[0] * 0.42, 46.0),
+            min(sky_upper_ref[1] * 0.72, 118.0),
+            min(max(sky_upper_ref[2] * 0.96, 198.0), 232.0),
+        ], dtype=np.float64),
+        0.0, 255.0
+    )
+    zenith_mid = np.clip(sky_upper_ref * 0.78 + sky_mid_ref * 0.22, 0.0, 255.0)
+    horizon_row = np.mean(pano_band[-24:, :, :], axis=0).astype(np.float64)
     horizon_avg = np.mean(horizon_row, axis=0)
 
-    # 放置天空带：y = 110 .. 1050（略微越过地平线 26px，确保地平线无缝衔接不露底色）
-    top_start = 110
-    canvas[top_start : top_start + band_h, :, :] = pano_band
+    # 将积雨云带略微下放至 y = 180 .. 1120，使壮观云顶仍高耸在视野上沿，同时完全避开球极压缩区
+    top_start = 180
+    cloud_end = top_start + band_h  # 1120（略越地平线 96px，自然衔接）
+    canvas[top_start:cloud_end, :, :] = pano_band.astype(np.float64)
 
-    # 填充天顶区域 y = 0 .. top_start + 170（平滑过渡消除球极旋涡）
-    zenith_blend_end = top_start + 170
+    # 顶部 30%（y = 0 .. 614）：
+    # - y = 0 .. 340：100% 纯净钴蓝无云球顶平滑渐变（360° 水平完全一致，零拉伸零圆环）
+    # - y = 340 .. 614：C2 连续 smootherstep（6t^5 - 15t^4 + 10t^3）丝滑融入下方新海诚积雨云
+    zenith_pure_end = 340
+    zenith_blend_end = int(out_h * 0.30)  # 614px = 整图顶部 30%
+    ys = np.arange(zenith_blend_end, dtype=np.float64)
+    # 整段 0..614 共享一条平滑无折角的基础钴蓝背景渐变曲线
+    t_sky = ys / float(zenith_blend_end - 1)
+    # 柔和非线性梯度：天顶极点变化极缓（cos 缓启），往下自然提亮融入晴空
+    g_curve = 0.5 - 0.5 * np.cos(np.pi * np.power(t_sky, 0.92))
+    grad_rows = zenith_deep[None, :] * (1.0 - g_curve[:, None]) + zenith_mid[None, :] * g_curve[:, None]
+
     for y in range(zenith_blend_end):
-        if y < top_start:
-            t = y / max(1, top_start)
-            col = zenith_deep * (1.0 - t) + zenith_col * t
-            canvas[y, :, :] = col
+        if y < zenith_pure_end:
+            canvas[y, :, :] = grad_rows[y]
         else:
-            t = (y - top_start) / float(zenith_blend_end - top_start)
-            w_band = 0.5 - 0.5 * np.cos(np.pi * t)
-            row_col = zenith_col * (1.0 - w_band) + canvas[y, :, :] * w_band
-            canvas[y, :, :] = row_col
+            t = (y - zenith_pure_end) / float(zenith_blend_end - zenith_pure_end)
+            # C2 连续五次多项式 smootherstep：两端一阶/二阶导数均为 0，彻底消灭任何衔接断层！
+            w_cloud = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+            canvas[y, :, :] = grad_rows[y] * (1.0 - w_cloud) + canvas[y, :, :] * w_cloud
 
-    # 填充下半球 y = top_start + band_h - 40 .. 2048
-    lower_start = top_start + band_h - 40
-    ground_mid = np.array([158.0, 186.0, 214.0], dtype=np.float32)  # 清爽学园晴空反光浅蓝灰
-    ground_nadir = np.array([112.0, 136.0, 166.0], dtype=np.float32)
+    # 填充下半球 y = cloud_end - 56 .. 2048
+    lower_start = cloud_end - 56
+    ground_mid = np.array([158.0, 186.0, 214.0], dtype=np.float64)
+    ground_nadir = np.array([112.0, 136.0, 166.0], dtype=np.float64)
     for y in range(lower_start, out_h):
-        if y < top_start + band_h:
-            t = (y - lower_start) / 40.0
-            w_mix = 0.5 - 0.5 * np.cos(np.pi * t)
-            h_tint = horizon_row * 0.65 + np.clip(horizon_avg * 1.05, 0, 255) * 0.35
+        if y < cloud_end:
+            t = (y - lower_start) / 56.0
+            w_mix = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+            h_tint = horizon_row * 0.65 + np.clip(horizon_avg * 1.05, 0.0, 255.0) * 0.35
             canvas[y, :, :] = canvas[y, :, :] * (1.0 - w_mix) + h_tint * w_mix
         else:
-            t = (y - (top_start + band_h)) / float(out_h - (top_start + band_h))
+            t = (y - cloud_end) / float(out_h - cloud_end)
             t1 = min(1.0, t * 3.0)
             w1 = 0.5 - 0.5 * np.cos(np.pi * t1)
-            h_tint = horizon_row * 0.65 + np.clip(horizon_avg * 1.05, 0, 255) * 0.35
+            h_tint = horizon_row * 0.65 + np.clip(horizon_avg * 1.05, 0.0, 255.0) * 0.35
             base = h_tint * (1.0 - w1) + ground_mid * w1
             t2 = max(0.0, (t - 0.25) / 0.75)
             canvas[y, :, :] = base * (1.0 - t2) + ground_nadir * t2
 
+    # 16-bit 等效 TPDF 三角概率密度抖动：在转 8-bit 前打散相邻色阶台阶，彻底根除 8-bit 蓝天同心色带！
+    rng = np.random.default_rng(20261208)
+    dither = (rng.random((out_h, out_w, 3)) + rng.random((out_h, out_w, 3)) - 1.0) * 0.90
+    canvas_dithered = np.clip(np.round(canvas + dither), 0.0, 255.0).astype(np.uint8)
+
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    out_img = Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), mode="RGB")
-    out_img.save(out_path, format="JPEG", quality=92, subsampling=0, optimize=True)
+    out_img = Image.fromarray(canvas_dithered, mode="RGB")
+    out_img.save(out_path, format="JPEG", quality=98, subsampling=0, optimize=True)
     kb = os.path.getsize(out_path) / 1024.0
-    print(f"[天空] 已生成无对称云 2:1 全景天空盒 -> {out_path} ({out_w}x{out_h}, {kb:.1f} KB)")
+    print(f"[天空] 已生成无圆环 16-bit 抖动 2:1 全景天空盒 -> {out_path} ({out_w}x{out_h}, {kb:.1f} KB)")
 
 
 def feather_seamless_edges(arr: np.ndarray, margin_ratio: float = 0.055, horizontal_only: bool = False) -> np.ndarray:
@@ -411,7 +438,8 @@ def process_14_textures(zip_path: str, out_dir: str) -> None:
 def main() -> None:
     sky_src, zip_src = ensure_archives()
     build_seamless_sky_panorama(sky_src, OUT_SKY_PATH)
-    process_14_textures(zip_src, OUT_SHINKAI_DIR)
+    if "--sky-only" not in sys.argv:
+        process_14_textures(zip_src, OUT_SHINKAI_DIR)
 
 
 if __name__ == "__main__":

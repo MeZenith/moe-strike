@@ -33,16 +33,17 @@ const PRESETS: Dictionary = {
 		"adj_brightness": 1.00,
 		"adj_contrast": 1.05,
 		"adj_saturation": 1.16,
-		"ssao_enabled": true,
-		"ssao_radius": 0.68,
-		"ssao_intensity": 1.02,
-		"ssao_power": 1.32,
-		"ssao_detail": 0.42,
-		"glow_enabled": true,
-		"glow_intensity": 0.26,
-		"glow_bloom": 0.06,
-		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SOFTLIGHT,
-		"glow_hdr_threshold": 1.16,
+		# 关闭半分辨率 SSAO 与低分辨率 Glow 泛光，彻底根治墙脚与地砖交界处半透明方块模糊感
+		"ssao_enabled": false,
+		"ssao_radius": 0.25,
+		"ssao_intensity": 0.0,
+		"ssao_power": 1.5,
+		"ssao_detail": 0.5,
+		"glow_enabled": false,
+		"glow_intensity": 0.0,
+		"glow_bloom": 0.0,
+		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SCREEN,
+		"glow_hdr_threshold": 1.45,
 		"fog_enabled": true,
 		"fog_color": Color(0.74, 0.86, 1.0, 1.0),
 		"fog_sun_scatter": 0.26,
@@ -70,16 +71,16 @@ const PRESETS: Dictionary = {
 		"adj_brightness": 1.01,
 		"adj_contrast": 1.03,
 		"adj_saturation": 1.12,
-		"ssao_enabled": true,
-		"ssao_radius": 0.48,
-		"ssao_intensity": 0.42,
-		"ssao_power": 1.12,
-		"ssao_detail": 0.32,
-		"glow_enabled": true,
-		"glow_intensity": 0.10,
-		"glow_bloom": 0.02,
-		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SOFTLIGHT,
-		"glow_hdr_threshold": 1.32,
+		"ssao_enabled": false,
+		"ssao_radius": 0.25,
+		"ssao_intensity": 0.0,
+		"ssao_power": 1.5,
+		"ssao_detail": 0.5,
+		"glow_enabled": false,
+		"glow_intensity": 0.0,
+		"glow_bloom": 0.0,
+		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SCREEN,
+		"glow_hdr_threshold": 1.50,
 		"fog_enabled": false,
 		"fog_color": Color(0.86, 0.95, 1.0, 1.0),
 		"fog_sun_scatter": 0.0,
@@ -107,16 +108,16 @@ const PRESETS: Dictionary = {
 		"adj_brightness": 0.99,
 		"adj_contrast": 1.08,
 		"adj_saturation": 1.06,
-		"ssao_enabled": true,
-		"ssao_radius": 0.64,
-		"ssao_intensity": 0.96,
-		"ssao_power": 1.28,
-		"ssao_detail": 0.42,
+		"ssao_enabled": false,
+		"ssao_radius": 0.25,
+		"ssao_intensity": 0.0,
+		"ssao_power": 1.5,
+		"ssao_detail": 0.5,
 		"glow_enabled": false,
 		"glow_intensity": 0.0,
 		"glow_bloom": 0.0,
-		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SOFTLIGHT,
-		"glow_hdr_threshold": 1.40,
+		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SCREEN,
+		"glow_hdr_threshold": 1.50,
 		"fog_enabled": true,
 		"fog_color": Color(0.78, 0.85, 0.92, 1.0),
 		"fog_sun_scatter": 0.0,
@@ -279,6 +280,9 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 		env.glow_bloom = float(cfg["glow_bloom"])
 		env.glow_blend_mode = int(cfg["glow_blend_mode"])
 		env.glow_hdr_threshold = float(cfg["glow_hdr_threshold"])
+		# 显式清空全部 Glow Mipmap（尤其禁用 5~7 级低分辨率模糊块），杜绝半透明方格泛光污染
+		for lv in range(7):
+			env.set_glow_level(lv, 0.0)
 
 		# 雾效：大厅保留深度雾模式（仅切换开关与配色），室外战场按指数雾密度精确同步
 		var orig_fog_mode: int = int(we.get_meta("_orig_fog_mode", Environment.FOG_MODE_EXPONENTIAL))
@@ -375,6 +379,7 @@ static func ensure_anime_outline_on_camera(cam: Camera3D, enabled: bool) -> Mesh
 				return null
 			_outline_shader_mat = ShaderMaterial.new()
 			_outline_shader_mat.shader = sh
+			_outline_shader_mat.render_priority = 10
 		quad = MeshInstance3D.new()
 		quad.name = ANIME_OUTLINE_NODE_NAME
 		quad.mesh = _outline_quad_mesh
