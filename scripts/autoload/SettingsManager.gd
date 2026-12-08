@@ -60,7 +60,7 @@ const LIGHTING_PRESETS: Array[Dictionary] = [
 # === 操作与准星 ===
 var mouse_sensitivity: float = 1.0
 var scope_sens_mult: float = 0.55
-var fov: float = 75.0
+var fov: float = 70.0   # 竞技黄金视野：16:9 下敌人尺寸与持枪透视最均衡，固定锁定 70°
 var crosshair_style: int = 1       # 0=A型十字, 1=B型CF纯净圆环, 2=C型T字顶部缺口
 var crosshair_color_idx: int = 0   # 兼容旧版预设色下标（用于旧配置平滑迁移）
 var crosshair_color: Color = Color(0.18, 1.0, 0.38, 0.98) # 自由准星颜色（支持任意调色盘与快捷色块）
@@ -115,7 +115,11 @@ func load_settings() -> void:
 
 	mouse_sensitivity = clampf(float(cfg.get_value("controls", "mouse_sensitivity", 1.0)), 0.15, 5.0)
 	scope_sens_mult = clampf(float(cfg.get_value("controls", "scope_sens_mult", 0.55)), 0.1, 1.5)
-	fov = clampf(float(cfg.get_value("controls", "fov", 75.0)), 75.0, 110.0)
+	# 固定竞技 FOV：收敛进 68~74° 窄区间；历史默认 75.0 的旧存档直接落到 70.0，更高的旧值落回 74.0
+	var saved_fov: float = float(cfg.get_value("controls", "fov", 70.0))
+	if is_equal_approx(saved_fov, 75.0):
+		saved_fov = 70.0
+	fov = clampf(saved_fov, 68.0, 74.0)
 	crosshair_style = clampi(int(cfg.get_value("controls", "crosshair_style", 1)), 0, CROSSHAIR_STYLES.size() - 1)
 	crosshair_color_idx = clampi(int(cfg.get_value("controls", "crosshair_color_idx", 0)), 0, CROSSHAIR_COLORS.size() - 1)
 	var fallback_col: Color = CROSSHAIR_COLORS[crosshair_color_idx]["color"]
@@ -195,7 +199,7 @@ func save_settings() -> void:
 func reset_defaults() -> void:
 	mouse_sensitivity = 1.0
 	scope_sens_mult = 0.55
-	fov = 75.0
+	fov = 70.0
 	crosshair_style = 1
 	crosshair_color_idx = 0
 	crosshair_color = CROSSHAIR_COLORS[0]["color"]

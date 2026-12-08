@@ -1158,6 +1158,15 @@ func _setup_mixamo_animations(skel: Skeleton3D) -> void:
 		lib.add_animation("rifle_crouch_idle", c_idle)
 		mapped_count += 1
 
+		# 蹲姿换弹合成（rifle_crouch_reload）：下半身锁定 rifle_crouch_idle 的深蹲 + 贴地 Hips，
+		# 上半身套用真实 rifle_reload 换弹节奏，彻底根治「蹲下换弹时人物突然站起来」的穿帮。
+		if retargeted_map.has("rifle_reload") and lib.has_animation("rifle_crouch_idle"):
+			var c_reload: Animation = _build_crouch_reload_anim(lib.get_animation("rifle_crouch_idle"), retargeted_map["rifle_reload"] as Animation, skel, skel_rel_path)
+			if lib.has_animation("rifle_crouch_reload"):
+				lib.remove_animation("rifle_crouch_reload")
+			lib.add_animation("rifle_crouch_reload", c_reload)
+			mapped_count += 1
+
 	if mapped_count > 0:
 		_anim_player.add_animation_library("", lib)
 		_play_if_exists("rifle_aim_idle")
@@ -1710,6 +1719,64 @@ func _build_crouch_idle_from_walk(crouch_walk: Animation, skel: Skeleton3D, _ske
 	return dst
 
 
+## 蹲姿换弹合成：以真实换弹动作的时间轴为基准（手臂节奏原样保留），
+## 把 Hips 旋转/贴地位移与双腿双脚逐帧重采样自已校准的 rifle_crouch_idle 深蹲姿态。
+## 下半身（Hips/大腿/小腿/脚）深蹲锁死 -> 换弹全程绝不站起；
+## 上半身（Spine/Chest/双肩/双臂/双手/头）沿用 rifle_reload -> 换匣动作依旧自然。
+func _build_crouch_reload_anim(crouch_idle: Animation, reload_anim: Animation, skel: Skeleton3D, skel_rel_path: NodePath) -> Animation:
+	var dst: Animation = reload_anim.duplicate(true)
+	dst.loop_mode = Animation.LOOP_NONE
+	var dst_len: float = maxf(0.1, dst.length)
+	var src_len: float = maxf(0.05, crouch_idle.length)
+
+	# 1. 按别解析出「必须沿用蹲姿」的真实骨名（Hips 旋转/位移 + 双腿双脚；Spine 及以上留给换弹动作）
+	if _find_alias_bone(skel, "hips") < 0:
+		# 骨架缺少 Hips 时放弃合成，直接返回原生换弹动作（绝不产生残缺动画）
+		return dst
+	var lower_bone_names: Dictionary = {}
+	for ak in ["hips", "leftupleg", "leftleg", "leftfoot", "lefttoebase", "rightupleg", "rightleg", "rightfoot", "righttoebase"]:
+		var bi: int = _find_alias_bone(skel, ak)
+		if bi >= 0:
+			lower_bone_names[skel.get_bone_name(bi)] = true
+
+	# 2. 采集蹲姿动画里这组骨骼的轨道（按 骨名|轨道类型 唯一索引）
+	var crouch_tracks: Array[int] = []
+	for t in range(crouch_idle.get_track_count()):
+		var ttype: int = crouch_idle.track_get_type(t)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var p: String = String(crouch_idle.track_get_path(t))
+		var ci: int = p.find(":")
+		if ci >= 0 and lower_bone_names.has(p.substr(ci + 1)):
+			crouch_tracks.append(t)
+
+	# 3. 先剔除换弹动作自带的站立下半身轨道，再逐帧写入蹲姿采样（40 帧采样足够平滑且开销极低）
+	for t in range(dst.get_track_count() - 1, -1, -1):
+		var ttype: int = dst.track_get_type(t)
+		if ttype != Animation.TYPE_ROTATION_3D and ttype != Animation.TYPE_POSITION_3D:
+			continue
+		var p: String = String(dst.track_get_path(t))
+		var ci: int = p.find(":")
+		if ci >= 0 and lower_bone_names.has(p.substr(ci + 1)):
+			dst.remove_track(t)
+
+	var samples: int = 40
+	for st in crouch_tracks:
+		var ttype: int = crouch_idle.track_get_type(st)
+		var nt: int = dst.add_track(ttype)
+		dst.track_set_path(nt, crouch_idle.track_get_path(st))
+		dst.track_set_interpolation_type(nt, Animation.INTERPOLATION_LINEAR)
+		for i in range(samples + 1):
+			var u: float = float(i) / float(samples)
+			var src_t: float = fposmod(src_len * u, src_len)
+			var dst_t: float = dst_len * u
+			if ttype == Animation.TYPE_ROTATION_3D:
+				dst.rotation_track_insert_key(nt, dst_t, crouch_idle.rotation_track_interpolate(st, src_t))
+			else:
+				dst.position_track_insert_key(nt, dst_t, crouch_idle.position_track_interpolate(st, src_t))
+	return dst
+
+
 ## 为 CC_Base_* 5 指骨骼写入稳定的握枪旋转轨道（首尾关键帧定住整段持枪动画）
 func _add_cc_finger_grip_tracks(dst: Animation, skel: Skeleton3D, skel_prefix: String, tuck_l_thumb: bool = false) -> void:
 	var end_t: float = maxf(0.05, dst.length)
@@ -1775,9 +1842,15 @@ func _match_vrm_bone(norm_key: String, bone_lookup: Dictionary) -> String:
 
 ## 由 PlayerController 每帧驱动移动状态机动画（接入 Slim Shooter Pack 挺拔待机/奔跑/横移/蹲姿）
 func update_locomotion(local_vel: Vector3, is_on_floor: bool, is_crouching: bool, is_firing: bool) -> void:
+	var was_crouching: bool = _last_is_crouching
 	_last_on_floor = is_on_floor
 	_last_is_crouching = is_crouching
-	if _is_dead or _override_timer > 0.0:
+	if _is_dead:
+		return
+	if _override_timer > 0.0:
+		# 换弹途中站↔蹲切换：按当前播放进度在站立/蹲姿换弹之间无缝互切，绝不瞬间弹起
+		if was_crouching != is_crouching and _is_reload_anim_playing():
+			_swap_reload_stance(is_crouching)
 		return
 
 	var horiz_spd := Vector2(local_vel.x, local_vel.z).length()
@@ -1862,8 +1935,11 @@ func play_action(action_name: String) -> void:
 				_current_anim = "rifle_draw_side"
 				_anim_player.play("rifle_draw_side", 0.08)
 		"reload":
-			# 优先播放 Slim Shooter Pack 真步枪换弹，缺失时回退 rifle_throw
-			if _anim_player != null and _anim_player.has_animation("rifle_reload"):
+			# 蹲姿换弹必须播放下半身深蹲的合成动作，绝不播全身站姿 rifle_reload（否则蹲着换弹会瞬间站起来）
+			if _last_is_crouching and _anim_player != null and _anim_player.has_animation("rifle_crouch_reload"):
+				_override_timer = 1.85
+				_play_if_exists("rifle_crouch_reload", true)
+			elif _anim_player != null and _anim_player.has_animation("rifle_reload"):
 				_override_timer = 1.85
 				_play_if_exists("rifle_reload", true)
 			else:
@@ -1882,6 +1958,33 @@ func _play_if_exists(anim_name: String, force_restart: bool = false) -> void:
 	# 深蹲 / 鬼跳状态切换使用更短的 0.07s 利落混合，避免与站立或迈步之间半悬过渡
 	var blend_sec: float = 0.07 if anim_name.begins_with("rifle_crouch_") else 0.12
 	_anim_player.play(anim_name, blend_sec)
+
+
+## 当前覆盖动作是否为换弹（站立 / 蹲姿两种换弹都算）
+func _is_reload_anim_playing() -> bool:
+	return _current_anim == "rifle_reload" or _current_anim == "rifle_crouch_reload"
+
+
+## 换弹途中站↔蹲无缝互切：按 current_animation_position 的进度比例对齐到目标换弹动画，绝不瞬间弹起
+func _swap_reload_stance(is_crouching: bool) -> void:
+	if _anim_player == null:
+		return
+	var target_anim: String = "rifle_crouch_reload" if is_crouching else "rifle_reload"
+	if target_anim == _current_anim or not _anim_player.has_animation(target_anim):
+		return
+	var to_anim: Animation = _anim_player.get_animation(target_anim)
+	if to_anim == null:
+		return
+	var progress: float = 0.0
+	if not _current_anim.is_empty() and _anim_player.has_animation(_current_anim):
+		var from_anim: Animation = _anim_player.get_animation(_current_anim)
+		if from_anim != null and from_anim.length > 0.001:
+			progress = clampf(_anim_player.current_animation_position / from_anim.length, 0.0, 1.0)
+	_current_anim = target_anim
+	_anim_player.play(target_anim, 0.07)
+	_anim_player.seek(progress * to_anim.length, true)
+	# 覆盖计时按目标动作剩余时长续上，换弹结束后自然回落到待机 / 移动 / 蹲姿
+	_override_timer = minf(1.85, maxf(0.05, to_anim.length * (1.0 - progress)))
 
 
 ## 联动触发 VRM 面部表情（例如爆头敌人时露出 happy 开心笑脸，受击时触发 surprised）

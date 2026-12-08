@@ -31,12 +31,14 @@ const M4_DETACH_SUP_START_FRAME: float = 100.0
 const M4_ATTACH_SUP_START_FRAME: float = 165.0
 const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
 
-## 微调含烘焙双臂 AWP 第一人称资产的屏幕上下露出比例
-@export var fp_awp_offset := Vector3(0.0, 0.04, 0.0)
-## 微调含烘焙双臂 AK-47 / M4A1-S 第一人称资产的屏幕位置偏移
-@export var fp_rifle_offset := Vector3.ZERO
+## 微调含烘焙双臂 AWP 第一人称资产的屏幕上下露出比例（整体右移 + 下压，让枪身让出中央对枪视野）
+@export var fp_awp_offset := Vector3(0.032, 0.008, -0.030)
+## 微调含烘焙双臂 AK-47 / M4A1-S 第一人称资产的屏幕位置偏移（CF 风格右下角紧凑构图：右移下压收紧）
+@export var fp_rifle_offset := Vector3(0.038, -0.032, -0.025)
 ## 微调 M200 · 幻樱 第一人称资产的屏幕位置偏移（微推远 4.5cm 让目镜、呼吸灯带与手臂构图更舒展完整）
-@export var fp_m200_offset := Vector3(-0.015, 0.012, -0.045)
+@export var fp_m200_offset := Vector3(0.025, -0.022, -0.055)
+## 基础持枪微倾角（度）：微向外侧偏转 + 微低头，消除枪管歪向准星正中的别扭感，营造 CF / CS2 手感
+@export var fp_base_rot_deg := Vector3(-1.2, -2.2, 0.8)
 
 ## 仓库原创分件枪模位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
 ##
@@ -208,11 +210,11 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 	if _is_m200_fp:
 		_base_offset = fp_m200_offset
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
-		_weapon_pivot.rotation_degrees = _recoil_rot_deg
+		_weapon_pivot.rotation_degrees = fp_base_rot_deg + _recoil_rot_deg
 	elif _is_baked_fp_anim:
 		_base_offset = fp_awp_offset if current_weapon_id == "awp" else fp_rifle_offset
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
-		_weapon_pivot.rotation_degrees = _recoil_rot_deg
+		_weapon_pivot.rotation_degrees = fp_base_rot_deg + _recoil_rot_deg
 	else:
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset + _proc_pos
 		_weapon_pivot.rotation_degrees = _recoil_rot_deg + _proc_rot_deg
