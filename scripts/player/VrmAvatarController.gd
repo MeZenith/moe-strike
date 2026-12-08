@@ -108,6 +108,9 @@ var _hit_flash_meshes: Array[MeshInstance3D] = []
 const COMBAT_RIM_SHADER_PATH: String = "res://assets/shaders/char_fresnel_rim.gdshader"
 var _rim_overlay_mat: ShaderMaterial = null
 var _rim_mode: String = "none"   # "none" | "enemy" | "ally"
+## 第三人称 / 大厅展示台手持 M200 · 幻樱 时的呼吸灯带材质缓存
+var _tp_m200_emissive_mats: Array[StandardMaterial3D] = []
+var _tp_m200_breath_t: float = 0.0
 
 ## 第三人称右手持枪挂点姿态表（基于 VRM 1.0 RightHand 骨骼在 rifle_aim_idle 下的实测局部轴）
 ## RightHand 局部坐标系：+Y ≈ 角色前方(枪口朝向)，+X ≈ 世界正上方，+Z ≈ 角色左侧
@@ -131,6 +134,12 @@ const THIRD_PERSON_WEAPON_OFFSETS: Dictionary = {
 		"rot_deg": Vector3(0.0, 0.0, -90.0),
 		"grip_offset": Vector3(-0.205, -0.105, 0.0),
 		"scale": 0.875,
+	},
+	"m200_huanying_custom": {
+		"pos": Vector3(0.0, 0.065, 0.015),
+		"rot_deg": Vector3(0.0, 0.0, -90.0),
+		"grip_offset": Vector3(-0.220, -0.090, 0.0),
+		"scale": 0.94,
 	},
 	"ak47_legacy": {
 		"pos": Vector3(-0.04, 0.15, 0.02),
@@ -174,6 +183,12 @@ const CC_BASE_WEAPON_OFFSETS: Dictionary = {
 		"rot_deg": Vector3(-14.0, -101.5, -106.5),
 		"grip_offset": Vector3(-0.205, -0.105, 0.0),
 		"scale": 0.875,
+	},
+	"m200_huanying_custom": {
+		"pos": Vector3(-0.024, 0.084, 0.012),
+		"rot_deg": Vector3(-14.0, -101.5, -106.5),
+		"grip_offset": Vector3(-0.220, -0.090, 0.0),
+		"scale": 0.94,
 	},
 	"knife_legacy": {
 		"pos": Vector3(-0.024, 0.084, 0.012),
@@ -246,6 +261,12 @@ func _ensure_pivot() -> void:
 func _process(delta: float) -> void:
 	if _override_timer > 0.0:
 		_override_timer = maxf(0.0, _override_timer - delta)
+	if not _tp_m200_emissive_mats.is_empty():
+		_tp_m200_breath_t += delta
+		var en: float = lerpf(2.4, 4.2, 0.5 + 0.5 * sin(_tp_m200_breath_t * 2.5))
+		for m in _tp_m200_emissive_mats:
+			if is_instance_valid(m):
+				m.emission_energy_multiplier = en
 	# 局内每帧末尾强制锁定根骨骼水平 XZ=0 并自动贴地对齐双脚 Y=0，杜绝漂移与浮空
 	lock_hip_xz_runtime()
 	align_feet_to_ground()
@@ -462,6 +483,7 @@ func set_showcase_weapon_offset(pos_offset: Vector3, rot_deg_offset: Vector3) ->
 ## 为第三人称角色 / 主界面美少女切换手里端着的武器（支持三玖自制痛枪与原版武器实时替换）
 func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -> void:
 	_held_weapon_id = weapon_id
+	_tp_m200_emissive_mats.clear()
 	if _weapon_mount == null or not is_instance_valid(_weapon_mount):
 		return
 	if _held_weapon_node != null and is_instance_valid(_held_weapon_node):
@@ -490,8 +512,12 @@ func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -
 			is_custom = true
 		else:
 			model_path = String(w.get("w_model", ""))
+			if model_path.begins_with(ORIGINAL_THIRD_PERSON_ROOT):
+				is_custom = true
 			if model_path.is_empty() or not WeaponDB.model_file_exists(model_path):
 				model_path = String(w.get("p_model", ""))
+				if model_path.begins_with(ORIGINAL_THIRD_PERSON_ROOT):
+					is_custom = true
 			if model_path.is_empty() or not WeaponDB.model_file_exists(model_path):
 				model_path = WeaponDB.resolve_viewmodel_path(weapon_id)
 				is_custom = WeaponDB.has_custom_viewmodel(weapon_id)
@@ -500,7 +526,17 @@ func equip_third_person_weapon(weapon_id: String, use_local_skin: bool = true) -
 	if scene == null:
 		return
 
-	var inst: Node3D = scene.instantiate()
+	var raw_inst: Node3D = scene.instantiate()
+	var inst: Node3D = raw_inst
+	# M200_Huanying_Godot4.glb 导出枪口朝 +Z，包一层 -90° Y 旋转使其与全仓库枪模统一为枪口朝 -X
+	if weapon_id == "m200_huanying":
+		var axis_fix := Node3D.new()
+		axis_fix.name = "M200AxisAlign"
+		raw_inst.rotation_degrees = Vector3(0.0, -90.0, 0.0)
+		axis_fix.add_child(raw_inst)
+		inst = axis_fix
+		_collect_tp_m200_emissives(raw_inst)
+
 	var wrapper := Node3D.new()
 	wrapper.name = "HeldWeapon_" + weapon_id
 	wrapper.add_child(inst)
@@ -577,7 +613,32 @@ const SHOWCASE_WEAPON_GRIP_POINTS: Dictionary = {
 		"guard": Vector3(-0.200, 0.112, 0.0),
 		"scale": 0.875,
 	},
+	"m200_huanying": {
+		"grip": Vector3(0.220, 0.090, 0.0),
+		"guard": Vector3(-0.180, 0.115, 0.0),
+		"scale": 0.94,
+	},
 }
+
+
+## 采集第三人称 / 大厅展示台 M200 · 幻樱 的自发光灯带材质并独立化，实现持续呼吸脉动
+func _collect_tp_m200_emissives(root: Node3D) -> void:
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var mat := mi.get_active_material(s)
+			if mat is StandardMaterial3D:
+				var sm := mat as StandardMaterial3D
+				if sm.emission_enabled or sm.emission_texture != null or "m200" in sm.resource_name.to_lower():
+					var uniq := sm.duplicate() as StandardMaterial3D
+					uniq.emission_enabled = true
+					if uniq.emission.r + uniq.emission.g + uniq.emission.b < 0.15:
+						uniq.emission = Color(1.0, 0.54, 0.82, 1.0)
+					uniq.emission_energy_multiplier = 2.0
+					mi.set_surface_override_material(s, uniq)
+					_tp_m200_emissive_mats.append(uniq)
 
 
 ## 3D 主界面专属：构建「挺拔轻松斜端低持枪（Low-Ready / 胸前斜持）」循环站姿动画

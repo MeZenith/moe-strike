@@ -267,7 +267,7 @@ func _execute_authoritative_fire(shooter_id: int, origin: Vector3, direction: Ve
 			var r_hs: bool = (r_zone == "head")
 			var r_fx: String = "head" if r_hs else "body"
 			client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, r_fx)
-			client_on_damage_feedback.rpc(shooter_id, -999, int(r_dmg["hp_dmg"]), r_hs, origin)
+			client_on_damage_feedback.rpc(shooter_id, -999, int(r_dmg["hp_dmg"]), r_hs, origin, hit_pos, r_zone, weapon_id)
 			if collider.has_method("apply_range_hit"):
 				collider.apply_range_hit(int(r_dmg["hp_dmg"]), r_zone, hit_pos, weapon_id, shooter_id, int(r_dmg["armor_dmg"]))
 			return
@@ -285,7 +285,7 @@ func _execute_authoritative_fire(shooter_id: int, origin: Vector3, direction: Ve
 					var is_headshot: bool = (hit_zone == "head")
 					var fx_tag: String = "head" if is_headshot else "body"
 					client_on_shot_fx.rpc(shooter_id, weapon_id, origin, hit_pos, hit_normal, fx_tag)
-					_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), weapon_id, WeaponDB.get_weapon_label(weapon_id), is_headshot, origin)
+					_apply_authoritative_damage(shooter_id, victim_id, int(dmg_result["hp_dmg"]), int(dmg_result["armor_dmg"]), weapon_id, WeaponDB.get_weapon_label(weapon_id), is_headshot, origin, hit_pos, hit_zone)
 					return
 
 		# 命中可打碎地图玻璃（如星见学园二楼天蓝玻璃）：权威击碎并穿透继续命中后方目标！
@@ -343,6 +343,11 @@ func _compute_weapon_damage(weapon: Dictionary, hit_zone: String, is_alt: bool, 
 			armor_dmg = float(victim_armor)
 			hp_dmg = base_dmg - armor_dmg * 2.0
 		hp_dmg = maxf(1.0, hp_dmg)
+
+	# M200 · 幻樱 专属精准血量结算：直接按部位给 280 / 110 / 65 扣血，不附带额外护甲减伤干扰
+	if String(weapon.get("id", "")) == "m200_huanying":
+		var m200_hp: int = 280 if hit_zone == "head" else (65 if hit_zone == "limb" else 110)
+		return {"hp_dmg": m200_hp, "armor_dmg": 0}
 
 	# AWP 硬性兜底：无论打头/躯干/四肢、无论是否有甲，伤害均 > 115 一律一枪秒杀
 	if String(weapon.get("id", "")) == "awp":
@@ -443,7 +448,18 @@ func server_request_flying_kick(origin: Vector3, direction: Vector3) -> void:
 
 
 ## 权威扣血、击杀与定时重生统一入口（仅服务端调用）
-func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, armor_dmg: int, weapon_id: String, weapon_label: String, is_headshot: bool, from_pos: Vector3) -> void:
+func _apply_authoritative_damage(
+	attacker_id: int,
+	victim_id: int,
+	hp_dmg: int,
+	armor_dmg: int,
+	weapon_id: String,
+	weapon_label: String,
+	is_headshot: bool,
+	from_pos: Vector3,
+	hit_pos: Vector3 = Vector3.ZERO,
+	hit_zone: String = "chest"
+) -> void:
 	if not NetworkManager.players.has(victim_id) or not NetworkManager.players.has(attacker_id):
 		return
 	var victim: Dictionary = NetworkManager.players[victim_id]
@@ -454,7 +470,8 @@ func _apply_authoritative_damage(attacker_id: int, victim_id: int, hp_dmg: int, 
 	victim["hp"] = maxi(0, int(victim.get("hp", 100)) - hp_dmg)
 	victim["armor"] = maxi(0, int(victim.get("armor", 0)) - armor_dmg)
 
-	client_on_damage_feedback.rpc(attacker_id, victim_id, hp_dmg, is_headshot, from_pos)
+	var zone_tag: String = "head" if is_headshot else hit_zone
+	client_on_damage_feedback.rpc(attacker_id, victim_id, hp_dmg, is_headshot, from_pos, hit_pos, zone_tag, weapon_id)
 
 	# 若受击方是 BOT 且尚未倒下，立刻通知其 BotAI 警觉并回头反击
 	if NetworkManager.is_bot_id(victim_id) and int(victim["hp"]) > 0 and player_nodes.has(victim_id):
@@ -539,13 +556,25 @@ func client_on_shatter_glass(pane_rel_path: String, hit_pos: Vector3, hit_dir: V
 
 
 @rpc("authority", "call_local", "reliable")
-func client_on_damage_feedback(attacker_id: int, victim_id: int, damage: int, is_headshot: bool, from_pos: Vector3) -> void:
+func client_on_damage_feedback(
+	attacker_id: int,
+	victim_id: int,
+	damage: int,
+	is_headshot: bool,
+	from_pos: Vector3,
+	hit_pos: Vector3 = Vector3.ZERO,
+	hit_zone: String = "chest",
+	weapon_id: String = ""
+) -> void:
 	damage_feedback_received.emit({
 		"attacker_id": attacker_id,
 		"victim_id": victim_id,
 		"damage": damage,
 		"is_headshot": is_headshot,
 		"from_pos": from_pos,
+		"hit_pos": hit_pos,
+		"hit_zone": hit_zone,
+		"weapon_id": weapon_id,
 	})
 
 

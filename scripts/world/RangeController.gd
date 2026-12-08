@@ -31,6 +31,8 @@ var _last_hit_summary: String = "向靶位开火开始练枪"
 # 实景武器桌交互槽位（存放 4 把展示枪的坐标、武器 ID、皮肤 ID 与发光底槽引用）
 var _weapon_slots: Array[Dictionary] = []
 var _hovered_slot: Dictionary = {}
+var _m200_table_mats: Array[StandardMaterial3D] = []
+var _m200_table_breath_t: float = 0.0
 var _bound_player: Node = null
 
 # UI 节点（运行期构建，左上角紧凑深午夜蓝微条 + 武器桌近身提示胶囊 + B 键快捷控台）
@@ -74,10 +76,16 @@ func _on_local_weapon_fired(_weapon_id: String) -> void:
 	_refresh_stats_ui()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if NetworkManager.is_headless_mode() or _weapon_slots.is_empty():
 		return
 	_update_weapon_table_proximity()
+	if not _m200_table_mats.is_empty():
+		_m200_table_breath_t += delta
+		var en: float = lerpf(2.4, 4.2, 0.5 + 0.5 * sin(_m200_table_breath_t * 2.5))
+		for m in _m200_table_mats:
+			if is_instance_valid(m):
+				m.emission_energy_multiplier = en
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -207,15 +215,15 @@ func _generate_tactical_floor_texture() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
-## 在射击位右前方构建「实景战术武器桌」，摆放 4 把可交互 3D 武器（靠近按 E 一键换枪）
+## 在射击位右前方构建「实景战术武器桌」，摆放 5 把可交互 3D 武器（含 M200 · 幻樱，靠近按 E 一键换枪）
 func _build_weapon_table() -> void:
 	var table_root := Node3D.new()
 	table_root.name = "TacticalWeaponTable"
-	table_root.position = Vector3(3.35, 0.0, 0.50)
+	table_root.position = Vector3(3.55, 0.0, 0.42)
 	table_root.rotation_degrees = Vector3(0.0, -24.0, 0.0)
 	arena_root.add_child(table_root)
 
-	# 1. 桌子碰撞主体 + 深午夜蓝战术桌面（宽 3.45m，高 0.86m，深 0.90m，保证 4 把枪间距充裕绝不打架）
+	# 1. 桌子碰撞主体 + 深午夜蓝战术桌面（宽 4.28m，高 0.86m，深 0.90m，保证 5 把枪间距充裕绝不打架）
 	var body := StaticBody3D.new()
 	body.collision_layer = 1
 	body.collision_mask = 0
@@ -223,30 +231,30 @@ func _build_weapon_table() -> void:
 	table_root.add_child(body)
 	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
-	sh.size = Vector3(3.48, 0.86, 0.90)
+	sh.size = Vector3(4.28, 0.86, 0.90)
 	cs.shape = sh
 	body.add_child(cs)
 
 	# 桌腿与侧裙
-	_add_local_box(table_root, Vector3(0.0, 0.40, 0.0), Vector3(3.30, 0.78, 0.76), Color(0.14, 0.20, 0.30, 1.0), 0.60, false)
+	_add_local_box(table_root, Vector3(0.0, 0.40, 0.0), Vector3(4.08, 0.78, 0.76), Color(0.14, 0.20, 0.30, 1.0), 0.60, false)
 	# 防滑炭蓝台面
-	_add_local_box(table_root, Vector3(0.0, 0.84, 0.0), Vector3(3.50, 0.08, 0.92), Color(0.22, 0.28, 0.38, 1.0), 0.72, false)
+	_add_local_box(table_root, Vector3(0.0, 0.84, 0.0), Vector3(4.30, 0.08, 0.92), Color(0.22, 0.28, 0.38, 1.0), 0.72, false)
 	# 桌面边缘天蓝 / 樱粉发光饰条
-	_add_local_box(table_root, Vector3(0.0, 0.885, 0.46), Vector3(3.50, 0.025, 0.03), Color(0.24, 0.82, 1.0, 1.0), 0.2, true)
-	_add_local_box(table_root, Vector3(0.0, 0.885, -0.46), Vector3(3.50, 0.025, 0.03), Color(1.0, 0.45, 0.78, 1.0), 0.2, true)
+	_add_local_box(table_root, Vector3(0.0, 0.885, 0.46), Vector3(4.30, 0.025, 0.03), Color(0.24, 0.82, 1.0, 1.0), 0.2, true)
+	_add_local_box(table_root, Vector3(0.0, 0.885, -0.46), Vector3(4.30, 0.025, 0.03), Color(1.0, 0.45, 0.78, 1.0), 0.2, true)
 
-	# 桌面专属柔和补光灯，真实照亮 4 把展示枪的金属高光与贴图层次
+	# 桌面专属柔和补光灯，真实照亮 5 把展示枪的金属高光与贴图层次
 	var table_light := OmniLight3D.new()
 	table_light.position = Vector3(0.0, 2.05, 0.55)
 	table_light.light_color = Color(0.96, 0.98, 1.0, 1.0)
-	table_light.light_energy = 1.65
-	table_light.omni_range = 5.2
+	table_light.light_energy = 1.75
+	table_light.omni_range = 6.2
 	table_light.shadow_enabled = false
 	table_root.add_child(table_light)
 
 	# 精致紧凑的桌背小铭牌（微左收，确保在 16:9 右侧视野完整显示不裁切）
 	var header := Label3D.new()
-	header.text = "实景武器台 · 靠近按 [E] 换枪"
+	header.text = "实景武器台 · 靠近按 [E] 换枪 · 数字键 1~5 切枪"
 	header.position = Vector3(-0.32, 1.15, -0.42)
 	header.pixel_size = 0.0025
 	header.font_size = 34
@@ -255,28 +263,31 @@ func _build_weapon_table() -> void:
 	header.outline_modulate = Color(0.04, 0.08, 0.16, 0.95)
 	table_root.add_child(header)
 
-	# 2. 摆放 4 把实景 3D 武器（统一像战术展架一样水平端正立在各自垫板正中，配有精致枪托小支架）
-	# 注：AK / M4 / AWP 全部换成仓库原创分件枪模（assets/weapons/original/），
-	#     原创模型本身就是正放的水平枪身，所以统一 rot_deg = Vector3.ZERO、tilt_z = 0.0 即可 100% 贴合双展脚！
+	# 2. 摆放 5 把实景 3D 武器（统一水平端正立在各自垫板正中，M200 旋转 -90° 与其余枪口方向完全一致！）
 	var table_items := [
 		{
 			"name": "AK-47", "weapon_id": "ak47", "skin_id": "ak47_default",
-			"x": -1.24, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.64, "custom": true, "procedural_knife": false,
+			"x": -1.62, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.64, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "M4A1-S", "weapon_id": "m4a1", "skin_id": "m4a1_default",
-			"x": -0.41, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.68, "custom": true, "procedural_knife": false,
+			"x": -0.81, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.68, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "AWP", "weapon_id": "awp", "skin_id": "awp_default",
-			"x": 0.42, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.82, "custom": true, "procedural_knife": false,
+			"x": 0.00, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.76, "custom": true, "procedural_knife": false,
+		},
+		{
+			"name": "M200 · 幻樱", "weapon_id": "m200_huanying", "skin_id": "m200_huanying_default",
+			"x": 0.81, "rot_deg": Vector3(0.0, -90.0, 0.0), "tilt_z": 0.0, "target_len": 0.78, "custom": true, "procedural_knife": false,
 		},
 		{
 			"name": "战术匕首", "weapon_id": "knife", "skin_id": "knife_default",
-			"x": 1.24, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.42, "custom": false, "procedural_knife": true,
+			"x": 1.62, "rot_deg": Vector3.ZERO, "tilt_z": 0.0, "target_len": 0.42, "custom": false, "procedural_knife": true,
 		},
 	]
 	_weapon_slots.clear()
+	_m200_table_mats.clear()
 
 	for item in table_items:
 		var slot_node := Node3D.new()
@@ -340,6 +351,24 @@ func _build_weapon_table() -> void:
 
 				if not bool(item["custom"]):
 					_brighten_display_weapon(inst)
+				# 为靶场展示台上的 M200 · 幻樱 激活樱粉呼吸灯带实时脉动
+				if wid == "m200_huanying":
+					for mi_node in inst.find_children("*", "MeshInstance3D", true, false):
+						var mi := mi_node as MeshInstance3D
+						if mi == null or mi.mesh == null:
+							continue
+						for s in range(mi.mesh.get_surface_count()):
+							var mat := mi.get_active_material(s)
+							if mat is StandardMaterial3D:
+								var sm := mat as StandardMaterial3D
+								if sm.emission_enabled or sm.emission_texture != null or "m200" in sm.resource_name.to_lower():
+									var uniq := sm.duplicate() as StandardMaterial3D
+									uniq.emission_enabled = true
+									if uniq.emission.r + uniq.emission.g + uniq.emission.b < 0.15:
+										uniq.emission = Color(1.0, 0.54, 0.82, 1.0)
+									uniq.emission_energy_multiplier = 2.2
+									mi.set_surface_override_material(s, uniq)
+									_m200_table_mats.append(uniq)
 
 		# 卡槽前侧紧凑小名牌（严格适配 0.72m 垫板宽度）
 		var tag := Label3D.new()
@@ -856,6 +885,7 @@ func _build_range_ui() -> void:
 	vbox.add_child(weapon_grid)
 
 	var presets := [
+		["M200 · 幻樱 (5键)", "m200_huanying", "m200_huanying_default", Color(0.96, 0.40, 0.72)],
 		["三玖 AK-47 (痛枪)", "ak47", "ak47_miku", Color(0.94, 0.34, 0.66)],
 		["AK-47 原创", "ak47", "ak47_default", Color(0.10, 0.56, 0.84)],
 		["M4A1 消音", "m4a1", "m4a1_default", Color(0.10, 0.56, 0.84)],

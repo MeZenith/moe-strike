@@ -581,6 +581,8 @@ func _skin_source_tag(skin: Dictionary) -> String:
 	# 本地二创 Mod 枪模（仅本机可见可切换）
 	if SkinDB != null and mpath.begins_with(SkinDB.LOCAL_MOD_ROOT):
 		return "本地 MOD"
+	if String(skin.get("weapon_id", "")) == "m200_huanying":
+		return "英雄级快狙"
 	# 其余（主线原创枪模 / CS1.6 回退素材）都算制式装备
 	return "制式装备"
 
@@ -692,7 +694,7 @@ func _make_weapon_card(skin: Dictionary) -> PanelContainer:
 	var src_lbl := Label.new()
 	src_lbl.text = "[%s]" % src_tag
 	src_lbl.add_theme_font_size_override("font_size", 10)
-	src_lbl.add_theme_color_override("font_color", SAKURA_PINK if src_tag == "本地 MOD" else Color(0.24, 0.52, 0.80, 1.0))
+	src_lbl.add_theme_color_override("font_color", SAKURA_PINK if (src_tag == "本地 MOD" or src_tag == "英雄级快狙") else Color(0.24, 0.52, 0.80, 1.0))
 	src_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	tag_row.add_child(src_lbl)
 

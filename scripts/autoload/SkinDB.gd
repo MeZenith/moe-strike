@@ -30,6 +30,7 @@ signal character_changed(character_id: String)
 
 const DEFAULT_TRACER_COLOR := Color(1.0, 0.94, 0.76, 0.92)   # 默认暖金淡白曳光
 const ORIGINAL_ICON_ROOT := "res://assets/ui/kill_icons/original/"
+const M200_ICON_ROOT := "res://assets/ui/kill_icons/m200_huanying/"
 const WEAPON_ICON_ROOT := "res://assets/ui/weapon_icons/"
 const V4_SFX_ROOT := "res://assets/audio/kill_sfx/v4/"
 
@@ -50,6 +51,20 @@ const ORIGINAL_KILL_ICONS: Dictionary = {
 	"hs_3": ORIGINAL_ICON_ROOT + "headshot_3.png",
 	"hs_4": ORIGINAL_ICON_ROOT + "headshot_4.png",
 	"hs_5": ORIGINAL_ICON_ROOT + "headshot_5.png",
+}
+
+## M200 · 幻樱 专属 512×512 透明击杀图标（1~4 连杀各一张，5 连杀与任意爆头直接触发爆头特写图标）
+const M200_KILL_ICONS: Dictionary = {
+	"kill_1": M200_ICON_ROOT + "kill_icon_1.png",
+	"kill_2": M200_ICON_ROOT + "kill_icon_2.png",
+	"kill_3": M200_ICON_ROOT + "kill_icon_3.png",
+	"kill_4": M200_ICON_ROOT + "kill_icon_4.png",
+	"kill_5": M200_ICON_ROOT + "kill_icon_5_headshot.png",
+	"hs_1": M200_ICON_ROOT + "kill_icon_5_headshot.png",
+	"hs_2": M200_ICON_ROOT + "kill_icon_5_headshot.png",
+	"hs_3": M200_ICON_ROOT + "kill_icon_5_headshot.png",
+	"hs_4": M200_ICON_ROOT + "kill_icon_5_headshot.png",
+	"hs_5": M200_ICON_ROOT + "kill_icon_5_headshot.png",
 }
 
 ## V4 全 CC0 48kHz 破冰击杀/爆头递进音效
@@ -136,6 +151,7 @@ var equipped_skins: Dictionary = {
 	"m4a1": "m4a1_default",
 	"awp": "awp_default",
 	"knife": "knife_default",
+	"m200_huanying": "m200_huanying_default",
 }
 
 ## 图标贴图与击杀音效缓存，避免连续击杀时反复读磁盘
@@ -220,6 +236,22 @@ func _build_base_skins() -> Dictionary:
 			"is_custom": true,
 			"tracer_color": Color(0.84, 0.94, 1.0, 0.98),
 			"kill_icons": ORIGINAL_KILL_ICONS,
+			"kill_sounds": V4_KILL_SOUNDS,
+			"hs_sounds": V4_HS_SOUNDS,
+		},
+
+		# ================= M200 · 幻樱（轻量化英雄级快狙）=================
+		"m200_huanying_default": {
+			"skin_id": "m200_huanying_default",
+			"weapon_id": "m200_huanying",
+			"category": "sniper",
+			"display_name": "M200 · 幻樱",
+			"description": "轻量化英雄级快狙：幻神级瞬切开镜、立体呼吸灯带、水晶狙击镜与粉青彗星弹道（局内按 5 切换）。",
+			"model_path": ORIGINAL_WEAPON_ROOT + "m200_huanying/M200_Huanying_Godot4.glb",
+			"icon_path": WEAPON_ICON_ROOT + "m200_huanying.png",
+			"is_custom": true,
+			"tracer_color": Color(1.0, 0.52, 0.82, 0.98),
+			"kill_icons": M200_KILL_ICONS,
 			"kill_sounds": V4_KILL_SOUNDS,
 			"hs_sounds": V4_HS_SOUNDS,
 		},

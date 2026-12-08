@@ -443,7 +443,9 @@ func apply_hit(damage: int, zone: String, hit_pos: Vector3, weapon_id: String, a
 			_dummy_avatar.call("trigger_hit_flash", is_hs)
 	else:
 		_flash_zone(zone)
-	_spawn_floating_damage_text(hit_pos, damage, zone, is_hs, armor_dmg)
+	# M200 · 幻樱 统一走 ImpactFx/FloatingDamageFx 专属 65 / 110 / 280! 飙数字，避免叠两层浮字
+	if weapon_id != "m200_huanying":
+		_spawn_floating_damage_text(hit_pos, damage, zone, is_hs, armor_dmg)
 
 	var hit_info := {
 		"target_label": "%dm %s" % [int(distance_m), character_cn] if is_dummy_mode else target_label,

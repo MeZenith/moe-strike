@@ -13,9 +13,12 @@ extends Node3D
 
 signal camera_punch_requested(pitch_deg: float, roll_deg: float)
 signal bolt_cycle_finished()
+signal mag_refill_requested()
+signal reload_finished()
 
 const FpBakedAnimHelper := preload("res://scripts/player/FpBakedAnimHelper.gd")
 const FpShellCasingFx := preload("res://scripts/player/FpShellCasingFx.gd")
+const M200FpDriver := preload("res://scripts/player/M200FpDriver.gd")
 
 const LEGACY_WEAPON_SCALE: float = 0.85
 const FP_ANIM_DIR: String = "res://assets/weapons/fp_anims/"
@@ -32,6 +35,8 @@ const AWP_EJECT_PORT_CAM_OFFSET := Vector3(0.27, -0.12, -0.47)
 @export var fp_awp_offset := Vector3(0.0, 0.04, 0.0)
 ## 微调含烘焙双臂 AK-47 / M4A1-S 第一人称资产的屏幕位置偏移
 @export var fp_rifle_offset := Vector3.ZERO
+## 微调 M200 · 幻樱 第一人称资产的屏幕位置偏移（微推远 4.5cm 让目镜、呼吸灯带与手臂构图更舒展完整）
+@export var fp_m200_offset := Vector3(-0.015, 0.012, -0.045)
 
 ## 仓库原创分件枪模位姿表（pos 为挂点偏移，rot_y 为朝向校正度，scale 为缩放，muzzle 为本地枪口坐标）
 ##
@@ -86,6 +91,8 @@ var _foley_cursor: int = 0
 var _is_baked_fp_anim: bool = false
 var _active_baked_clip: String = ""
 var _triggered_cues: Dictionary = {}
+var _m200_driver: M200FpDriver = null
+var _is_m200_fp: bool = false
 
 # 自制高精度痛枪专用状态与弹匣节点引用
 var _is_custom_model: bool = false
@@ -169,7 +176,9 @@ func _process(delta: float) -> void:
 	_recoil_rot_deg = _recoil_rot_deg.lerp(Vector3.ZERO, minf(1.0, delta * rot_speed))
 
 	# 实时轮询烘焙动画帧号，精确对齐声效、黄铜抛壳与镜头微顿挫
-	if _is_baked_fp_anim and _anim_player != null and _anim_player.is_playing() and not _active_baked_clip.is_empty():
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		_m200_driver.step(delta, _get_owner_player_velocity())
+	elif _is_baked_fp_anim and _anim_player != null and _anim_player.is_playing() and not _active_baked_clip.is_empty():
 		if String(_anim_player.current_animation) == _active_baked_clip:
 			_step_baked_frame_cues(_get_current_baked_frame())
 
@@ -191,7 +200,11 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 		if _bob_pos.length_squared() < 1e-8:
 			_bob_pos = Vector3.ZERO
 
-	if _is_baked_fp_anim:
+	if _is_m200_fp:
+		_base_offset = fp_m200_offset
+		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
+		_weapon_pivot.rotation_degrees = _recoil_rot_deg
+	elif _is_baked_fp_anim:
 		_base_offset = fp_awp_offset if current_weapon_id == "awp" else fp_rifle_offset
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
 		_weapon_pivot.rotation_degrees = _recoil_rot_deg
@@ -204,6 +217,10 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 func get_muzzle_world_position() -> Vector3:
 	if not is_inside_tree():
 		return Vector3.ZERO
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		var m200_pos: Vector3 = _m200_driver.get_muzzle_world_position()
+		if m200_pos != Vector3.ZERO:
+			return m200_pos
 	return to_global(_muzzle_local_pos + _recoil_offset * 0.5)
 
 
@@ -215,10 +232,14 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	is_silenced = silenced
 	_is_inspecting = false
 	_is_baked_fp_anim = false
+	_is_m200_fp = false
 	_active_baked_clip = ""
 	_triggered_cues.clear()
 	_magazine_node = null
 	_suppressor_node = null
+
+	if _m200_driver != null:
+		_m200_driver.unmount()
 
 	if _weapon_instance != null and is_instance_valid(_weapon_instance):
 		_weapon_instance.queue_free()
@@ -228,6 +249,20 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
 	if w.is_empty():
 		return
+
+	# M200 · 幻樱：独立 6 动作驱动器（动画共享 + 凌雪/桃奈/青岚各自独立手臂 + 呼吸灯流光脉冲）
+	if weapon_id == "m200_huanying":
+		_ensure_m200_driver()
+		var char_id: String = SkinDB.get_equipped_character_id() if SkinDB != null else "lingxue"
+		if _m200_driver.mount(_weapon_pivot, char_id):
+			_is_m200_fp = true
+			_is_custom_model = true
+			_is_procedural = false
+			_base_offset = fp_m200_offset
+			_weapon_pivot.position = _base_offset
+			_weapon_pivot.rotation_degrees = Vector3.ZERO
+			play_draw()
+			return
 
 	# AWP / AK-47 / M4A1-S 优先按当前角色加载含双臂、弹匣、FP_Camera 的烘焙第一人称资产
 	# 注意：若玩家为该枪切了三玖等本地 Mod 痛枪皮肤，则保留专属痛枪模型
@@ -373,9 +408,12 @@ func _locate_suppressor_node(root: Node3D) -> void:
 			return
 
 
-## 切枪抬起动作（烘焙双臂 AWP 直接进入 0~10 帧呼吸待机；自制痛枪走 Tween；原版枪走骨骼动画）
+## 切枪抬起动作（M200 走独立 6 动作 Draw；烘焙双臂 AWP 进入待机；自制痛枪走 Tween；原版枪走骨骼动画）
 func play_draw() -> void:
 	_stop_procedural_tweens()
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		_m200_driver.play_draw()
+		return
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	_play_foley_sound(w.get("sounds", {}).get("deploy", ""))
 
@@ -394,10 +432,16 @@ func play_draw() -> void:
 		_play_anim(String(anims.get(key, "draw")))
 
 
-## 开火反馈（烘焙双臂 AWP 触发 20~58 帧拉大栓；其余武器走原有程序化或原版射击动作）
-func play_fire(is_alt: bool = false) -> void:
-	if _is_inspecting:
+## 开火反馈（M200 走 Fire -> 有余弹自动接 Bolt_Pull；烘焙双臂 AWP 触发 20~58 帧拉大栓）
+func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
+	if _is_inspecting or (_is_m200_fp and _m200_driver != null and _m200_driver.is_inspecting):
 		cancel_inspect()
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		_m200_driver.play_fire(remaining_mag)
+		# 轻快干脆的幻神向后顶肩反馈
+		_recoil_offset = Vector3(randf_range(-0.002, 0.002), 0.0025, 0.062)
+		_recoil_rot_deg = Vector3(1.25, randf_range(-0.18, 0.18), randf_range(-0.32, 0.32))
+		return
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var anims: Dictionary = w.get("anims", {})
 	var sounds: Dictionary = w.get("sounds", {})
@@ -449,9 +493,12 @@ func play_fire(is_alt: bool = false) -> void:
 	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-0.25, 0.25), randf_range(-0.4, 0.4))
 
 
-## 换弹动作（烘焙双臂 AWP 直接播放 70~140 帧换弹；其余武器走原有程序化或原版换弹）
-func play_reload() -> void:
+## 换弹动作（M200 走 Reload_Tactical + 0 发空仓无缝接 Bolt_Pull；烘焙双臂 AWP 播放 70~140 帧）
+func play_reload(was_empty: bool = false) -> void:
 	_stop_procedural_tweens()
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		_m200_driver.play_reload(was_empty)
+		return
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var sounds: Dictionary = w.get("sounds", {})
 	var reload_len: float = float(w.get("reload_time", 2.4))
@@ -505,8 +552,11 @@ func play_reload() -> void:
 		_mag_tween.parallel().tween_property(_magazine_node, "rotation_degrees", _magazine_rest_rot, 0.24)
 
 
-## 按 F 键武器检视：优雅拉近并两侧翻转枪身（烘焙双臂版严禁歪枪身，直接跳过）
+## 按 F 键武器检视：M200 播放 4.467s 专属 Inspect 动画（随时可打断）；旧烘焙双臂跳过；痛枪侧翻
 func play_inspect() -> void:
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		_m200_driver.play_inspect()
+		return
 	if _is_baked_fp_anim or _weapon_instance == null or _is_inspecting:
 		return
 	_stop_procedural_tweens()
@@ -531,12 +581,20 @@ func play_inspect() -> void:
 
 ## 开火/换弹/开镜时立刻打断检视，丝滑回正不卡手
 func cancel_inspect() -> void:
+	if _is_m200_fp and _m200_driver != null:
+		_m200_driver.cancel_inspect()
 	if not _is_inspecting:
 		return
 	_stop_procedural_tweens()
 	_is_inspecting = false
 	_proc_pos = Vector3.ZERO
 	_proc_rot_deg = Vector3.ZERO
+
+
+## 击杀或命中敌人时触发 M200 · 幻樱 枪身呼吸灯瞬时爆亮脉冲
+func trigger_emission_pulse() -> void:
+	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
+		_m200_driver.trigger_emission_pulse()
 
 
 func play_silencer_toggle(now_silenced: bool) -> void:
@@ -674,6 +732,8 @@ func _stop_procedural_tweens() -> void:
 
 ## 供 PlayerController 查询当前是否正在拉大栓（拉栓未完成时禁止中途开镜）
 func is_playing_bolt() -> bool:
+	if _is_m200_fp and _m200_driver != null:
+		return _m200_driver.is_playing_bolt()
 	return _is_baked_fp_anim and _active_baked_clip == "fp_bolt" and _anim_player != null and _anim_player.is_playing()
 
 
@@ -846,6 +906,8 @@ func _play_fire_sound(paths: Array) -> void:
 		var base_db: float = -2.0
 		if current_weapon_id == "awp":
 			base_db = 1.5
+		elif current_weapon_id == "m200_huanying":
+			base_db = 0.5
 		elif current_weapon_id == "ak47":
 			base_db = -2.0
 		elif current_weapon_id == "m4a1":
@@ -882,6 +944,29 @@ func _play_foley_sound(sound_ref: Variant, pitch_scale: float = 1.0, db_offset: 
 	player.pitch_scale = clampf(pitch_scale * jitter, 0.5, 2.0)
 	player.stream = s
 	player.play()
+
+
+func _ensure_m200_driver() -> void:
+	if _m200_driver != null:
+		return
+	_m200_driver = M200FpDriver.new()
+	_m200_driver.name = "M200FpDriver"
+	add_child(_m200_driver)
+	_m200_driver.camera_punch_requested.connect(func(p: float, r: float) -> void: camera_punch_requested.emit(p, r))
+	_m200_driver.bolt_cycle_finished.connect(func() -> void: bolt_cycle_finished.emit())
+	_m200_driver.mag_refill_reached.connect(func() -> void: mag_refill_requested.emit())
+	_m200_driver.reload_sequence_finished.connect(func() -> void: reload_finished.emit())
+	_m200_driver.foley_sound_requested.connect(func(sref: Variant, pscale: float, db: float) -> void: _play_foley_sound(sref, pscale, db))
+	_m200_driver.fire_sound_requested.connect(func(paths: Array) -> void: _play_fire_sound(paths))
+
+
+func _get_owner_player_velocity() -> Vector3:
+	var cur: Node = get_parent()
+	while cur != null:
+		if cur is CharacterBody3D:
+			return (cur as CharacterBody3D).velocity
+		cur = cur.get_parent()
+	return Vector3.ZERO
 
 
 func _find_animation_player(root: Node) -> AnimationPlayer:

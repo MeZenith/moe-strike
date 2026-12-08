@@ -21,6 +21,7 @@ const POOL_IMPACT_AUDIO_3D: int = 12      # 弹着点多材质（玻璃/金属/�
 const TRACER_LENGTH: float = 2.8          # 彗星曳光光带长度（米）
 const TRACER_WIDTH: float = 0.068         # 彗星曳光光带横截宽度（米）
 const TRACER_SPEED: float = 86.0          # 曳光弹视觉飞行速度（米/秒）
+const FloatingDamageFx := preload("res://scripts/world/FloatingDamageFx.gd")
 
 # === 共享程序化柔边贴图与基础几何网格（全局只创建一次）===
 var _tex_hole: ImageTexture = null
@@ -67,6 +68,7 @@ var _audio_cursor: int = 0
 var _impact_audio_pool: Array[AudioStreamPlayer3D] = []
 var _impact_audio_cursor: int = 0
 var _last_impact_sfx_ms: int = 0
+var _floating_dmg_fx: FloatingDamageFx = null
 
 
 func _ready() -> void:
@@ -74,7 +76,10 @@ func _ready() -> void:
 		return
 	_init_shared_resources()
 	_init_pools()
+	_floating_dmg_fx = FloatingDamageFx.new()
+	add_child(_floating_dmg_fx)
 	GameManager.shot_fx_received.connect(_on_shot_fx_received)
+	GameManager.damage_feedback_received.connect(_on_damage_feedback_received)
 	# 开局 0.2s 预热所有特效/抛壳/碎玻璃/GPU 粒子 Shader，彻底消除首次开火或碎窗编译卡顿
 	get_tree().create_timer(0.2).timeout.connect(_prewarm_fx_shaders)
 
@@ -179,9 +184,14 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 	if shot_dir.length_squared() < 0.01:
 		shot_dir = Vector3.FORWARD
 
-	# 1. 非近战武器：枪口特效 + 彗星渐变曳光弹道 + AWP 冲击波环与双色气浪
+	# 1. 非近战武器：枪口特效 + 彗星渐变曳光弹道 + AWP / M200 幻樱 专属华丽冲击波与双色流光尾迹
 	if weapon_id != "knife":
-		if weapon_id == "m4a1" and is_silenced:
+		if weapon_id == "m200_huanying":
+			# M200 · 幻樱：消音器出口紧凑樱花粉 + 冰白双层星芒焰（0.06~0.08s，华丽不挡视野）
+			_spawn_flare(muzzle_pos, _tex_star_flare, Color(1.0, 0.46, 0.80, 1.0), 0.16, 0.34, 0.075, true)
+			_spawn_flare(muzzle_pos, _tex_ice_star, Color(0.95, 0.98, 1.0, 1.0), 0.09, 0.20, 0.058, true)
+			_spawn_ring(muzzle_pos + shot_dir * 0.04, shot_dir, Color(0.55, 0.94, 1.0, 0.65), 0.04, 0.24, 0.14)
+		elif weapon_id == "m4a1" and is_silenced:
 			# M4 消音态：极淡冰蓝微气环（柔和低调不晃眼）
 			_spawn_ring(muzzle_pos + shot_dir * 0.04, shot_dir, Color(0.55, 0.90, 1.0, 0.36), 0.05, 0.22, 0.16)
 		else:
@@ -189,9 +199,13 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 			_spawn_flare(muzzle_pos, _tex_star_flare, skin_col, 0.22, 0.42, 0.075, true)
 
 		if muzzle_pos.distance_to(hit_pos) > 0.45:
-			_spawn_comet_tracer(muzzle_pos, hit_pos, skin_col, 0.95 if weapon_id == "awp" else 0.78)
-			if weapon_id == "awp":
-				_spawn_awp_shockwave_and_vapor(muzzle_pos, hit_pos, shot_dir)
+			if weapon_id == "m200_huanying":
+				_spawn_comet_tracer(muzzle_pos, hit_pos, Color(1.0, 0.52, 0.84, 1.0), 1.55)
+				_spawn_m200_huanying_prism_trail(muzzle_pos, hit_pos, shot_dir)
+			else:
+				_spawn_comet_tracer(muzzle_pos, hit_pos, skin_col, 0.95 if weapon_id == "awp" else 0.78)
+				if weapon_id == "awp":
+					_spawn_awp_shockwave_and_vapor(muzzle_pos, hit_pos, shot_dir)
 
 	# 2. 按命中部位爆发弹孔 / GPU 火星 / 爆头冰晶四角星芒与菱形碎片 + 材质命中音
 	match hit_type:
@@ -202,10 +216,18 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 			if not is_bot_shooter:
 				_spawn_ring(hit_pos + hit_normal * 0.018, hit_normal, Color(skin_col.r, skin_col.g, skin_col.b, 0.62), 0.04, 0.28, 0.20)
 		"body":
-			_spawn_gpu_sparks(hit_pos, hit_normal, Color(0.45, 0.90, 1.0, 0.95) if weapon_id == "m4a1" else skin_col)
+			if weapon_id == "m200_huanying":
+				_spawn_gpu_sparks(hit_pos, hit_normal, Color(1.0, 0.52, 0.84, 1.0))
+				_spawn_ring(hit_pos + hit_normal * 0.02, hit_normal, Color(1.0, 0.48, 0.80, 0.78), 0.06, 0.42, 0.22)
+			else:
+				_spawn_gpu_sparks(hit_pos, hit_normal, Color(0.45, 0.90, 1.0, 0.95) if weapon_id == "m4a1" else skin_col)
 		"head":
-			# 爆头专属：冰晶四角星芒 + 晶体冲击环 + 菱形冰晶碎片 GPU 炸裂（与 V4 破冰音效完美同步）
-			_spawn_headshot_ice_crystal_burst(hit_pos, hit_normal, skin_col)
+			if weapon_id == "m200_huanying":
+				# M200 · 幻樱 爆头专属：粉青双色霓虹扩散冲击环 + 樱粉菱形晶石碎裂大爆发！
+				_spawn_m200_headshot_prism_burst(hit_pos, hit_normal)
+			else:
+				# 爆头专属：冰晶四角星芒 + 晶体冲击环 + 菱形冰晶碎片 GPU 炸裂（与 V4 破冰音效完美同步）
+				_spawn_headshot_ice_crystal_burst(hit_pos, hit_normal, skin_col)
 
 	# 3. 远端玩家开火播放池化 3D 空间枪声
 	if shooter_id != multiplayer.get_unique_id():
@@ -221,7 +243,27 @@ func _resolve_weapon_fx_color(weapon_id: String, is_bot_shooter: bool) -> Color:
 		return SkinDB.get_tracer_color("ak47") if SkinDB != null else Color(1.0, 0.45, 0.78, 0.96)
 	if weapon_id == "awp":
 		return SkinDB.get_tracer_color("awp") if SkinDB != null else Color(0.75, 0.93, 1.0, 0.98)
+	if weapon_id == "m200_huanying":
+		return SkinDB.get_tracer_color("m200_huanying") if SkinDB != null else Color(1.0, 0.52, 0.82, 0.98)
 	return SkinDB.get_tracer_color(weapon_id) if SkinDB != null else Color(1.0, 0.94, 0.76, 0.92)
+
+
+## 接收伤害反馈：本机使用 M200 · 幻樱 命中敌人或靶场假人时，在命中点上方弹出专属 65 / 110 / 280! 浮空飙数字
+func _on_damage_feedback_received(data: Dictionary) -> void:
+	if NetworkManager.is_headless_mode() or _floating_dmg_fx == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if int(data.get("attacker_id", -1)) != my_id:
+		return
+	var wid: String = String(data.get("weapon_id", ""))
+	if wid != "m200_huanying":
+		return
+	var hit_pos: Vector3 = data.get("hit_pos", Vector3.ZERO)
+	if hit_pos == Vector3.ZERO:
+		return
+	var dmg: int = int(data.get("damage", 0))
+	var zone: String = String(data.get("hit_zone", "head" if bool(data.get("is_headshot", false)) else "chest"))
+	_floating_dmg_fx.spawn_damage_number(hit_pos, dmg, zone)
 
 
 func _resolve_shooter_silenced(shooter_id: int, weapon_id: String) -> bool:
@@ -615,6 +657,82 @@ func _spawn_gpu_sparks(pos: Vector3, normal: Vector3, col: Color) -> void:
 	gp.emitting = true
 
 
+## M200 · 幻樱 专属：樱粉→冰青幻影彗星渐变光束 + 双色晶环 + 尾端菱形粉晶碎屑
+func _spawn_m200_huanying_prism_trail(from_pos: Vector3, to_pos: Vector3, dir: Vector3) -> void:
+	var total_dist: float = from_pos.distance_to(to_pos)
+	if total_dist < 0.8:
+		return
+
+	# 1. 沿弹道前中段生成粉青双色精致气环（还原参考图彗星穿环的灵动轨迹）
+	var ring_dists: Array[float] = [minf(1.2, total_dist * 0.25), minf(3.4, total_dist * 0.52)]
+	for i in range(ring_dists.size()):
+		var dm: float = ring_dists[i]
+		if dm < total_dist * 0.88:
+			var rcol := Color(1.0, 0.44, 0.80, 0.74) if i == 0 else Color(0.38, 0.94, 1.0, 0.68)
+			_spawn_ring(from_pos + dir * dm, dir, rcol, 0.05, 0.48, 0.28)
+
+	# 2. 樱粉→冰青双层渐变光束丝带（加粗高亮棱镜光带，蓝天和靶场下同样华丽夺目）
+	var up_ref := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	var side: Vector3 = dir.cross(up_ref).normalized()
+	var mid_front: Vector3 = from_pos.lerp(to_pos, 0.38)
+	var mid_back: Vector3 = from_pos.lerp(to_pos, 0.62)
+	var trail_layers := [
+		{"pos": mid_front + side * 0.028, "len": total_dist * 0.78, "col": Color(1.0, 0.32, 0.76, 0.96), "w": 0.105, "roll": 0.0, "life": 0.72},
+		{"pos": mid_back - side * 0.028, "len": total_dist * 0.78, "col": Color(0.24, 0.94, 1.0, 0.92), "w": 0.092, "roll": 0.78, "life": 0.68},
+		{"pos": (from_pos + to_pos) * 0.5, "len": total_dist, "col": Color(1.0, 0.94, 1.0, 0.88), "w": 0.046, "roll": 1.57, "life": 0.48},
+	]
+	for cfg in trail_layers:
+		var slot: Dictionary = _vapor_pool[_vapor_cursor]
+		_vapor_cursor = (_vapor_cursor + 1) % POOL_VAPORS
+		var mi: MeshInstance3D = slot["node"]
+		var mat: StandardMaterial3D = slot["mat"]
+		var c: Color = cfg["col"]
+		mat.albedo_color = c
+		var p_c: Vector3 = cfg["pos"]
+		mi.global_position = p_c
+		mi.look_at(p_c + dir, up_ref)
+		mi.rotate_object_local(Vector3.FORWARD, float(cfg["roll"]))
+		var seg_l: float = float(cfg["len"])
+		mi.scale = Vector3(float(cfg["w"]), float(cfg["w"]), seg_l)
+		mi.visible = true
+
+		slot["active"] = true
+		slot["age"] = 0.0
+		slot["life"] = float(cfg["life"])
+		slot["base_col"] = c
+		slot["w0"] = float(cfg["w"])
+		slot["len"] = seg_l
+
+	# 3. 彗星尾端伴随少量快速消散的菱形粉晶碎屑（取枪口前方约 2.2m 处沿弹道轻撒）
+	var shard_pt: Vector3 = from_pos + dir * minf(2.2, total_dist * 0.45)
+	_spawn_gpu_sparks(shard_pt, dir, Color(1.0, 0.52, 0.86, 1.0))
+
+
+## M200 · 幻樱 爆头专属：粉青双色霓虹扩散冲击环 + 菱形粉晶碎裂大爆发
+func _spawn_m200_headshot_prism_burst(pos: Vector3, normal: Vector3) -> void:
+	# 1. 中心亮白玫瑰粉四角星芒闪耀
+	_spawn_flare(pos, _tex_ice_star, Color(1.0, 0.72, 0.94, 1.0), 0.64, 2.25, 0.44, true)
+	# 2. 外圈樱粉 + 内圈冰青双色霓虹扩散冲击环（华丽醒目的双环爆发）
+	_spawn_ring(pos, normal, Color(1.0, 0.30, 0.76, 1.0), 0.20, 1.85, 0.42)
+	_spawn_ring(pos + normal.normalized() * 0.025, normal, Color(0.32, 0.96, 1.0, 1.0), 0.12, 1.38, 0.36)
+	# 3. 22 枚菱形粉晶碎片 GPU 粒子四散炸裂
+	var gp: GPUParticles3D = _ice_shard_gpu_pool[_ice_shard_gpu_cursor]
+	_ice_shard_gpu_cursor = (_ice_shard_gpu_cursor + 1) % POOL_ICE_SHARD_GPUS
+	var n: Vector3 = normal.normalized()
+	if n.length_squared() < 0.01:
+		n = Vector3.UP
+	gp.global_position = pos + n * 0.03
+	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
+	gp.look_at(gp.global_position + n, up_ref)
+	var pm := gp.process_material as ParticleProcessMaterial
+	if pm != null:
+		pm.color = Color(1.0, 0.58, 0.86, 1.0)
+	gp.visible = true
+	gp.emitting = false
+	gp.restart()
+	gp.emitting = true
+
+
 ## 爆头「冰晶四角星芒 & 菱形碎片炸裂」（与 V4 破冰音效节奏同步，远距离 25~35m 依旧鲜明锐利）
 func _spawn_headshot_ice_crystal_burst(pos: Vector3, normal: Vector3, _skin_col: Color) -> void:
 	# 1. 中心冰青亮白四角星芒闪耀
@@ -630,6 +748,9 @@ func _spawn_headshot_ice_crystal_burst(pos: Vector3, normal: Vector3, _skin_col:
 	gp.global_position = pos + n * 0.03
 	var up_ref := Vector3.RIGHT if absf(n.dot(Vector3.UP)) > 0.96 else Vector3.UP
 	gp.look_at(gp.global_position + n, up_ref)
+	var pm := gp.process_material as ParticleProcessMaterial
+	if pm != null:
+		pm.color = Color(0.75, 0.95, 1.0, 1.0)
 	gp.visible = true
 	gp.emitting = false
 	gp.restart()
@@ -659,6 +780,10 @@ func _play_remote_gunshot(weapon_id: String, pos: Vector3, is_silenced: bool) ->
 		max_dist = 120.0
 		unit_sz = 18.0
 		base_db = -7.0
+	elif weapon_id == "m200_huanying":
+		max_dist = 95.0
+		unit_sz = 13.0
+		base_db = -9.5
 	elif weapon_id == "m4a1" and is_silenced:
 		max_dist = 62.0
 		unit_sz = 9.0

@@ -50,8 +50,9 @@ var _ally_marker: Node3D = null
 
 var current_weapon_id: String = "ak47"
 var last_weapon_id: String = "knife"
-var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0}
-var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+var ammo_in_mag: Dictionary = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7}
+var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28}
+var _mag_refilled_early: bool = false  # M200 在 1.500s 拍紧弹夹瞬间提前补满，避免尾段重复扣备弹
 var infinite_ammo: bool = false     # 靶场训练场默认开启无限备弹（按 B 控台可随时开关）
 var is_reloading: bool = false
 var is_silenced: bool = true
@@ -129,12 +130,16 @@ func _ready() -> void:
 		SettingsManager.assign_bus(_hit_audio, "HitFeedback")
 	add_child(_hit_audio)
 
-	# 连接第一人称武器帧事件：拉栓/换弹瞬间微镜头顿挫，以及 AWP 拉栓结束自动回镜
+	# 连接第一人称武器帧事件：拉栓/换弹瞬间微镜头顿挫，以及狙击拉栓结束自动回镜 / M200 踩点补满弹匣
 	if view_model != null:
 		if view_model.has_signal("camera_punch_requested") and not view_model.camera_punch_requested.is_connected(add_camera_punch):
 			view_model.camera_punch_requested.connect(add_camera_punch)
 		if view_model.has_signal("bolt_cycle_finished") and not view_model.bolt_cycle_finished.is_connected(_on_awp_bolt_finished):
 			view_model.bolt_cycle_finished.connect(_on_awp_bolt_finished)
+		if view_model.has_signal("mag_refill_requested") and not view_model.mag_refill_requested.is_connected(_on_early_mag_refill):
+			view_model.mag_refill_requested.connect(_on_early_mag_refill)
+		if view_model.has_signal("reload_finished") and not view_model.reload_finished.is_connected(_on_viewmodel_reload_finished):
+			view_model.reload_finished.connect(_on_viewmodel_reload_finished)
 
 
 ## 由 GameManager 生成玩家时调用，初始化身份、受击盒、VRM 角色与本地摄像机
@@ -166,7 +171,7 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		infinite_ammo = NetworkManager.is_training_range
 		if infinite_ammo:
-			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0}
+			ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999}
 		# 初始化相机 FOV 基准值（击杀顿挫的 FOV 微收叠加在它之上）
 		_cam_fov_base = SettingsManager.fov if SettingsManager != null else 75.0
 		camera.fov = _cam_fov_base
@@ -257,7 +262,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif wheel.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 				_tp_distance = clampf(_tp_distance + 0.25, TP_MIN_DISTANCE, TP_MAX_DISTANCE)
 
-	# 切枪快捷键 1/2/3/4/Q
+	# 切枪快捷键 1/2/3/4/5/Q
 	if event.is_action_pressed("weapon_1"):
 		_equip_weapon("ak47")
 	elif event.is_action_pressed("weapon_2"):
@@ -266,6 +271,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_equip_weapon("awp")
 	elif event.is_action_pressed("weapon_4"):
 		_equip_weapon("knife")
+	elif event.is_action_pressed("weapon_5"):
+		_equip_weapon("m200_huanying")
 	elif event.is_action_pressed("weapon_last"):
 		_equip_weapon(last_weapon_id)
 	elif event.is_action_pressed("reload"):
@@ -490,10 +497,11 @@ func _process_local_player(delta: float) -> void:
 	if want_fire and _fire_cd <= 0.0 and not is_reloading and _kick_active_timer <= 0.0:
 		_execute_primary_fire()
 
-	# 相机 FOV（常态实时跟随 SettingsManager.fov，AWM 开镜仍切 40° / 15°）
+	# 相机 FOV（常态实时跟随 SettingsManager.fov，狙击枪开镜切 40° / 15°，M200 幻樱采用幻神极速开镜速率）
 	var base_fov: float = SettingsManager.fov if SettingsManager != null else 75.0
 	var target_fov: float = 15.0 if scope_level == 2 else (40.0 if scope_level == 1 else base_fov)
-	_cam_fov_base = lerpf(_cam_fov_base, target_fov, minf(1.0, delta * 18.0))
+	var ads_speed: float = float(w.get("ads_lerp_speed", 18.0))
+	_cam_fov_base = lerpf(_cam_fov_base, target_fov, minf(1.0, delta * ads_speed))
 	# 击杀瞬间的 FOV 微收（-1.4°）叠加在基准值之上并迅速回弹，形成干脆的顿挫感
 	_kill_fov_offset = lerpf(_kill_fov_offset, 0.0, minf(1.0, delta * 22.0))
 	camera.fov = clampf(_cam_fov_base - _kill_fov_offset, 1.0, 179.0)
@@ -767,12 +775,15 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 
 	current_weapon_id = weapon_id
 	is_reloading = false
+	_mag_refilled_early = false
 	scope_level = 0
 	_awp_rescope_level = 0
 	_view_punch_deg = Vector3.ZERO
 	_spray_count = 0
 	_spray_decay_timer = 0.0
-	_fire_cd = 0.28   # 切枪出枪短暂硬直
+	var w_cfg: Dictionary = WeaponDB.get_weapon(weapon_id)
+	# M200 · 幻樱 对齐 CF 幻神极速切狙硬直（拍机匣后即可瞬狙），其余武器沿用 0.28s
+	_fire_cd = 0.44 if weapon_id == "m200_huanying" else float(w_cfg.get("draw_time", 0.28))
 
 	if view_model.has_method("equip_weapon"):
 		view_model.equip_weapon(weapon_id, is_silenced)
@@ -814,15 +825,18 @@ func _execute_primary_fire() -> void:
 	_spray_count = mini(_spray_count + 1, 29)
 	_spray_decay_timer = fire_rate + 0.16
 
-	# AWP 开枪前记下倍镜并先短暂收镜拉栓，拉栓结束后若仍按住右键则自动重新开镜
-	if current_weapon_id == "awp":
+	# 狙击枪（AWP / M200 · 幻樱）开枪前记下倍镜并短暂收镜拉栓，拉栓结束后若仍按住右键则自动重新开镜
+	var is_scoped_sniper: bool = bool(w.get("has_scope", false))
+	var was_scoped_shot: bool = (scope_level > 0)
+	if is_scoped_sniper:
 		_awp_rescope_level = scope_level
 		if scope_level > 0:
 			scope_level = 0
 
 	# 播放本地第一人称开火动画与声音（必须在 scope_level 清零之后，让第一人称拉栓立刻可见）
+	var rem_mag: int = int(ammo_in_mag.get(current_weapon_id, 0))
 	if view_model.has_method("play_fire"):
-		view_model.play_fire(false)
+		view_model.play_fire(false, rem_mag)
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("fire")
 
@@ -845,7 +859,7 @@ func _execute_primary_fire() -> void:
 	rotation.y = yaw
 
 	# 向权威服务端提交开火判定！
-	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, _awp_rescope_level > 0 if current_weapon_id == "awp" else scope_level > 0)
+	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, was_scoped_shot)
 	if not is_melee:
 		weapon_fired.emit(current_weapon_id)
 	_emit_hud_state()
@@ -854,11 +868,12 @@ func _execute_primary_fire() -> void:
 func _handle_alt_fire() -> void:
 	if is_reloading or _kick_active_timer > 0.0:
 		return
-	if current_weapon_id == "awp":
-		# AWP 拉大栓中途禁止手动开镜，等拉栓结束自动接管
+	var w_alt: Dictionary = WeaponDB.get_weapon(current_weapon_id)
+	if bool(w_alt.get("has_scope", false)):
+		# 狙击枪拉大栓中途禁止手动开镜，等拉栓结束自动接管
 		if view_model != null and view_model.has_method("is_playing_bolt") and view_model.is_playing_bolt():
 			return
-		# AWP 两段开镜循环：关 -> 1倍 -> 2倍 -> 关
+		# 两段光学开镜循环：关 -> 1倍 -> 2倍 -> 关
 		if view_model.has_method("cancel_inspect"):
 			view_model.cancel_inspect()
 		scope_level = (scope_level + 1) % 3
@@ -904,9 +919,9 @@ func _calc_spread_direction(w: Dictionary, shot_index: int = 0, aim_basis: Basis
 	var pattern_x_deg: float = 0.0
 	var pattern_y_deg: float = 0.0
 
-	if current_weapon_id == "awp" and scope_level > 0 and is_still:
-		# AWP 急停开镜（含瞬镜）几乎指哪打哪！
-		spread_deg = 0.04 * crouch_spread_mult
+	if bool(w.get("has_scope", false)) and scope_level > 0 and is_still:
+		# 狙击枪（AWP / M200 · 幻樱）急停开镜（含瞬镜）指哪打哪！
+		spread_deg = (0.02 if current_weapon_id == "m200_huanying" else 0.04) * crouch_spread_mult
 	else:
 		# 1. 跑动/空中散布惩罚（急停或蹲下即可消除）
 		if horiz_spd >= 0.7:
@@ -956,18 +971,45 @@ func _try_start_reload() -> void:
 		return
 
 	is_reloading = true
+	_mag_refilled_early = false
 	scope_level = 0
 	_awp_rescope_level = 0
-	_reload_timer = float(w.get("reload_time", 2.3))
+	var was_empty: bool = (cur_mag <= 0)
+	var base_rel: float = float(w.get("reload_time", 2.3))
+	# M200 0 发空仓换弹需要无缝接 Bolt_Pull 上膛，故兜底计时器预留拉栓时长
+	_reload_timer = (base_rel + 0.98) if (current_weapon_id == "m200_huanying" and was_empty) else base_rel
 	if view_model.has_method("play_reload"):
-		view_model.play_reload()
+		view_model.play_reload(was_empty)
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("reload")
 	_emit_hud_state()
 
 
+## M200 踩点事件（1.500s 拍紧弹匣）立刻刷新弹匣至 7 发，不等尾段动作播完
+func _on_early_mag_refill() -> void:
+	if not is_local_player() or not is_reloading or _mag_refilled_early:
+		return
+	_mag_refilled_early = true
+	_apply_mag_refill_numbers()
+	_emit_hud_state()
+
+
+## M200 完整换弹序列（含空仓接 Bolt_Pull）播完后立即解除换弹硬直
+func _on_viewmodel_reload_finished() -> void:
+	if not is_local_player() or not is_reloading:
+		return
+	_finish_reload()
+
+
 func _finish_reload() -> void:
 	is_reloading = false
+	if not _mag_refilled_early:
+		_apply_mag_refill_numbers()
+	_mag_refilled_early = false
+	_emit_hud_state()
+
+
+func _apply_mag_refill_numbers() -> void:
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var mag_max: int = int(w.get("mag_size", 30))
 	var cur_mag: int = int(ammo_in_mag.get(current_weapon_id, 0))
@@ -980,19 +1022,18 @@ func _finish_reload() -> void:
 		var need: int = mini(mag_max - cur_mag, cur_res)
 		ammo_in_mag[current_weapon_id] = cur_mag + need
 		ammo_reserve[current_weapon_id] = cur_res - need
-	_emit_hud_state()
 
 
 ## 供靶场快捷控台一键切换「无限备弹」开关
 func set_infinite_ammo(enabled: bool) -> void:
 	infinite_ammo = enabled
 	if infinite_ammo:
-		ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0}
-		for wid in ["ak47", "m4a1", "awp"]:
+		ammo_reserve = {"ak47": 999, "m4a1": 999, "awp": 999, "knife": 0, "m200_huanying": 999}
+		for wid in ["ak47", "m4a1", "awp", "m200_huanying"]:
 			var w := WeaponDB.get_weapon(wid)
 			ammo_in_mag[wid] = int(w.get("mag_size", 30))
 	else:
-		ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+		ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28}
 	_emit_hud_state()
 
 
@@ -1154,6 +1195,8 @@ func _on_kill_feed_received(entry: Dictionary) -> void:
 	if not is_local_player():
 		return
 	_trigger_kill_shake()
+	if view_model != null and view_model.has_method("trigger_emission_pulse"):
+		view_model.trigger_emission_pulse()
 
 
 ## 接收第一人称武器触发的镜头微顿挫（pitch_deg 正=抬高/负=下压，roll_deg 正/负侧倾）
@@ -1164,13 +1207,13 @@ func add_camera_punch(pitch_deg: float, roll_deg: float) -> void:
 	_view_punch_deg.z = clampf(_view_punch_deg.z + roll_deg, -4.0, 4.0)
 
 
-## AWP 第 20~58 帧拉大栓结束后：若玩家仍按住右键则自动重新开镜
+## 狙击枪（AWP / M200 · 幻樱）拉栓结束后：若玩家仍按住右键则自动重新开镜
 func _on_awp_bolt_finished() -> void:
 	var prev_lv: int = _awp_rescope_level
 	_awp_rescope_level = 0
 	if not is_local_player() or not is_alive or _is_third_person or is_reloading:
 		return
-	if current_weapon_id != "awp":
+	if not bool(WeaponDB.get_weapon(current_weapon_id).get("has_scope", false)):
 		return
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_action_pressed("alt_fire"):
 		scope_level = prev_lv if prev_lv > 0 else 1
@@ -1264,8 +1307,8 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	_air_double_jump_used = false
 	_air_saved_horiz_vel = Vector3.ZERO
 	# 重生补满所有武器弹药
-	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0}
-	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0}
+	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7}
+	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28}
 
 	hitbox_head.monitorable = true
 	hitbox_chest.monitorable = true

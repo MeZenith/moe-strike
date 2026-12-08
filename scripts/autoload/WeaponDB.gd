@@ -10,17 +10,18 @@ extends Node
 ##       彻底摆脱对 assets/cs16_local/ 的默认依赖；所有加载仍走 safe_load_* 优雅降级。
 
 # ------------------------------------------------------------------
-# 武器槽位顺序：数字键 1/2/3/4 对应下面数组的下标 + 1
+# 武器槽位顺序：数字键 1/2/3/4/5 对应下面数组的下标 + 1
 # ------------------------------------------------------------------
-const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife"]
+const SLOT_ORDER: Array[String] = ["ak47", "m4a1", "awp", "knife", "m200_huanying"]
 
 # 资源根路径（集中写死，方便日后整体迁移）
-# 仓库内原创分件枪模从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb）
+# 仓库内原创分件枪模从 CUSTOM_MODEL_ROOT 加载（命名规范：<weapon_id>.glb 或 <weapon_id>/<model>.glb）
 # 说明：主线仓库保持 100% 原创/CC0 资产，本地二创 Mod 统一放在 assets/mods_local/（.gitignore 隔离）
 const CUSTOM_MODEL_ROOT := "res://assets/weapons/original/"
 const MODEL_ROOT := "res://assets/cs16_local/models/weapons/"
 const AUDIO_ORIGINAL_ROOT := "res://assets/audio/original/"
 const AUDIO_WEAPON_ROOT := AUDIO_ORIGINAL_ROOT + "weapons/"
+const AUDIO_M200_ROOT := "res://assets/audio/weapons/m200_huanying/"
 const AUDIO_FOOTSTEP_ROOT := AUDIO_ORIGINAL_ROOT + "footsteps/"
 const AUDIO_IMPACT_ROOT := AUDIO_ORIGINAL_ROOT + "impacts/"
 const AUDIO_UI_ROOT := AUDIO_ORIGINAL_ROOT + "ui/"
@@ -282,6 +283,60 @@ const WEAPONS := {
 			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
 		},
 	},
+
+	# ================= M200 · 幻樱（槽 5，轻量化英雄级快狙）=================
+	"m200_huanying": {
+		"id": "m200_huanying",
+		"display_name": "M200 · 幻樱",
+		"slot": 5,
+		"category": "sniper",
+		"damage": 110.0,           # 躯干 110 一枪秒杀
+		"head_mult": 2.54545,      # 爆头精准 280!
+		"limb_mult": 0.59091,      # 四肢精准 65（两枪致死，奖励精准拉枪）
+		"armor_penetration": 1.0,  # 按目标血量直算，不扣护甲减免，稳定输出 280 / 110 / 65
+		"fire_rate": 1.16,         # 对齐 CF 幻神快狙拉栓节奏（Fire 0.233s + 1.25x Bolt_Pull 0.93s）
+		"auto": false,
+		"mag_size": 7,
+		"reserve_max": 28,
+		"reload_time": 1.93,       # 对齐 CF 幻神轻快换弹（Reload_Tactical 2.167s / 1.12x）
+		"draw_time": 0.66,         # 对齐 CF 幻神极速切枪硬直（Draw 0.967s / 1.45x）
+		"ads_lerp_speed": 30.0,    # CF 幻神极速开镜 FOV 插值速率（~0.14s 瞬间拉满）
+		"move_speed": 5.65,        # 无脚架轻量化快狙高移速（高于 AWP 的 5.33）
+		"scoped_speed": 4.35,      # 高机动开镜移速（高于 AWP 的 3.81）
+		"recoil_pitch": 0.036,
+		"recoil_yaw": 0.008,
+		"spread_base": 3.4,        # 腰射散布
+		"spread_move": 5.2,
+		"spread_air": 9.0,
+		"has_scope": true,
+		"has_silencer": false,
+		"v_model": CUSTOM_MODEL_ROOT + "m200_huanying/FP_M200_Huanying_FullAnim.glb",
+		"p_model": CUSTOM_MODEL_ROOT + "m200_huanying/M200_Huanying_Godot4.glb",
+		"w_model": CUSTOM_MODEL_ROOT + "m200_huanying/M200_Huanying_Godot4.glb",
+		"anims": {
+			"draw": "Draw",
+			"idle": "Idle",
+			"reload": "Reload_Tactical",
+			"shoot": ["Fire"],
+			"bolt": "Bolt_Pull",
+			"inspect": "Inspect",
+			"deploy": "Draw",
+		},
+		"sounds": {
+			"fire": [AUDIO_M200_ROOT + "m200_fire.wav"],
+			"bolt": AUDIO_M200_ROOT + "m200_bolt_full.wav",
+			"bolt_open": AUDIO_M200_ROOT + "m200_bolt_01_open_pull.wav",
+			"bolt_push": AUDIO_M200_ROOT + "m200_bolt_02_push.wav",
+			"bolt_lock": AUDIO_M200_ROOT + "m200_bolt_03_lock.wav",
+			"reload_out": AUDIO_WEAPON_ROOT + "awp/mag_out.wav",
+			"reload_in": AUDIO_WEAPON_ROOT + "ak47/mag_in.wav",
+			"slap": AUDIO_WEAPON_ROOT + "awp/mag_in.wav",
+			"deploy": AUDIO_WEAPON_ROOT + "awp/deploy.wav",
+			"dryfire": AUDIO_WEAPON_ROOT + "_shared/dryfire.wav",
+			"zoom": AUDIO_WEAPON_ROOT + "awp/zoom.wav",
+			"ricochet": AUDIO_IMPACT_ROOT + "metal_3.wav",
+		},
+	},
 }
 
 # ------------------------------------------------------------------
@@ -433,6 +488,12 @@ func _ready() -> void:
 		var opath: String = CUSTOM_MODEL_ROOT + wid + ".glb"
 		if not model_file_exists(opath):
 			missing.append("original_model -> %s" % opath)
+	for m200_path in [
+		CUSTOM_MODEL_ROOT + "m200_huanying/FP_M200_Huanying_FullAnim.glb",
+		CUSTOM_MODEL_ROOT + "m200_huanying/M200_Huanying_Godot4.glb",
+	]:
+		if not model_file_exists(m200_path):
+			missing.append("original_model -> %s" % m200_path)
 	if missing.is_empty():
 		print("[WeaponDB] 全部原创武器与 100%% CC0 音频素材就绪，共 %d 把武器。" % WEAPONS.size())
 	else:

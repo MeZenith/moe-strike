@@ -57,6 +57,7 @@ const MINIMAP_CONFIGS: Dictionary = {
 @onready var kill_badge_icon: TextureRect = %KillBadgeIcon
 @onready var kill_badge_fallback: Label = %KillBadgeFallback
 @onready var scope_overlay: Control = %ScopeOverlay
+@onready var scope_rect: ColorRect = $ScopeOverlay/ScopeRect
 @onready var scope_zoom_lbl: Label = %ScopeZoomLabel
 @onready var damage_flash: ColorRect = %DamageFlash
 @onready var death_banner: PanelContainer = %DeathBanner
@@ -72,7 +73,12 @@ const MINIMAP_CONFIGS: Dictionary = {
 @onready var btn_quit: Button = %BtnQuit
 
 const SETTINGS_SCENE_PATH: String = "res://scenes/ui/SettingsUI.tscn"
+const M200_SCOPE_SHADER_PATH: String = "res://assets/shaders/m200_scope.gdshader"
 var _settings_popup: Control = null
+var _awp_scope_mat: Material = null
+var _m200_scope_mat: ShaderMaterial = null
+var _scope_hit_flash: float = 0.0
+var _cur_hud_weapon_id: String = "ak47"
 
 var _local_player: Node = null
 var _damage_flash_alpha: float = 0.0
@@ -100,6 +106,7 @@ func _ready() -> void:
 	_apply_minimal_hud_theme()
 	_setup_cf_crosshair_canvas()
 	_setup_hitmarker_canvas()
+	_setup_m200_scope_material()
 	_setup_tactical_radar_backdrop()
 	radar_canvas.draw.connect(_on_radar_draw)
 
@@ -185,6 +192,11 @@ func _process(delta: float) -> void:
 	if _damage_flash_alpha > 0.0:
 		_damage_flash_alpha = maxf(0.0, _damage_flash_alpha - delta * 2.4)
 		damage_flash.color.a = _damage_flash_alpha
+
+	if _scope_hit_flash > 0.0:
+		_scope_hit_flash = maxf(0.0, _scope_hit_flash - delta * 3.8)
+		if _m200_scope_mat != null:
+			_m200_scope_mat.set_shader_parameter("hit_flash", _scope_hit_flash)
 
 	for i in range(_kill_entries.size() - 1, -1, -1):
 		_kill_entries[i]["ttl"] = float(_kill_entries[i]["ttl"]) - delta
@@ -378,10 +390,20 @@ func _on_player_hud_state(state: Dictionary) -> void:
 		var kick_tag: String = "E:飞踢" if kick_cd <= 0.05 else ("E:%.0fs" % ceilf(kick_cd))
 		mini_status_lbl.text = "%s · F:检视 · %s" % [w_short, kick_tag]
 
-	# 正圆 AWP 开镜遮罩 + 极简 1x/2x 倍率标
+	# 正圆光学狙击镜遮罩 + 极简 1x/2x 倍率标（按武器自动切 AWP 镜或 M200 · 幻樱 专属水晶镜 + 右侧 7 发弧条）
+	_cur_hud_weapon_id = wid
 	scope_overlay.visible = alive and (scope_lv > 0) and not is_tp
 	if scope_overlay.visible:
 		scope_zoom_lbl.text = "2x" if scope_lv == 2 else "1x"
+		if scope_rect != null:
+			if wid == "m200_huanying" and _m200_scope_mat != null:
+				if scope_rect.material != _m200_scope_mat:
+					scope_rect.material = _m200_scope_mat
+				var max_m: float = float(maxi(1, int(WeaponDB.get_weapon("m200_huanying").get("mag_size", 7))))
+				_m200_scope_mat.set_shader_parameter("ammo_ratio", clampf(float(mag) / max_m, 0.0, 1.0))
+				_m200_scope_mat.set_shader_parameter("max_ammo", max_m)
+			elif _awp_scope_mat != null and scope_rect.material != _awp_scope_mat:
+				scope_rect.material = _awp_scope_mat
 	crosshair_root.visible = alive and (scope_lv == 0) and not is_tp
 	_update_crosshair_gap(spread)
 
@@ -483,8 +505,27 @@ func _on_damage_feedback(data: Dictionary) -> void:
 	if int(data.get("attacker_id", -1)) == my_id:
 		# 本机打中目标：准星正中心弹出动态命中标记（普通白色短 X / 爆头樱粉双层大 X）
 		_play_hitmarker(bool(data.get("is_headshot", false)))
+		# M200 · 幻樱 命中瞬间让水晶狙击镜粉青主光环爆闪提亮一次！
+		if _cur_hud_weapon_id == "m200_huanying" and _m200_scope_mat != null:
+			_scope_hit_flash = 1.0
+			_m200_scope_mat.set_shader_parameter("hit_flash", 1.0)
 	elif int(data.get("victim_id", -1)) == my_id:
 		_damage_flash_alpha = 0.34
+
+
+## 初始化 M200 · 幻樱 专属水晶狙击镜 ShaderMaterial（缓存原版 AWP 材质随时无损切换）
+func _setup_m200_scope_material() -> void:
+	if scope_rect != null:
+		_awp_scope_mat = scope_rect.material
+	if ResourceLoader.exists(M200_SCOPE_SHADER_PATH):
+		var sh := load(M200_SCOPE_SHADER_PATH) as Shader
+		if sh != null:
+			_m200_scope_mat = ShaderMaterial.new()
+			_m200_scope_mat.shader = sh
+			_m200_scope_mat.set_shader_parameter("scope_radius", 0.44)
+			_m200_scope_mat.set_shader_parameter("ammo_ratio", 1.0)
+			_m200_scope_mat.set_shader_parameter("max_ammo", 7.0)
+			_m200_scope_mat.set_shader_parameter("hit_flash", 0.0)
 
 
 func _on_kill_feed(entry: Dictionary) -> void:

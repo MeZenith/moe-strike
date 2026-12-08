@@ -24,18 +24,20 @@ res://
 ├── addons/vrm/                         # V-Sekai godot-vrm（支持 VRM 1.0）
 ├── assets/
 │   ├── weapons/
-│   │   ├── original/                   # 原创分件基础枪模 (ak47.glb / m4a1.glb / awp.glb，含 Magazine 与 Suppressor 子节点，约 2 万面)
+│   │   ├── original/                   # 原创分件基础枪模 (ak47.glb / m4a1.glb / awp.glb / m200_huanying/FP_M200_Huanying_FullAnim.glb & M200_Huanying_Godot4.glb)
 │   │   ├── fp_anims/                   # 含烘焙双臂/枪栓/弹匣与 FP_Camera 的第一人称完整动画资产 ({awp,ak47,m4a1}_fp_{lingxue,taonai,qinglan}.glb，30 FPS)
-│   │   └── fp_arms/                    # 从原创 AccuRIG 角色裁出的第一人称双肩/双臂/5指双手 GLB (fp_lingxue.glb / fp_taonai.glb / fp_qinglan.glb)
+│   │   └── fp_arms/                    # 从原创 AccuRIG 角色裁出的第一人称双肩/双臂/5指双手 GLB (fp_lingxue.glb / fp_taonai.glb / fp_qinglan.glb，M200 动画共享时自动按角色换独立手臂)
 │   ├── mods_local/                     # [.gitignore] 本地二创 Mod 武器包（如 miku_ak/ak47.glb，SkinDB 自动探测挂载）
 │   ├── ui/
 │   │   ├── logo_moe_strike.png         # 透明底「萌弹反击 MOE-STRIKE」图形化主界面 Logo
 │   │   ├── char_portraits/             # 仓库与名片专用三姐妹高清半身头像卡片 (lingxue.jpg / taonai.jpg / qinglan.jpg, 720×480)
-│   │   ├── weapon_icons/               # 透明底武器侧视图图标 (ak47.png / m4a1.png / awp.png / knife.png)
+│   │   ├── weapon_icons/               # 透明底武器侧视图图标 (ak47.png / m4a1.png / awp.png / m200_huanying.png / knife.png)
 │   │   ├── kill_icons/original/        # 10 张 512×512 原创透明连杀/爆头徽章 (kill_1..5, headshot_1..5)
+│   │   ├── kill_icons/m200_huanying/   # 5 张 512×512 M200 · 幻樱 专属透明连杀/爆头图标 (kill_icon_1..4, kill_icon_5_headshot)
 │   │   └── kill_icons/miku_ak/         # 早期 10 张 Flood Fill 透明三玖连杀/爆头徽章 (备用)
 │   ├── audio/
 │   │   ├── original/                   # 85 条 100% CC0 44.1kHz/-1.5dBFS/0ms 延迟现代音频（含 25~35ms 高频战术短嗒身体命中、清脆破盔叮铛爆头与 <35ms 低通柔化极简 UI 微哒轻音，总计 ~1.84MB）
+│   │   ├── weapons/m200_huanying/      # M200 · 幻樱 专属 48kHz 消音枪声与三段拉栓事件干声 (m200_fire / m200_bolt_01..03 / m200_bolt_full)
 │   │   ├── kill_sfx/v4/                # 10 条全 CC0 48kHz 破冰击杀/爆头音效 (kill_1..5, headshot_1..5)
 │   │   └── kill_sfx/ice/               # 早期冰晶击杀音效 (备用)
 │   ├── cs16_local/                     # [.gitignore] 原版提取素材（回退占位）
@@ -54,6 +56,7 @@ res://
 │   │   ├── ba_toon_world.gdshader      # 蔚蓝档案明亮清新三渲二地图着色器（去粉红遮罩 / 自然明暗 0.08~0.90）
 │   │   ├── ba_deploy_btn.gdshader      # 主界面「开始对战 / DEPLOY」斜切渐变 + 樱粉斜角按钮着色器
 │   │   ├── awp_scope.gdshader          # AWP 全分辨率恒定正圆光学狙击镜着色器
+│   │   ├── m200_scope.gdshader         # M200 · 幻樱 专属纯黑遮罩水晶狙击镜着色器（粉青双环/四向水晶棱镜/右侧7发冰青弧条/命中爆闪）
 │   │   ├── campus_banner_wind.gdshader # 星见学园悬链线校园彩旗随风轻摆 + 斜阳逆光半透着色器
 │   │   ├── tactical_radar.gdshader     # 左上角正宗 CF / CS 战术小地图圆形实时旋转平移着色器
 │   │   ├── anime_edge_outline.gdshader # 真·二次元 1px 淡藏青屏幕空间动漫描边着色器（天空零描边 / 22m~55m 距离淡出 / <1.2m 第一人称武器保护）
@@ -108,8 +111,9 @@ res://
     │   ├── BotAI.gd                    # 服务端权威通用型 BOT AI（墙体防挤保护、0.6s 卡死脱困绕障、0.42~0.72s 反应延迟与 3~5 发短点射、BFS 巡逻）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并切分 AWP/AK/M4 待机/拉栓/换弹/M4消音器拆装动画）
-    │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + CC0 真实黄铜落地叮当声 + 共享预热接口）
-    │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画、随机音高枪声与对帧三段拉栓/换弹/拧消音器机械音、0.7° 向上镜头微顿挫）
+    │   ├── FpShellCasingFx.gd          # 第一人称抛壳物理特效（AWP/M200 右侧抛壳口飞出旋转黄铜狙击弹壳 + 重力反弹 + CC0 真实黄铜落地叮当声 + 共享预热接口）
+    │   ├── M200FpDriver.gd             # M200 · 幻樱 专属 6 动作驱动器（动画共享 + 凌雪/桃奈/青岚各自独立手臂重定向与双手 2-Bone IK + 呼吸灯流光脉冲 + 空弹夹物理掉落 + CF 幻神快狙节奏）
+    │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画与 M200FpDriver、随机音高枪声与对帧拉栓/换弹/拧消音器机械音、0.7° 向上镜头微顿挫）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与双脚骨骼自动贴地对齐 Y=0、深蹲真实屈膝校准(~1.25m)与鬼跳全程深蹲锁定、动态骨骼受击盒查询、大厅双手0mm闭环Low-Ready站姿、局内 Slim 挺拔动作/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
     │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与彩旗光影 / FacadeAndPropsPolish 三材立面、MultiMesh 80扇3D真窗、倒角箱与篮球架单车 / Materials / Props / BreakableGlassPane / PreviewPlayer / 着色器）
@@ -118,7 +122,8 @@ res://
     │   ├── RangeTarget.gd              # 靶场双形态目标（默认 1:1 原创三姐妹真人假人实时骨骼 Head/Chest/Limb 受击盒 + 传统十环纸片靶切换、100AC/0AC 护甲穿透、3D 部位与扣甲浮字）
     │   ├── RangeTargetHitbox.gd        # 靶场目标 Layer 3 受击盒代理（供 GameManager 权威射线统一命中并读取目标护甲）
     │   ├── LightingPresetManager.gd    # 4套去过曝通透二次元光影画风预设（新海诚/卡拉彼丘/瓦罗兰特/纯平动漫）、实时阴影开关与 1px 淡藏青动漫描边相机统一同步器（星见学园/大厅/靶场/Dust2 零重启秒切）
-    │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D+3D远距衰减随机音高枪声+多材质3D命中音效池+开局0.2s全特效Shader预热
+    │   ├── FloatingDamageFx.gd         # 对象池化 3D 浮空飙伤害数字（四肢 65 冰白 / 躯干 110 樱粉 / 爆头 280! 玫瑰金粉外发光）
+    │   └── ImpactFx.gd                 # 对象池+共享柔边贴图+BLEND_MODE_ADD+GPUParticles3D+M200粉青棱镜彗星弹道与爆头双环+3D远距衰减随机音高枪声+多材质3D命中音效池+开局0.2s全特效Shader预热
     └── ui/
         ├── LobbyUI.gd
         └── GameHUD.gd
@@ -127,7 +132,7 @@ res://
 ## 4. Autoload 与核心接口约定
 
 ### 4.1 `WeaponDB` (`res://scripts/autoload/WeaponDB.gd`)
-- 武器 ID：`ak47`（槽1）、`m4a1`（槽2）、`awp`（槽3）、`knife`（槽4）
+- 武器 ID：`ak47`（槽1）、`m4a1`（槽2）、`awp`（槽3）、`knife`（槽4）、`m200_huanying`（槽5，轻量化英雄级快狙「M200 · 幻樱」）
 - 核心字段：`id`, `display_name`, `slot`, `category` (`rifle`/`sniper`/`melee`), `damage`, `head_mult`, `limb_mult`, `armor_penetration`（护甲穿透率）, `fire_rate`（秒/发）, `auto`（是否连发）, `mag_size`, `reserve_max`, `reload_time`, `move_speed`（m/s）, `scoped_speed`, `recoil_pitch`, `recoil_yaw`, `spread_base`, `spread_move`, `spread_air`, `has_scope`, `has_silencer`, `v_model`, `p_model`, `anims`（动画名映射）, `sounds`（音频路径表）。
 - 已知 GLB 动画名（已由 Godot 4.7.2 验证）：
   - `v_ak47.glb` / `v_awp.glb`: `draw`, `idle1`, `reload`, `shoot1`, `shoot2`, `shoot3`
@@ -157,7 +162,7 @@ res://
 - 信号：`kill_feed_received(entry: Dictionary)`, `damage_feedback_received(data: Dictionary)`, `match_state_updated`
 
 ## 5. 按键映射（已在 `project.godot` 配置，对齐 `GDD.md`）
-`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/Q` 切枪 · `F` 武器检视 · `E` 奥特飞踢（近武器桌按 E 换枪） · `B` 靶场快捷控台 · `F3` 开发者第三人称视角 · `Tab` 计分板 · `Esc` 暂停/设置菜单
+`WASD` 移动 · `Space` 跳 · `Ctrl` 蹲 · `Shift` 静步 · `鼠标左键` 开火/轻划 · `鼠标右键` 开镜/消音器/重刺 · `R` 换弹 · `1/2/3/4/5/Q` 切枪 · `F` 武器检视 · `E` 奥特飞踢（近武器桌按 E 换枪） · `B` 靶场快捷控台 · `F3` 开发者第三人称视角 · `Tab` 计分板 · `Esc` 暂停/设置菜单
 
 ## 6. 动画文件英文映射表（`res://assets/animations/mixamo/`）
 | 英文文件名 | 来源素材 | 用途 |
