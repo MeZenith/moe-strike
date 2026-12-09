@@ -2396,6 +2396,8 @@ func _update_defuse_freeze() -> void:
 ## M2-3.6：loadout 必须透传给复活流程，否则「回合开局默认拿上一把刀/手枪」的旧账要一直背下去
 func on_authoritative_round_start(spawn_xform: Transform3D, loadout: Dictionary) -> void:
 	on_authoritative_respawn(spawn_xform, loadout)
+	# 补同步远端玩家与 BOT 的第三人称枪模及 AI 弹匣（on_authoritative_respawn 仅处理本地第一人称）
+	apply_defuse_loadout(loadout, true, true)
 
 
 ## 套用一份权威背包（购买 / 换边 / 回合开始共用）

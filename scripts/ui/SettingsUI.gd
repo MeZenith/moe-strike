@@ -64,6 +64,7 @@ const PREVIEW_CELL: float = 14.0
 var _bold_font: Font = null
 var _ch_follow_chk: CheckButton = null
 var _motion_preset_opt: OptionButton = null
+var _keybind_rows: VBoxContainer = null
 
 
 func _ready() -> void:
@@ -793,6 +794,7 @@ func _build_keybind_tab() -> void:
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 6)
 	scroll.add_child(rows)
+	_keybind_rows = rows
 	for def in SettingsManager.KEYBIND_ACTIONS:
 		rows.add_child(_make_keybind_row(def))
 
@@ -852,7 +854,7 @@ func _make_keybind_row(def: Dictionary) -> Control:
 
 ## 刷新全部改键按钮文案（改键完成 / 恢复默认 / 外部改动后调用）
 func _refresh_keybind_rows() -> void:
-	var rows := get_node_or_null("Center/Card/VBox/Tabs/KeybindsPage/KeybindRows")
+	var rows: Node = _keybind_rows if (_keybind_rows != null and is_instance_valid(_keybind_rows)) else find_child("KeybindRows", true, false)
 	if rows == null:
 		return
 	for def in SettingsManager.KEYBIND_ACTIONS:
