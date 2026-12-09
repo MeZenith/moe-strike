@@ -8,7 +8,7 @@ extends Node3D
 ## 4. 在中门、A大、B洞等 6 处显眼墙面放置预留的二次元贴纸/海报 Decal 挂点
 ## 5. 提供红蓝双方经典出生点，并用向下射线自动贴地防卡墙或悬空
 
-const DUST2_GLB_PATH: String = "res://assets/cs16_local/maps/de_dust2/de_dust2.glb"
+const DUST2_GLB_PATH: String = "res://assets/mods_local/maps/de_dust2/de_dust2.glb"
 const BA_WORLD_SHADER_PATH: String = "res://assets/shaders/ba_toon_world.gdshader"
 
 ## 经典 Dust2 蓝方（CT家）与红方（T家）米制实测地面坐标（各 8 个点位，支持 GDD 8v8 不重叠）

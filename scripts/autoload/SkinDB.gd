@@ -263,7 +263,7 @@ func _build_base_skins() -> Dictionary:
 			"category": "melee",
 			"display_name": "战术匕首",
 			"description": "切刀最高移速 + 右键背刺秒杀，联动破冰击杀反馈。",
-			"model_path": "res://assets/cs16_local/models/weapons/knife/v_knife.glb",
+			"model_path": "res://assets/weapons/original/knife_sakura.glb",
 			"icon_path": WEAPON_ICON_ROOT + "knife.png",
 			"is_custom": false,
 			"tracer_color": DEFAULT_TRACER_COLOR,
