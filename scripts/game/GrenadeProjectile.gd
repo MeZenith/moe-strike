@@ -455,12 +455,12 @@ class FireField extends Node3D:
 			var dist: float = radius * sqrt(rng.randf()) * 0.85
 			var off := Vector3(cos(ang) * dist, 0.0, sin(ang) * dist)
 			var tongue := MeshInstance3D.new()
-			var sm := SphereMesh.new()
-			sm.radius = 0.32
-			sm.height = 0.95
-			sm.radial_segments = 10
-			sm.rings = 6
-			tongue.mesh = sm
+			var tongue_mesh := SphereMesh.new()
+			tongue_mesh.radius = 0.32
+			tongue_mesh.height = 0.95
+			tongue_mesh.radial_segments = 10
+			tongue_mesh.rings = 6
+			tongue.mesh = tongue_mesh
 			tongue.material_override = mat
 			tongue.position = off + Vector3(0.0, 0.32, 0.0)
 			tongue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -490,12 +490,12 @@ class FireField extends Node3D:
 		sparks.initial_velocity_max = 2.8
 		sparks.scale_amount_min = 0.020
 		sparks.scale_amount_max = 0.048
-		var sm := SphereMesh.new()
-		sm.radius = 0.03
-		sm.height = 0.06
-		sm.radial_segments = 6
-		sm.rings = 3
-		sparks.mesh = sm
+		var spark_mesh := SphereMesh.new()
+		spark_mesh.radius = 0.03
+		spark_mesh.height = 0.06
+		spark_mesh.radial_segments = 6
+		spark_mesh.rings = 3
+		sparks.mesh = spark_mesh
 		sparks.material_override = FxUtil.make_material(Color(1.0, 0.60, 0.16), 0.92, Color(1.0, 0.34, 0.05), true)
 		add_child(sparks)
 		sparks.emitting = true
@@ -591,11 +591,11 @@ class BlastBurst extends Node3D:
 			_spark_vel.append(dir * rng.randf_range(7.0, 12.5) + Vector3.UP * rng.randf_range(1.0, 3.4))
 		# ④ 5 团向上翻滚消散的深灰浓烟
 		for i in range(5):
-			var sm := FxUtil.make_material(Color(0.34, 0.34, 0.36), 0.0, Color.BLACK, true)
+			var smoke_mat := FxUtil.make_material(Color(0.34, 0.34, 0.36), 0.0, Color.BLACK, true)
 			var puff := FxUtil.sphere(self, rng.randf_range(0.22, 0.34), Vector3(
-				rng.randf_range(-0.5, 0.5), rng.randf_range(0.10, 0.45), rng.randf_range(-0.5, 0.5)), sm, 12)
+				rng.randf_range(-0.5, 0.5), rng.randf_range(0.10, 0.45), rng.randf_range(-0.5, 0.5)), smoke_mat, 12)
 			_smoke.append(puff)
-			_smoke_mat.append(sm)
+			_smoke_mat.append(smoke_mat)
 		# 强闪照
 		_light = OmniLight3D.new()
 		_light.light_color = Color(1.0, 0.70, 0.38)
@@ -742,12 +742,12 @@ class FxUtil:
 
 	static func sphere(parent: Node3D, radius: float, pos: Vector3, mat: Material, segments: int = 16) -> MeshInstance3D:
 		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = radius
-		sm.height = radius * 2.0
-		sm.radial_segments = segments
-		sm.rings = maxi(6, segments / 2)
-		mi.mesh = sm
+		var orb_mesh := SphereMesh.new()
+		orb_mesh.radius = radius
+		orb_mesh.height = radius * 2.0
+		orb_mesh.radial_segments = segments
+		orb_mesh.rings = maxi(6, int(float(segments) / 2.0))
+		mi.mesh = orb_mesh
 		mi.material_override = mat
 		mi.position = pos
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

@@ -268,12 +268,12 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 			if main_light != null:
 				sm_sky.set_shader_parameter("sun_direction", main_light.global_transform.basis.z.normalized())
 
-		env.ambient_light_source = int(cfg["ambient_source"])
+		env.ambient_light_source = cfg["ambient_source"] as Environment.AmbientSource
 		env.ambient_light_color = cfg["ambient_color"] as Color
 		env.ambient_light_sky_contribution = float(cfg["ambient_sky_contrib"])
 		env.ambient_light_energy = float(cfg["ambient_energy"]) * ambient_mult
 
-		env.tonemap_mode = int(cfg["tonemap_mode"])
+		env.tonemap_mode = cfg["tonemap_mode"] as Environment.ToneMapper
 		env.tonemap_exposure = float(cfg["tonemap_exposure"]) * exposure_mult
 		env.tonemap_white = float(cfg["tonemap_white"])
 
@@ -291,7 +291,7 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 		env.glow_enabled = bool(cfg["glow_enabled"]) and scene_kind != "range"
 		env.glow_intensity = float(cfg["glow_intensity"])
 		env.glow_bloom = float(cfg["glow_bloom"])
-		env.glow_blend_mode = int(cfg["glow_blend_mode"])
+		env.glow_blend_mode = cfg["glow_blend_mode"] as Environment.GlowBlendMode
 		env.glow_hdr_threshold = float(cfg["glow_hdr_threshold"])
 		# 仅在开启泛光时启用细腻的 1~3 级 Mipmap，彻底禁用 4~6 级低分辨率模糊块防方格泛光污染
 		for lv in range(7):

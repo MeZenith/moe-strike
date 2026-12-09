@@ -8,6 +8,7 @@ extends Node
 
 signal settings_changed
 signal lighting_settings_changed(preset_id: String, shadow_mode: String)
+signal keybinds_changed
 
 const LightingPresetMgr = preload("res://scripts/world/LightingPresetManager.gd")
 
@@ -115,14 +116,33 @@ var avatar_id: String = DEFAULT_AVATAR_ID
 ## 本地真人生涯战绩累计（对局/胜场/回合/击杀/阵亡/爆头/总伤害/下包/拆包）
 var career_stats: Dictionary = {}
 
+# === 按键绑定（M2-3.6）：核心操作自定义改键，持久化到 settings.cfg 的 [keybinds] 节 ===
+## 可改键的核心操作清单；"key" 为默认物理键码，tactical_map 在 project.godot 里没有，
+## 由 apply_keybinds() 启动时动态注册，保证按 M 长按看地图开箱即用
+const KEYBIND_ACTIONS: Array[Dictionary] = [
+	{"action": "jump", "label": "跳跃", "key": KEY_SPACE},
+	{"action": "crouch", "label": "下蹲", "key": KEY_CTRL},
+	{"action": "reload", "label": "换弹", "key": KEY_R},
+	{"action": "drop_weapon", "label": "丢弃武器", "key": KEY_G},
+	{"action": "inspect_weapon", "label": "检视武器", "key": KEY_F},
+	{"action": "flying_kick", "label": "交互 / 拆包 / 飞踢", "key": KEY_E},
+	{"action": "buy_menu", "label": "购买菜单", "key": KEY_B},
+	{"action": "weapon_last", "label": "切换上一武器", "key": KEY_Q},
+	{"action": "scoreboard", "label": "计分板", "key": KEY_TAB},
+	{"action": "tactical_map", "label": "战术大地图", "key": KEY_M},
+]
+
+## action -> {"mouse": bool, "code": int}；未改过的动作也在这里存一份默认值，存盘/改键都只认这一份
+var keybinds: Dictionary = {}
+
 # === 全局轻量 UI 音效播放器池（严格走 UI 混音总线，快点按钮不互相打断）===
 var _ui_sfx_pool: Array[AudioStreamPlayer] = []
 var _ui_sfx_cursor: int = 0
-var _ui_slider_last_ms: int = 0
 
 
 func _ready() -> void:
 	load_settings()
+	apply_keybinds()
 	_init_ui_sfx_pool()
 	apply_video_and_audio()
 
@@ -176,7 +196,119 @@ func load_settings() -> void:
 	avatar_id = _sanitize_avatar_id(String(cfg.get_value("profile", "avatar_id", DEFAULT_AVATAR_ID)))
 	for key in CAREER_FIELDS:
 		career_stats[key] = maxi(0, int(cfg.get_value("career", key, 0)))
+	_load_keybinds_from_cfg(cfg)
 	_ensure_player_uid(cfg)
+
+
+## 从配置里读出 [keybinds]：形如 "key:82" / "mouse:2"；缺项一律回落到默认键
+func _load_keybinds_from_cfg(cfg: ConfigFile) -> void:
+	keybinds = _default_keybinds()
+	for def in KEYBIND_ACTIONS:
+		var action: String = String(def["action"])
+		var raw: String = String(cfg.get_value("keybinds", action, "")).strip_edges()
+		if raw.is_empty():
+			continue
+		var parts: PackedStringArray = raw.split(":")
+		if parts.size() != 2 or not parts[1].is_valid_int():
+			continue
+		var is_mouse: bool = parts[0] == "mouse"
+		if parts[0] != "key" and not is_mouse:
+			continue
+		keybinds[action] = {"mouse": is_mouse, "code": int(parts[1])}
+
+
+## 出厂默认键位表（改键页「恢复默认」与首启都走这里）
+func _default_keybinds() -> Dictionary:
+	var out: Dictionary = {}
+	for def in KEYBIND_ACTIONS:
+		out[String(def["action"])] = {"mouse": false, "code": int(def["key"])}
+	return out
+
+
+## 补齐缺项（旧存档 / 新增动作），保证 keybinds 永远覆盖全部可改键动作
+func _ensure_keybinds() -> void:
+	if keybinds.is_empty():
+		keybinds = _default_keybinds()
+		return
+	for def in KEYBIND_ACTIONS:
+		var action: String = String(def["action"])
+		if not keybinds.has(action):
+			keybinds[action] = {"mouse": false, "code": int(def["key"])}
+
+
+## 把当前键位表真正写进 InputMap（启动、改键、恢复默认后都调这一个）
+func apply_keybinds() -> void:
+	_ensure_keybinds()
+	for def in KEYBIND_ACTIONS:
+		var action: String = String(def["action"])
+		if not InputMap.has_action(action):
+			InputMap.add_action(action)
+		var bind: Dictionary = keybinds.get(action, {})
+		var code: int = int(bind.get("code", int(def["key"])))
+		if code <= 0:
+			continue
+		InputMap.action_erase_events(action)
+		if bool(bind.get("mouse", false)):
+			var mb := InputEventMouseButton.new()
+			mb.button_index = code
+			mb.pressed = false
+			InputMap.action_add_event(action, mb)
+		else:
+			var kb := InputEventKey.new()
+			kb.physical_keycode = code
+			kb.pressed = false
+			InputMap.action_add_event(action, kb)
+
+## 改键：mouse=true 表示绑鼠标键（button_index），否则绑物理键盘键
+func set_keybind(action: String, is_mouse: bool, code: int) -> void:
+	if code <= 0:
+		return
+	_ensure_keybinds()
+	keybinds[action] = {"mouse": is_mouse, "code": code}
+	apply_keybinds()
+	save_settings()
+	keybinds_changed.emit()
+
+
+## 恢复默认按键（只动键位，不碰画面/音量/准星）
+func reset_keybinds() -> void:
+	keybinds = _default_keybinds()
+	apply_keybinds()
+	save_settings()
+	keybinds_changed.emit()
+
+
+## 取某个动作当前绑定的可读文案（"Space" / "鼠标左键" / "鼠标侧键 1"）
+func get_keybind_label(action: String) -> String:
+	_ensure_keybinds()
+	var bind: Dictionary = keybinds.get(action, {})
+	var code: int = int(bind.get("code", 0))
+	if code <= 0:
+		return "未绑定"
+	return mouse_button_label(code) if bool(bind.get("mouse", false)) else OS.get_keycode_string(code)
+
+
+## 鼠标键码 → 中文文案（左/右/中/侧键 1/2/其它）
+func mouse_button_label(code: int) -> String:
+	match code:
+		MOUSE_BUTTON_LEFT:
+			return "鼠标左键"
+		MOUSE_BUTTON_RIGHT:
+			return "鼠标右键"
+		MOUSE_BUTTON_MIDDLE:
+			return "鼠标中键"
+		MOUSE_BUTTON_XBUTTON1:
+			return "鼠标侧键 1"
+		MOUSE_BUTTON_XBUTTON2:
+			return "鼠标侧键 2"
+		_:
+			return "鼠标键 %d" % code
+
+
+## 取某个动作是否绑在鼠标上（改键页显示与冲突检测用）
+func is_keybind_mouse(action: String) -> bool:
+	_ensure_keybinds()
+	return bool((keybinds.get(action, {}) as Dictionary).get("mouse", false))
 
 
 ## 读取 / 生成 6 位学园专属编号（UID 101000~109999），首次生成后立刻落盘、
@@ -230,6 +362,13 @@ func save_settings() -> void:
 	for key in CAREER_FIELDS:
 		cfg.set_value("career", key, int(career_stats.get(key, 0)))
 
+	_ensure_keybinds()
+	for def in KEYBIND_ACTIONS:
+		var action: String = String(def["action"])
+		var bind: Dictionary = keybinds.get(action, {})
+		var prefix: String = "mouse" if bool(bind.get("mouse", false)) else "key"
+		cfg.set_value("keybinds", action, "%s:%d" % [prefix, int(bind.get("code", int(def["key"])))])
+
 	cfg.save(SETTINGS_PATH)
 	apply_video_and_audio()
 	settings_changed.emit()
@@ -262,7 +401,9 @@ func reset_defaults() -> void:
 	sfx_volume = 0.85
 	hit_volume = 0.90
 	ui_volume = 0.80
+	keybinds = _default_keybinds()
 	save_settings()
+	apply_keybinds()
 
 
 ## 立即把窗口模式、分辨率、VSync、帧率上限与各音频总线音量应用到引擎

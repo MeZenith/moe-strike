@@ -378,8 +378,8 @@ func _build_avatar_card(def: Dictionary) -> Control:
 	var id: String = String(def["id"])
 	var accent: Color = Color(def.get("accent", SKY_CYAN))
 
-	var wrap := VBoxContainer.new()
-	wrap.add_theme_constant_override("separation", 3)
+	var card_wrap := VBoxContainer.new()
+	card_wrap.add_theme_constant_override("separation", 3)
 
 	var panel := PanelContainer.new()
 	panel.custom_minimum_size = Vector2(94, 118)
@@ -398,7 +398,7 @@ func _build_avatar_card(def: Dictionary) -> Control:
 			panel.add_theme_stylebox_override("panel", _portrait_card_style(false, accent, true))
 	)
 	panel.mouse_exited.connect(func() -> void: _refresh_avatar_ui())
-	wrap.add_child(panel)
+	card_wrap.add_child(panel)
 
 	var tex := TextureRect.new()
 	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
@@ -430,10 +430,10 @@ func _build_avatar_card(def: Dictionary) -> Control:
 	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	name_lbl.add_theme_font_size_override("font_size", 11)
 	name_lbl.add_theme_color_override("font_color", TEXT_COOL)
-	wrap.add_child(name_lbl)
+	card_wrap.add_child(name_lbl)
 
 	_avatar_cards[id] = {"panel": panel, "badge": badge, "accent": accent}
-	return wrap
+	return card_wrap
 
 
 func _section_caption(text: String) -> Control:

@@ -78,8 +78,14 @@ const DROP_UPWARD_SPEED := 2.2       # 丢出瞬间的上扬初速（m/s）
 const PICKUP_RANGE := 1.45           # 自动拾取判定距离（m）
 var _pending_pickup_check: float = 0.0
 var _grenade_slot_index: int = 0    # 4 号键投掷物循环位置（grenades 列表为空时不使用）
+## M2-3.6：投掷物蓄力秒数（< 0 表示当前没在蓄力）
+var _grenade_charge: float = -1.0
 ## M2-3：4 号键固定循环顺序（不随背包购买顺序漂移）
 const GRENADE_ORDER: Array[String] = ["he_grenade", "smoke_grenade", "flashbang", "molotov"]
+## M2-3.6：投掷物左键蓄力 —— 按住拉环蓄力 0.85s 拉满，松手抛出
+const GRENADE_CHARGE_MAX: float = 0.85
+const GRENADE_CHARGE_MIN_SPEED: float = 9.0
+const GRENADE_CHARGE_MAX_SPEED: float = 22.0
 
 # ==============================================================================
 # M2-3：闪光震撼弹本地致盲状态（HUD 读 flash_alpha 做全屏白屏，音效程序化生成）
@@ -645,6 +651,7 @@ func _make_tinnitus_stream() -> AudioStreamWAV:
 
 func _process_local_player(delta: float) -> void:
 	if not is_alive:
+		_grenade_charge = -1.0   # M2-3.6：死亡立刻掐断蓄力，观战/复活都不留残余状态
 		# 死亡状态：先把开镜残留的 FOV 复位，再接管观战镜头，避免整段观战卡在狙击镜放大
 		_reset_death_camera_fov()
 		# 爆破模式自动接管观战镜头，其余模式保持原样（TDM 照常倒计时复活）
@@ -742,11 +749,19 @@ func _process_local_player(delta: float) -> void:
 	var want_fire: bool = false
 	var holding_grenade: bool = _is_holding_grenade()
 	if holding_grenade:
-		# 手持投掷物：左键远投，完全绕过枪械射击流水
-		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
-			if Input.is_action_just_pressed("fire"):
-				_throw_grenade(false)
+		# M2-3.6：手持投掷物 = 左键长按蓄力、松手抛出（右键轻抛仍在 _handle_alt_fire 里）
+		var can_charge: bool = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked
+		if can_charge:
+			if Input.is_action_pressed("fire"):
+				_grenade_charge = minf(GRENADE_CHARGE_MAX, maxf(0.0, _grenade_charge) + delta)
+			elif _grenade_charge >= 0.0:
+				var release_charge: float = _grenade_charge
+				_grenade_charge = -1.0
+				_throw_grenade(false, release_charge)
+		else:
+			_grenade_charge = -1.0
 	else:
+		_grenade_charge = -1.0
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
 			if bool(w.get("auto", false)):
 				want_fire = Input.is_action_pressed("fire")
@@ -1109,6 +1124,7 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 		last_weapon_id = current_weapon_id
 
 	current_weapon_id = weapon_id
+	_grenade_charge = -1.0   # M2-3.6：切枪 / Q / 切槽立即取消蓄力，不消耗投掷物
 	is_reloading = false
 	_mag_refilled_early = false
 	scope_level = 0
@@ -1255,7 +1271,23 @@ static func grenade_throw_vectors(aim: Transform3D, speed: float, lift: float, p
 
 
 ## 左键远投 / 右键低抛：扣雷 → 服务端生成弹体 → 自动切下一颗 / 主武器
-func _throw_grenade(low_arc: bool) -> void:
+## M2-3.6：投掷蓄力进度 0~1（-1 表示当前没在蓄力），仅供 HUD 蓄力条读取
+func get_grenade_charge_ratio() -> float:
+	if _grenade_charge < 0.0:
+		return -1.0
+	return clampf(_grenade_charge / GRENADE_CHARGE_MAX, 0.0, 1.0)
+
+
+## M2-3.6：蓄力秒数 → 初速/抛高 的纯函数（投掷与无头断言共用同一套曲线）
+static func grenade_charge_velocity(charge: float) -> Vector2:
+	var t: float = clampf(charge / GRENADE_CHARGE_MAX, 0.0, 1.0)
+	return Vector2(
+		lerpf(GRENADE_CHARGE_MIN_SPEED, GRENADE_CHARGE_MAX_SPEED, t),
+		lerpf(1.8, 3.4, t))
+
+
+## 投掷投掷物。low_arc=true 为右键轻抛；charge >= 0 表示左键蓄力秒数（0 → GRENADE_CHARGE_MAX）
+func _throw_grenade(low_arc: bool, charge: float = -1.0) -> void:
 	if not is_alive or round_frozen:
 		return
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -1271,8 +1303,16 @@ func _throw_grenade(low_arc: bool) -> void:
 		return
 	var cfg: Dictionary = WeaponDB.get_weapon(gid)
 	var aim: Transform3D = _get_aim_transform()
-	var speed: float = float(cfg.get("lob_speed" if low_arc else "throw_speed", 9.5 if low_arc else 19.5))
-	var lift: float = float(cfg.get("lob_up" if low_arc else "throw_up", 1.4 if low_arc else 2.8))
+	var speed: float
+	var lift: float
+	if charge >= 0.0:
+		# M2-3.6 蓄力抛掷：9.0 m/s 近投线性蓄到 22.0 m/s 远投，抛物线随力度自然抬高
+		var charge_vec: Vector2 = grenade_charge_velocity(charge)
+		speed = charge_vec.x
+		lift = charge_vec.y
+	else:
+		speed = float(cfg.get("lob_speed" if low_arc else "throw_speed", 9.5 if low_arc else 19.5))
+		lift = float(cfg.get("lob_up" if low_arc else "throw_up", 1.4 if low_arc else 2.8))
 	var vecs: Dictionary = grenade_throw_vectors(aim, speed, lift, velocity)
 	var origin: Vector3 = vecs["origin"]
 	var launch: Vector3 = vecs["launch"]
@@ -2270,15 +2310,17 @@ func _update_defuse_freeze() -> void:
 
 
 ## 爆破回合开始：无延迟复活到出生点并套用服务端权威背包
+## M2-3.6：loadout 必须透传给复活流程，否则「回合开局默认拿上一把刀/手枪」的旧账要一直背下去
 func on_authoritative_round_start(spawn_xform: Transform3D, loadout: Dictionary) -> void:
-	on_authoritative_respawn(spawn_xform)
-	apply_defuse_loadout(loadout, true)
+	on_authoritative_respawn(spawn_xform, loadout)
 
 
 ## 套用一份权威背包（购买 / 换边 / 回合开始共用）
-func apply_defuse_loadout(loadout: Dictionary, force_full_ammo: bool = false) -> void:
+## prefer_primary：只要背包里有主武器就强制拿到手上（回合开局 / 刚买到主武器时传 true）
+func apply_defuse_loadout(loadout: Dictionary, force_full_ammo: bool = false, prefer_primary: bool = false) -> void:
 	if loadout == null or loadout.is_empty():
 		return
+	var prev_primary: String = String(owned_slots.get("primary", ""))
 	var next: Dictionary = owned_slots.duplicate(true)
 	next["primary"] = String(loadout.get("primary", next.get("primary", "")))
 	next["secondary"] = String(loadout.get("secondary", next.get("secondary", "")))
@@ -2296,6 +2338,15 @@ func apply_defuse_loadout(loadout: Dictionary, force_full_ammo: bool = false) ->
 			var wcfg: Dictionary = WeaponDB.get_weapon(wid)
 			ammo_in_mag[wid] = int(wcfg.get("mag_size", 0))
 			ammo_reserve[wid] = int(wcfg.get("reserve_max", 0))
+
+	# M2-3.6：回合开局 / 刚买到主武器 → 立刻把主武器拿到手上（不再默认拿刀或手枪）
+	var new_primary: String = String(owned_slots.get("primary", ""))
+	var must_take_primary: bool = prefer_primary or (not new_primary.is_empty() and new_primary != prev_primary)
+	if must_take_primary and not new_primary.is_empty() and current_weapon_id != new_primary:
+		if is_local_player():
+			_equip_weapon(new_primary, false)
+		else:
+			current_weapon_id = new_primary
 
 	# 手上这把已不在背包 → 依次回落到 主武器 / 副武器 / 匕首
 	if not _owned_weapon_ids().has(current_weapon_id):
@@ -2677,7 +2728,9 @@ func on_authoritative_respawn(spawn_xform: Transform3D, loadout: Dictionary = {}
 		hand = String(owned_slots.get("secondary", ""))
 	if hand.is_empty():
 		hand = "knife"
-	if not _owned_weapon_ids().has(current_weapon_id):
+	# M2-3.6：带权威背包复活（爆破回合开局）→ 只要背包有主武器就强制拿到手上；
+	# 普通死亡复活则沿用旧规则（手上那把仍合法就不换，避免打断玩家自己的切枪习惯）
+	if not loadout.is_empty() or not _owned_weapon_ids().has(current_weapon_id):
 		# 死亡前拿着已丢弃/已不在背包里的武器 → 回落到背包里的第一把
 		current_weapon_id = hand
 	last_weapon_id = "knife"

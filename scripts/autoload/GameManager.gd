@@ -35,7 +35,6 @@ var player_nodes: Dictionary = {}
 var _last_fire_msec: Dictionary = {}
 var _last_kick_msec: Dictionary = {}
 var _spawn_counter: Dictionary = {0: 0, 1: 0}
-var _sync_timer: float = 0.0
 var _player_scene_cache: PackedScene = null
 ## M2-5A 重生世代令牌：register_world / unregister_world 各 +1，异步重生回调必须核对世代
 var _match_generation: int = 0
@@ -1836,7 +1835,7 @@ func request_pickup_c4(peer_id: int) -> void:
 
 
 ## 玩家存活持包时按 G 丢包
-func request_drop_c4(peer_id: int, world_pos: Vector3, init_vel: Vector3) -> void:
+func request_drop_c4(peer_id: int, world_pos: Vector3, _init_vel: Vector3) -> void:
 	if not multiplayer.is_server() or defuse == null:
 		return
 	defuse.clear_c4_carrier(peer_id)

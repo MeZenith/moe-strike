@@ -203,12 +203,15 @@ var _flash_alpha_now: float = 0.0
 var _flash_alpha_target: float = 0.0
 var _grenade_held: Array = []
 var _slot4_lbl: Label = null
+## M2-3.6：投掷物蓄力力度条（自绘 Control）
+var _grenade_charge_bar: GrenadeChargeBar = null
 
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
 	_apply_tactical_hud_theme()
 	_setup_cf_crosshair_canvas()
+	_setup_grenade_charge_bar()
 	_setup_hitmarker_canvas()
 	_setup_m200_scope_material()
 	_setup_tactical_radar_backdrop()
@@ -278,17 +281,12 @@ func _bind_local_player(player: Node) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	# M2-2C：M 键开关全图战术地图 / F6 切换 C4 发包调试模式。
-	# 两个热键都绝不触碰 Input.mouse_mode、绝不吞掉 WASD —— 跑图时随时瞄一眼全图。
+	# M2-2C：F6 切换 C4 发包调试模式；M2-3.6 起全图大地图改由 tactical_map 动作在 _process 里长按判定。
+	# 热键都绝不触碰 Input.mouse_mode、绝不吞掉 WASD —— 跑图时随时瞄一眼全图。
 	if event is InputEventKey:
 		var key_ev := event as InputEventKey
 		if key_ev.pressed and not key_ev.echo:
 			var code: int = int(key_ev.physical_keycode) if key_ev.physical_keycode != 0 else int(key_ev.keycode)
-			if code == KEY_M:
-				if not _is_paused and not _is_buy_menu_open():
-					_toggle_tactical_map()
-					get_viewport().set_input_as_handled()
-				return
 			if code == KEY_F6:
 				if GameManager.is_defuse_mode() and _hud_is_host() and not _is_paused and not _is_buy_menu_open():
 					_toggle_c4_debug_mode()
@@ -325,6 +323,7 @@ func _process(delta: float) -> void:
 	_tick_tactical_map(delta)
 	_tick_hud_toast(delta)
 	_tick_grenade_hud(delta)
+	_tick_grenade_charge_bar()
 	if fps_lbl != null and fps_lbl.visible:
 		fps_lbl.text = _format_perf_text()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
@@ -332,9 +331,11 @@ func _process(delta: float) -> void:
 		scoreboard_panel.visible = show_tab
 		if show_tab:
 			_refresh_scoreboard()
-	# M2-2C：暂停 / 记分板 / 买枪菜单打开时全图自动收起
-	if _tac_map_open and (_is_paused or show_tab or _is_buy_menu_open()):
-		_set_tac_map_open(false)
+	# M2-2C / M2-3.6：全图战术大地图改为「按住 tactical_map（默认 M）显示、松手立刻关闭」，
+	# 不抢鼠标、不吞 WASD —— 跑图时按住瞄一眼地形，松开马上回到射击视角。
+	var hold_map: bool = Input.is_action_pressed("tactical_map") and not _is_paused and not show_tab and not _is_buy_menu_open()
+	if _tac_map_open != hold_map:
+		_set_tac_map_open(hold_map)
 
 	if _damage_flash_alpha > 0.0:
 		_damage_flash_alpha = maxf(0.0, _damage_flash_alpha - delta * 2.4)
@@ -387,6 +388,62 @@ func _setup_cf_crosshair_canvas() -> void:
 	_crosshair_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair_canvas.draw.connect(_on_crosshair_draw)
 	crosshair_root.add_child(_crosshair_canvas)
+
+
+## M2-3.6：投掷物蓄力力度条（准星下方极简自绘）—— 天蓝 → 琥珀金渐变，松手/切枪立即隐藏
+func _setup_grenade_charge_bar() -> void:
+	_grenade_charge_bar = GrenadeChargeBar.new()
+	_grenade_charge_bar.name = "GrenadeChargeBar"
+	_grenade_charge_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grenade_charge_bar.visible = false
+	add_child(_grenade_charge_bar)
+
+
+## 每帧刷新蓄力条：从本地玩家读取蓄力进度（-1 = 没在蓄力）
+func _tick_grenade_charge_bar() -> void:
+	if _grenade_charge_bar == null:
+		return
+	var ratio: float = -1.0
+	if _local_player != null and is_instance_valid(_local_player) and _local_player.has_method("get_grenade_charge_ratio"):
+		ratio = float(_local_player.get_grenade_charge_ratio())
+	if ratio < 0.0:
+		_grenade_charge_bar.visible = false
+		return
+	var hud_size: Vector2 = get_viewport_rect().size
+	var bar_w: float = 148.0
+	_grenade_charge_bar.size = Vector2(bar_w, 8.0)
+	_grenade_charge_bar.position = Vector2((hud_size.x - bar_w) * 0.5, hud_size.y * 0.5 + 46.0)
+	_grenade_charge_bar.visible = true
+	_grenade_charge_bar.set_ratio(ratio)
+
+
+## 蓄力条自绘：圆角底槽 + 天蓝→琥珀金分段渐变填充（纯 draw_rect，零额外节点开销）
+class GrenadeChargeBar extends Control:
+	const SKY := Color(0.22, 0.74, 0.97, 1.0)
+	const AMBER := Color(1.0, 0.72, 0.24, 1.0)
+	const TRACK := Color(0.05, 0.10, 0.18, 0.62)
+	var _ratio: float = 0.0
+
+	func set_ratio(r: float) -> void:
+		var clamped: float = clampf(r, 0.0, 1.0)
+		if absf(clamped - _ratio) < 0.001:
+			return
+		_ratio = clamped
+		queue_redraw()
+
+	func _draw() -> void:
+		var full := Rect2(Vector2.ZERO, size)
+		draw_rect(full, TRACK, true)
+		var fill_w: float = size.x * _ratio
+		if fill_w <= 0.5:
+			return
+		var steps: int = maxi(1, int(fill_w / 4.0))
+		var seg_w: float = fill_w / float(steps)
+		for i in range(steps):
+			var t: float = float(i) / float(maxi(1, steps - 1))
+			var col: Color = SKY.lerp(AMBER, t)
+			col.a = 0.95
+			draw_rect(Rect2(Vector2(seg_w * float(i), 0.0), Vector2(seg_w + 0.6, size.y)), col, true)
 
 
 ## 创建动态命中标记画布（准星正中心 4 条斜向短线 + 深色描边），并隐藏旧的静止文本 HitMarker
@@ -1149,7 +1206,7 @@ func _make_combat_row(entry: Dictionary, is_incoming: bool) -> Control:
 
 
 ## 部位摘要：头/胸/肢计数，或致命一击的简洁说明
-func _combat_hit_summary(entry: Dictionary, is_incoming: bool) -> String:
+func _combat_hit_summary(entry: Dictionary, _is_incoming: bool) -> String:
 	var parts: Array = []
 	if int(entry.get("head_hits", 0)) > 0:
 		parts.append("头×%d" % int(entry.get("head_hits", 0)))
@@ -2591,13 +2648,10 @@ func _ensure_tac_map_texture() -> void:
 			if img != null and not img.is_empty():
 				_tac_map_tex = ImageTexture.create_from_image(img)
 	if _tac_map_title != null:
-		_tac_map_title.text = "TACTICAL MAP // %s · 按 [M] 关闭" % ("星见学园" if map_key == "starview" else "Dust2")
-
-
-func _toggle_tactical_map() -> void:
-	if _tac_map_root == null:
-		return
-	_set_tac_map_open(not _tac_map_open)
+		var bind_txt: String = "M"
+		if SettingsManager != null and SettingsManager.has_method("get_keybind_label"):
+			bind_txt = String(SettingsManager.get_keybind_label("tactical_map"))
+		_tac_map_title.text = "TACTICAL MAP // %s · 按住 [%s] 查看" % ["星见学园" if map_key == "starview" else "Dust2", bind_txt]
 
 
 func _set_tac_map_open(want_open: bool) -> void:

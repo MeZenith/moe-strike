@@ -1231,7 +1231,7 @@ func _retarget_animation(pack: Dictionary, skel: Skeleton3D, skel_path: NodePath
 		dst_g_rest[i] = skel.get_bone_global_rest(i).basis.get_rotation_quaternion()
 
 	var dst_hips_idx: int = _find_alias_bone(skel, "hips")
-	var dst_hips_rest_pos: Vector3 = skel.get_bone_rest(dst_hips_idx).origin if dst_hips_idx >= 0 else Vector3(0.0, 0.908, 0.0)
+	var _dst_hips_rest_pos: Vector3 = skel.get_bone_rest(dst_hips_idx).origin if dst_hips_idx >= 0 else Vector3(0.0, 0.908, 0.0)
 	var dst_hips_global_y: float = skel.get_bone_global_rest(dst_hips_idx).origin.y if dst_hips_idx >= 0 else 0.908
 	var hips_scale: float = dst_hips_global_y / maxf(0.2, src_hips_y)
 
@@ -1723,7 +1723,7 @@ func _build_crouch_idle_from_walk(crouch_walk: Animation, skel: Skeleton3D, _ske
 ## 把 Hips 旋转/贴地位移与双腿双脚逐帧重采样自已校准的 rifle_crouch_idle 深蹲姿态。
 ## 下半身（Hips/大腿/小腿/脚）深蹲锁死 -> 换弹全程绝不站起；
 ## 上半身（Spine/Chest/双肩/双臂/双手/头）沿用 rifle_reload -> 换匣动作依旧自然。
-func _build_crouch_reload_anim(crouch_idle: Animation, reload_anim: Animation, skel: Skeleton3D, skel_rel_path: NodePath) -> Animation:
+func _build_crouch_reload_anim(crouch_idle: Animation, reload_anim: Animation, skel: Skeleton3D, _skel_rel_path: NodePath) -> Animation:
 	var dst: Animation = reload_anim.duplicate(true)
 	dst.loop_mode = Animation.LOOP_NONE
 	var dst_len: float = maxf(0.1, dst.length)

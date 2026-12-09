@@ -68,6 +68,7 @@ func _ready() -> void:
 	_populate_dropdowns()
 	_apply_ba_panel_style()
 	_connect_controls()
+	_build_keybind_tab()
 	_bind_settings_ui_sfx()
 	refresh_from_manager()
 	# 准星预览盒自绘：draw 信号里直接画，零额外节点零 SubViewport 开销
@@ -695,3 +696,170 @@ func _append_preview_ch_rect(ops: Array, rect: Rect2, col: Color, with_outline: 
 	if with_outline:
 		ops.append(["rect", rect.grow(outline_px), outline_col, true, -1.0])
 	ops.append(["rect", rect, col, true, -1.0])
+
+
+# ==============================================================================
+# M2-3.6：按键设置页签 —— 纯代码构建，沿用暗夜学园玻璃风，绝不改动 SettingsUI.tscn
+# ==============================================================================
+
+## 正在监听改键的动作名（空串表示当前没在监听）
+var _keybind_listening_action: String = ""
+## 正在监听改键的那颗按钮（监听结束要把文案复原）
+var _keybind_listening_btn: Button = null
+
+
+## 构建「按键设置」页签：动作清单 + 逐行改键按钮 + 恢复默认
+func _build_keybind_tab() -> void:
+	var tabs := get_node_or_null("Center/Card/VBox/Tabs") as TabContainer
+	if tabs == null or tabs.has_node("KeybindsPage"):
+		return
+
+	var page := MarginContainer.new()
+	page.name = "KeybindsPage"
+	page.add_theme_constant_override("margin_left", 6)
+	page.add_theme_constant_override("margin_right", 6)
+	page.add_theme_constant_override("margin_top", 4)
+	page.add_theme_constant_override("margin_bottom", 4)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	page.add_child(col)
+
+	var hint := Label.new()
+	hint.text = "点击右侧按键 → 按下任意键盘键 / 鼠标键完成重绑（按 ESC 取消）"
+	hint.add_theme_color_override("font_color", TEXT_MUTED)
+	hint.add_theme_font_size_override("font_size", 12)
+	col.add_child(hint)
+
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+
+	var rows := VBoxContainer.new()
+	rows.name = "KeybindRows"
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 6)
+	scroll.add_child(rows)
+	for def in SettingsManager.KEYBIND_ACTIONS:
+		rows.add_child(_make_keybind_row(def))
+
+	var footer := HBoxContainer.new()
+	footer.add_theme_constant_override("separation", 10)
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	footer.add_child(spacer)
+	var reset_btn := Button.new()
+	reset_btn.text = "恢复默认按键"
+	reset_btn.custom_minimum_size = Vector2(132, 32)
+	reset_btn.pressed.connect(func() -> void:
+		SettingsManager.play_ui_sound("back")
+		SettingsManager.reset_keybinds()
+		_refresh_keybind_rows()
+	)
+	footer.add_child(reset_btn)
+	col.add_child(footer)
+
+	tabs.add_child(page)
+	tabs.set_tab_title(tabs.get_tab_count() - 1, "按键设置")
+	if SettingsManager != null and not SettingsManager.keybinds_changed.is_connected(_on_keybinds_changed):
+		SettingsManager.keybinds_changed.connect(_on_keybinds_changed)
+
+
+## 单行动作行：左侧动作中文名，右侧当前按键按钮
+func _make_keybind_row(def: Dictionary) -> Control:
+	var action: String = String(def["action"])
+	var row := HBoxContainer.new()
+	row.name = "Row_" + action
+	row.add_theme_constant_override("separation", 12)
+
+	var name_lbl := Label.new()
+	name_lbl.text = String(def["label"])
+	name_lbl.custom_minimum_size = Vector2(190, 0)
+	name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	name_lbl.add_theme_color_override("font_color", TEXT_MAIN)
+	name_lbl.add_theme_font_size_override("font_size", 13)
+	row.add_child(name_lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
+
+	var btn := Button.new()
+	btn.name = "Bind_" + action
+	btn.custom_minimum_size = Vector2(150, 32)
+	btn.text = SettingsManager.get_keybind_label(action)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.add_theme_color_override("font_color", SKY_BLUE)
+	btn.pressed.connect(func() -> void:
+		_start_keybind_listen(action, btn)
+	)
+	row.add_child(btn)
+	return row
+
+
+## 刷新全部改键按钮文案（改键完成 / 恢复默认 / 外部改动后调用）
+func _refresh_keybind_rows() -> void:
+	var rows := get_node_or_null("Center/Card/VBox/Tabs/KeybindsPage/KeybindRows")
+	if rows == null:
+		return
+	for def in SettingsManager.KEYBIND_ACTIONS:
+		var action: String = String(def["action"])
+		var btn := rows.get_node_or_null("Row_" + action + "/Bind_" + action) as Button
+		if btn != null:
+			btn.text = SettingsManager.get_keybind_label(action)
+
+
+func _on_keybinds_changed() -> void:
+	if _keybind_listening_btn != null and is_instance_valid(_keybind_listening_btn):
+		return
+	_refresh_keybind_rows()
+
+
+## 进入监听态：这颗按钮变成「按下任意键…」，下一次按键 / 鼠标键即写入
+func _start_keybind_listen(action: String, btn: Button) -> void:
+	SettingsManager.play_ui_sound("click")
+	_cancel_keybind_listen()
+	_keybind_listening_action = action
+	_keybind_listening_btn = btn
+	if btn != null and is_instance_valid(btn):
+		btn.text = "按下任意键…"
+
+
+## 退出监听态并把按钮文案还原成当前绑定
+func _cancel_keybind_listen() -> void:
+	var had: String = _keybind_listening_action
+	_keybind_listening_action = ""
+	if _keybind_listening_btn != null and is_instance_valid(_keybind_listening_btn):
+		_keybind_listening_btn.text = SettingsManager.get_keybind_label(had)
+	_keybind_listening_btn = null
+
+
+func _input(event: InputEvent) -> void:
+	if _keybind_listening_action.is_empty():
+		return
+	var action: String = _keybind_listening_action
+	if event is InputEventKey:
+		var key_ev := event as InputEventKey
+		if not key_ev.pressed or key_ev.echo:
+			return
+		var code: int = int(key_ev.physical_keycode) if key_ev.physical_keycode != 0 else int(key_ev.keycode)
+		if code == KEY_ESCAPE:
+			SettingsManager.play_ui_sound("back")
+			_cancel_keybind_listen()
+			get_viewport().set_input_as_handled()
+			return
+		SettingsManager.set_keybind(action, false, code)
+		SettingsManager.play_ui_sound("equip_confirm")
+		_cancel_keybind_listen()
+		_refresh_keybind_rows()
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if not mb.pressed:
+			return
+		SettingsManager.set_keybind(action, true, int(mb.button_index))
+		SettingsManager.play_ui_sound("equip_confirm")
+		_cancel_keybind_listen()
+		_refresh_keybind_rows()
+		get_viewport().set_input_as_handled()

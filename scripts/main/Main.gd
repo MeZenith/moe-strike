@@ -51,6 +51,21 @@ const M200_PREWARM_PATHS: Array[String] = [
 	"res://assets/ui/kill_icons/m200_huanying/kill_icon_5_headshot.png",
 ]
 
+## M2-3.6：全量第一人称资产目录 —— Loading 期一次性把烘焙动画 / 手枪 / 匕首 / 投掷物全部读进内存并预热显存，
+## 进局后切枪、切刀、切雷 0 卡顿（新美术资产丢进这些目录即自动纳入预热，无需再改代码）
+const FP_ASSET_DIRS: Array[String] = [
+	"res://assets/weapons/fp_anims",
+	"res://assets/weapons/original/m200_huanying",
+	"res://assets/weapons/original/grenades",
+]
+
+## M2-3.6：目录扫描之外的散装第一人称模型（手枪 / 匕首本体）
+const FP_SINGLE_MODELS: Array[String] = [
+	"res://assets/weapons/original/usps.glb",
+	"res://assets/weapons/original/deagle.glb",
+	"res://assets/weapons/original/knife_sakura.glb",
+]
+
 
 func _ready() -> void:
 	NetworkManager.match_started.connect(_on_match_started)
@@ -153,12 +168,14 @@ func _collect_prewarm_paths() -> Array[String]:
 	for p in M200_PREWARM_PATHS:
 		_push_unique_path(out, seen, p)
 
-	# 1) 当前装备皮肤的第一人称模型 + 第三人称模型（槽位全量，切枪第一刀不再现读磁盘）
+	# 1) 全量武器模型：第一人称 v_model + 第三人称 w_model 全部预热（切任何枪都不再读盘）
 	if WeaponDB != null:
 		for wid in WeaponDB.get_weapon_ids():
 			_push_unique_path(out, seen, WeaponDB.resolve_viewmodel_path(wid))
 			var w: Dictionary = WeaponDB.get_weapon(wid)
+			_push_unique_path(out, seen, String(w.get("v_model", "")))
 			_push_unique_path(out, seen, String(w.get("p_model", "")))
+			_push_unique_path(out, seen, String(w.get("w_model", "")))
 			# 该武器所有枪声/换弹/拉栓音效一并预热
 			var sounds: Dictionary = w.get("sounds", {})
 			for key in sounds.keys():
@@ -168,6 +185,12 @@ func _collect_prewarm_paths() -> Array[String]:
 				elif value is Array:
 					for one in value:
 						_push_unique_path(out, seen, String(one))
+
+	# 1b) M2-3.6：三姐妹全套第一人称烘焙动画 / 手枪 / 匕首 / 四款投掷物，目录级扫描全收
+	for dir_path in FP_ASSET_DIRS:
+		_collect_glb_dir(out, seen, dir_path)
+	for single in FP_SINGLE_MODELS:
+		_push_unique_path(out, seen, single)
 
 	# 2) 本局玩家装备的角色立绘 / 第一人称手臂（角色模型本体由世界场景自行加载，不在此重复占内存）
 	if SkinDB != null:
@@ -186,6 +209,17 @@ func _push_unique_path(out: Array[String], seen: Dictionary, path: String) -> vo
 		return
 	seen[p] = true
 	out.append(p)
+
+
+## M2-3.6：扫描目录下所有 .glb / .gltf，纳入预热清单（新资产丢进目录即自动生效）
+func _collect_glb_dir(out: Array[String], seen: Dictionary, dir_path: String) -> void:
+	var dir: DirAccess = DirAccess.open(dir_path)
+	if dir == null:
+		return
+	for file_name in dir.get_files():
+		var lower: String = String(file_name).to_lower()
+		if lower.ends_with(".glb") or lower.ends_with(".gltf"):
+			_push_unique_path(out, seen, dir_path.path_join(String(file_name)))
 
 
 ## 跨帧等待一帧：不依赖节点是否已挂进场景树（预热流程在无头自检里可脱离树独立跑完）
@@ -223,27 +257,54 @@ func _prewarm_match_weapons_and_skins() -> void:
 	print("[Main] 本局资源预热完成：%d / %d 项已驻留内存" % [loaded, paths.size()])
 
 
-## 静默 GPU 预热：把 M200 第一人称模型实例化到地下 500 米，挂 2 帧让材质/Shader/纹理真正提交显存，再彻底销毁
+## 静默 GPU 预热：把全部第一人称模型分批实例化到地下 500 米，每批挂 2 帧让材质/Shader/纹理
+## 真正提交显存后再销毁 —— M2-3.6 起覆盖三姐妹烘焙动画 / 手枪 / 匕首 / 四款投掷物，切任何东西都不卡
 func _prewarm_gpu_upload() -> void:
-	var fp_path: String = M200_PREWARM_PATHS[0]
-	if not ResourceLoader.exists(fp_path):
-		return
-	var packed: PackedScene = ResourceLoader.load(fp_path) as PackedScene
-	if packed == null:
+	var models: Array[String] = []
+	var seen: Dictionary = {}
+	for dir_path in FP_ASSET_DIRS:
+		_collect_glb_dir(models, seen, dir_path)
+	for single in FP_SINGLE_MODELS:
+		_push_unique_path(models, seen, single)
+	for m200_path in M200_PREWARM_PATHS:
+		if String(m200_path).to_lower().ends_with(".glb"):
+			_push_unique_path(models, seen, String(m200_path))
+	if models.is_empty():
 		return
 	if _prewarm_stage == null or not is_instance_valid(_prewarm_stage):
 		_prewarm_stage = Node3D.new()
 		_prewarm_stage.name = "PrewarmStage"
 		world_container.add_child(_prewarm_stage)
-	var inst: Node3D = packed.instantiate() as Node3D
-	if inst == null:
-		return
-	inst.position = Vector3(0.0, -500.0, 0.0)
-	_prewarm_stage.add_child(inst)
-	await _await_frame()
-	await _await_frame()
-	inst.queue_free()
-	await _await_frame()
+
+	var batch: Array[Node3D] = []
+	for path in models:
+		if not ResourceLoader.exists(path):
+			continue
+		var packed: PackedScene = ResourceLoader.load(path) as PackedScene
+		if packed == null:
+			continue
+		var inst: Node3D = packed.instantiate() as Node3D
+		if inst == null:
+			continue
+		inst.position = Vector3(0.0, -500.0, 0.0)
+		_prewarm_stage.add_child(inst)
+		batch.append(inst)
+		if batch.size() >= 6:
+			await _await_frame()
+			await _await_frame()
+			for node_inst in batch:
+				if is_instance_valid(node_inst):
+					node_inst.queue_free()
+			batch.clear()
+			await _await_frame()
+	if not batch.is_empty():
+		await _await_frame()
+		await _await_frame()
+		for node_inst in batch:
+			if is_instance_valid(node_inst):
+				node_inst.queue_free()
+		batch.clear()
+		await _await_frame()
 	if _prewarm_stage != null and is_instance_valid(_prewarm_stage) and _prewarm_stage.get_child_count() == 0:
 		_prewarm_stage.queue_free()
 		_prewarm_stage = null

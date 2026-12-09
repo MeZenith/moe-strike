@@ -114,7 +114,7 @@ func _apply_dedicated_config(port: int) -> int:
 	var cli_max: int = get_cli_value("max-players").to_int()
 	if cli_max >= 2:
 		match_config["max_players"] = clampi(cli_max, 2, MAX_CLIENTS)
-	match_config["team_size"] = clampi(int(match_config.get("max_players", 10)) / 2, 1, 8)
+	match_config["team_size"] = clampi(int(float(int(match_config.get("max_players", 10))) / 2.0), 1, 8)
 
 	var cli_bots: String = get_cli_value("bots").to_lower()
 	if cli_bots == "true" or cli_bots == "1":
