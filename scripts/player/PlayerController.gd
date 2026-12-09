@@ -74,6 +74,21 @@ const DROP_UPWARD_SPEED := 2.2       # 丢出瞬间的上扬初速（m/s）
 const PICKUP_RANGE := 1.45           # 自动拾取判定距离（m）
 var _pending_pickup_check: float = 0.0
 var _grenade_slot_index: int = 0    # 4 号键投掷物循环位置（grenades 列表为空时不使用）
+
+# ==============================================================================
+# M2-2B C4 长按交互：安装 / 拆除（期间锁死位移与开火，松手立即中断）
+# ==============================================================================
+const C4_PLANT_TIME: float = 3.2
+const C4_DEFUSE_TIME: float = 8.0
+const C4_DEFUSE_TIME_KIT: float = 4.0
+const C4_INTERACT_RANGE: float = 2.4     # 拆包判定距离
+const C4_PICKUP_RANGE: float = 1.6       # 拾包判定距离（由 C4Bomb 服务端检测）
+## "" = 空闲 / "plant" = 正在安装 / "defuse" = 正在拆除
+var _c4_action: String = ""
+var _c4_action_elapsed: float = 0.0
+var _c4_action_total: float = 0.0
+var _c4_action_site: String = ""
+
 var _mag_refilled_early: bool = false  # M200 在 1.500s 拍紧弹夹瞬间提前补满，避免尾段重复扣备弹
 var infinite_ammo: bool = false     # 靶场训练场默认开启无限备弹（按 B 控台可随时开关）
 var is_reloading: bool = false
@@ -362,8 +377,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			if range_ctrl != null and range_ctrl.has_method("try_interact_weapon_table") and range_ctrl.try_interact_weapon_table(self):
 				get_viewport().set_input_as_handled()
 				return
+		# M2-2B 智能 E：拆包 → 下包 → 都不满足才飞踢
+		if _try_start_c4_action():
+			get_viewport().set_input_as_handled()
+			return
 		# E 键奥特飞踢彩蛋（爆头一击必杀）
 		_try_flying_kick()
+	elif event.is_action_released("flying_kick"):
+		# 松开 E 立刻中断下包 / 拆包进度
+		if not _c4_action.is_empty():
+			cancel_c4_action()
 
 
 ## ==============================================================================
@@ -562,9 +585,13 @@ func _process_local_player(delta: float) -> void:
 	_is_crouching = Input.is_action_pressed("crouch")
 	_update_crouch_geometry(delta)
 
+	# M2-2B：长按下包 / 拆包期间锁死位移（进度推进与中断判定都在这里）
+	_update_c4_action(delta)
+	var c4_locked: bool = not _c4_action.is_empty()
+
 	# 读取 WASD 输入，转成世界水平期望方向（爆破准备冻结期锁死位移，仍允许转头观察）
 	var input_vec := Vector2.ZERO
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
 		input_vec = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish_dir := (global_transform.basis * Vector3(input_vec.x, 0.0, input_vec.y))
 	wish_dir.y = 0.0
@@ -582,6 +609,11 @@ func _process_local_player(delta: float) -> void:
 	# 调用封装好的 GoldSrc + CF 身法（亲民静音鬼跳 + 跳蹲二段高跳）推进速度
 	_step_cf_movement_and_jumps(wish_dir, max_spd, was_on_floor, jump_just_pressed, crouch_just_pressed, is_walking, delta)
 
+	# 下包 / 拆包期间彻底钉在原地，连惯性滑步也不许有
+	if c4_locked:
+		velocity.x = 0.0
+		velocity.z = 0.0
+
 	move_and_slide()
 	_was_on_floor_prev = was_on_floor
 	_was_crouching_prev = _is_crouching
@@ -596,11 +628,18 @@ func _process_local_player(delta: float) -> void:
 
 	# 开火检测（支持自动连发与单发）
 	var want_fire: bool = false
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
 		if bool(w.get("auto", false)):
 			want_fire = Input.is_action_pressed("fire")
 		else:
 			want_fire = Input.is_action_just_pressed("fire")
+	# 切到 5 号 C4 时，按住左键同样可以在包点内下包（松开即中断）
+	if current_weapon_id == "c4" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen:
+		if Input.is_action_pressed("fire"):
+			if _c4_action.is_empty():
+				_try_start_c4_action()
+		elif _c4_action == "plant":
+			cancel_c4_action()
 	if want_fire and _fire_cd <= 0.0 and not is_reloading and _kick_active_timer <= 0.0:
 		_execute_primary_fire()
 
@@ -968,8 +1007,13 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	else:
 		_fire_cd = float(w_cfg.get("draw_time", 0.28))
 
-	if view_model.has_method("equip_weapon"):
-		view_model.equip_weapon(weapon_id, is_silenced)
+	if weapon_id == "c4":
+		# C4 没有枪模：收起第一人称武器模型，避免上一个枪模残留在屏幕上
+		view_model.visible = false
+	else:
+		view_model.visible = true
+		if view_model.has_method("equip_weapon"):
+			view_model.equip_weapon(weapon_id, is_silenced)
 	# 第三人称观察模式下同步换枪；切到主武器（AK/M4/AWP）时触发侧身拔枪过渡动作
 	if _is_third_person and vrm_avatar != null:
 		if vrm_avatar.has_method("equip_third_person_weapon"):
@@ -1066,6 +1110,9 @@ func _try_switch_c4() -> void:
 func _try_drop_current_weapon() -> void:
 	if not is_alive or is_reloading:
 		return
+	if current_weapon_id == "c4":
+		_drop_c4()
+		return
 	var wid := current_weapon_id
 	var w := WeaponDB.get_weapon(wid)
 	if w.is_empty() or not bool(w.get("droppable", false)):
@@ -1083,6 +1130,7 @@ func _try_drop_current_weapon() -> void:
 			int(ammo_reserve.get(wid, 0)), _calc_drop_velocity(), peer_id)
 	owned_slots[slot] = ""
 	_switch_after_drop()
+	_sync_slots_to_defuse()
 
 
 ## 丢枪初速：相机前方 0.8m + 略微上扬
@@ -1109,6 +1157,198 @@ func _spawn_dropped_weapon_local(wid: String, slot: String, mag: int, reserve: i
 	var drop := GameManager.spawn_dropped_weapon(wid, slot, mag, reserve,
 		_get_drop_spawn_position(), init_vel, dropper_id)
 	return drop
+
+
+# ==============================================================================
+# M2-2B C4：持包判定 / 丢包 / 长按安装与拆除
+# ==============================================================================
+
+## 是否持有 C4 爆破包
+func has_c4() -> bool:
+	return bool(owned_slots.get("c4", false))
+
+
+## 供 DefuseManager / GameManager 回写账本用的投掷物列表副本
+func get_grenade_list() -> Array:
+	return (owned_slots.get("grenades", []) as Array).duplicate()
+
+
+## 给 HUD 读的 C4 交互状态：
+##   {action: "plant"|"defuse"|"", progress: 0..1, remaining: 秒, total: 秒, site: "A"/"B"}
+func get_c4_action_state() -> Dictionary:
+	return {
+		"action": _c4_action,
+		"progress": 0.0 if _c4_action_total <= 0.0 else clampf(_c4_action_elapsed / _c4_action_total, 0.0, 1.0),
+		"remaining": maxf(0.0, _c4_action_total - _c4_action_elapsed),
+		"total": _c4_action_total,
+		"site": _c4_action_site,
+	}
+
+
+## 准星下方的交互提示文案（空串表示不显示）
+func get_c4_prompt() -> String:
+	if not is_alive or round_frozen:
+		return ""
+	if GameManager.defuse == null:
+		return ""
+	var mgr: Node = GameManager.defuse
+	if mgr == null:
+		return ""
+	var planted: bool = bool(mgr.bomb_planted)
+	if planted:
+		if team != NetworkManager.TEAM_BLUE:
+			return ""
+		var bomb: Node3D = GameManager.active_c4
+		if bomb == null or not is_instance_valid(bomb):
+			return ""
+		if global_position.distance_to(bomb.global_position) > C4_INTERACT_RANGE:
+			return ""
+		var kit: bool = false
+		if mgr.has_method("has_defuse_kit"):
+			kit = bool(mgr.has_defuse_kit(peer_id))
+		return "[长按 E] 拆除 C4（%s 秒%s）" % [
+			"4.0" if kit else "8.0",
+			" · 拆弹钳" if kit else "",
+		]
+	if team != NetworkManager.TEAM_RED or not has_c4():
+		return ""
+	var site: String = _current_bomb_site()
+	if site.is_empty():
+		return ""
+	return "[长按 E] 在 %s 点安装 C4" % site
+
+
+## 当前脚下所处包点（A / B / 空）
+func _current_bomb_site() -> String:
+	var world := GameManager.world_root
+	if world == null:
+		return ""
+	if world.has_method("get_bomb_site_at"):
+		return String(world.get_bomb_site_at(global_position))
+	return ""
+
+
+## 丢包：在相机前方抛出 C4（掉落态），自动切回手枪/步枪
+func _drop_c4() -> void:
+	if not has_c4():
+		return
+	owned_slots["c4"] = false
+	var aim := _get_aim_transform()
+	var forward: Vector3 = -aim.basis.z.normalized()
+	var pos: Vector3 = aim.origin + forward * DROP_FORWARD_DISTANCE
+	pos.y = maxf(pos.y, global_position.y + 0.9)
+	var vel: Vector3 = forward * 2.6 + Vector3.UP * DROP_UPWARD_SPEED
+	if multiplayer.is_server() or multiplayer.multiplayer_peer == null:
+		GameManager.request_drop_c4(peer_id, pos, vel)
+	else:
+		_request_drop_c4.rpc_id(1, pos, vel)
+	_switch_after_drop()
+	_emit_hud_state()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_drop_c4(pos: Vector3, vel: Vector3) -> void:
+	if not multiplayer.is_server() or not has_c4():
+		return
+	owned_slots["c4"] = false
+	GameManager.request_drop_c4(peer_id, pos, vel)
+	_switch_after_drop()
+	_emit_hud_state()
+
+
+## 智能 E：优先拆包 → 再下包 → 都不满足才交给飞踢彩蛋
+## 返回 true 表示本次按键已被 C4 交互消费
+func _try_start_c4_action() -> bool:
+	if not is_alive or round_frozen:
+		return false
+	if GameManager.defuse == null:
+		return false
+	var mgr: Node = GameManager.defuse
+	# 优先级 1：保卫者长按拆包
+	if bool(mgr.bomb_planted) and team == NetworkManager.TEAM_BLUE:
+		var bomb: Node3D = GameManager.active_c4
+		if bomb != null and is_instance_valid(bomb) and global_position.distance_to(bomb.global_position) <= C4_INTERACT_RANGE:
+			var kit: bool = bool(mgr.has_defuse_kit(peer_id)) if mgr.has_method("has_defuse_kit") else false
+			_begin_c4_action("defuse", C4_DEFUSE_TIME_KIT if kit else C4_DEFUSE_TIME, String(mgr.bomb_site))
+			return true
+	# 优先级 2：潜伏者在包点内长按下包（手里拿枪或已切 5 号 C4 都行）
+	if team == NetworkManager.TEAM_RED and has_c4() and not bool(mgr.bomb_planted):
+		var site: String = _current_bomb_site()
+		if not site.is_empty():
+			_begin_c4_action("plant", C4_PLANT_TIME, site)
+			return true
+	return false
+
+
+func _begin_c4_action(action: String, total: float, site: String) -> void:
+	_c4_action = action
+	_c4_action_elapsed = 0.0
+	_c4_action_total = maxf(0.01, total)
+	_c4_action_site = site
+	is_reloading = false
+	scope_level = 0
+
+
+## 中途放弃（松手 / 阵亡 / 出圈 / 冻结）
+func cancel_c4_action() -> void:
+	_c4_action = ""
+	_c4_action_elapsed = 0.0
+	_c4_action_total = 0.0
+	_c4_action_site = ""
+
+
+## 每帧推进长按进度：条件不满足立刻中断
+func _update_c4_action(delta: float) -> void:
+	if _c4_action.is_empty():
+		return
+	if not is_alive or round_frozen:
+		cancel_c4_action()
+		return
+	var mgr: Node = GameManager.defuse
+	if mgr == null:
+		cancel_c4_action()
+		return
+	if _c4_action == "plant":
+		if not has_c4() or bool(mgr.bomb_planted) or _current_bomb_site() != _c4_action_site:
+			cancel_c4_action()
+			return
+	else:
+		var bomb: Node3D = GameManager.active_c4
+		if not bool(mgr.bomb_planted) or bomb == null or not is_instance_valid(bomb) \
+				or global_position.distance_to(bomb.global_position) > C4_INTERACT_RANGE:
+			cancel_c4_action()
+			return
+	_c4_action_elapsed += delta
+	if _c4_action_elapsed >= _c4_action_total:
+		_finish_c4_action()
+
+
+func _finish_c4_action() -> void:
+	var action: String = _c4_action
+	var site: String = _c4_action_site
+	cancel_c4_action()
+	if action == "plant":
+		if multiplayer.is_server() or multiplayer.multiplayer_peer == null:
+			GameManager.request_plant_c4(peer_id, site)
+		else:
+			_request_c4_action.rpc_id(1, "plant", site)
+	elif action == "defuse":
+		if multiplayer.is_server() or multiplayer.multiplayer_peer == null:
+			GameManager.request_defuse_c4(peer_id)
+		else:
+			_request_c4_action.rpc_id(1, "defuse", site)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _request_c4_action(action: String, site: String) -> void:
+	if not multiplayer.is_server():
+		return
+	if not is_alive:
+		return
+	if action == "plant":
+		GameManager.request_plant_c4(peer_id, site)
+	elif action == "defuse":
+		GameManager.request_defuse_c4(peer_id)
 
 
 ## 掉落物生成点：相机前方 0.8m、略微抬高，避免一落地就和玩家脚底重叠
@@ -1153,7 +1393,22 @@ func try_auto_pickup(drop_node: Node3D) -> bool:
 	ammo_reserve[wid] = int(drop_node.get("reserve_ammo"))
 	_equip_weapon(wid)
 	drop_node.pick_up()
+	_sync_slots_to_defuse()
 	return true
+
+
+## 丢枪 / 拾枪后把真实槽位回写给爆破账本（服务端权威）
+func _sync_slots_to_defuse() -> void:
+	if not multiplayer.is_server():
+		return
+	if GameManager.defuse == null or not GameManager.defuse.has_method("sync_loadout_from_player"):
+		return
+	GameManager.defuse.sync_loadout_from_player(peer_id, {
+		"primary": String(owned_slots.get("primary", "")),
+		"secondary": String(owned_slots.get("secondary", "usps")),
+		"melee": String(owned_slots.get("melee", "knife")),
+		"grenades": get_grenade_list(),
+	})
 
 
 ## 每帧扫描附近地面武器并尝试自动拾取（只有本地玩家执行，避免多人重复拾取）
@@ -1435,6 +1690,9 @@ func force_equip_weapon_and_skin(weapon_id: String, skin_id: String = "") -> voi
 
 ## F 键彩蛋：奥特飞踢！向前高燃飞扑冲刺，踢中敌人头部直接一击必杀！
 func _try_flying_kick() -> void:
+	# M2-2B：冻结期严禁奥特飞踢冲出出生点
+	if round_frozen:
+		return
 	if kick_cooldown_left > 0.0 or _kick_active_timer > 0.0:
 		return
 	var cfg: Dictionary = WeaponDB.FLYING_KICK
@@ -1859,6 +2117,13 @@ func _set_spectate_target_hidden(pid: int, hidden: bool) -> void:
 	var avatar: Node3D = node.get("vrm_avatar") as Node3D
 	if avatar != null and is_instance_valid(avatar):
 		avatar.visible = not hidden
+	# M2-2B：观战队友时同步收起头顶蓝色菱形标，避免三角标糊在镜头上
+	var marker: Node3D = node.get("_ally_marker") as Node3D
+	if marker != null and is_instance_valid(marker):
+		if hidden:
+			marker.visible = false
+		else:
+			marker.visible = is_alive
 
 
 func _restore_hidden_spectate_target() -> void:
@@ -2202,6 +2467,7 @@ func _emit_hud_state() -> void:
 		"spread": current_spread_px,
 		"respawn_left": _respawn_left,
 		"third_person": _is_third_person,
+		"c4_held": has_c4(),
 	})
 
 

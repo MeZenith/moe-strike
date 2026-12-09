@@ -117,6 +117,12 @@ var _defuse_hud_timer: float = 0.0
 # M2-2A 返工：死亡观战状态条 / 阵亡战损回执
 var _spectate_panel: PanelContainer = null
 var _spectate_lbl: Label = null
+## M2-2B：C4 交互胶囊 + 下包 / 拆包进度条
+var _c4_prompt_panel: PanelContainer = null
+var _c4_prompt_lbl: Label = null
+var _c4_progress_root: VBoxContainer = null
+var _c4_progress_lbl: Label = null
+var _c4_progress_bar: ProgressBar = null
 var _combat_root: PanelContainer = null
 var _combat_in_title: Control = null
 var _combat_in_lbl: Label = null
@@ -417,11 +423,18 @@ func _on_player_hud_state(state: Dictionary) -> void:
 		ammo_res_lbl.text = "/ %03d" % res
 
 	var active_slot: int = WeaponDB.get_slot_by_weapon_id(wid)
+	var c4_held: bool = bool(state.get("c4_held", false))
 	for i in range(slot_box.get_child_count()):
 		var lbl := slot_box.get_child(i) as Label
 		if lbl != null:
 			var is_cur := (i + 1 == active_slot)
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.48, 0.76) if is_cur else Color(1.0, 1.0, 1.0, 0.55))
+			var col := Color(1.0, 0.48, 0.76)
+			# M2-2B：持有 C4 时 5 号槽亮琥珀金，提醒潜伏者"你身上有包"
+			if (i + 1) == 5 and c4_held:
+				col = Color(1.0, 0.78, 0.30)
+			elif not is_cur:
+				col = Color(1.0, 1.0, 1.0, 0.55)
+			lbl.add_theme_color_override("font_color", col)
 			lbl.add_theme_font_size_override("font_size", 16 if is_cur else 12)
 
 	var is_tp: bool = bool(state.get("third_person", false))
@@ -622,6 +635,133 @@ func _setup_defuse_hud() -> void:
 
 	_build_spectate_bar()
 	_build_combat_card()
+	_build_c4_interaction()
+
+
+## M2-2B：准星下方的 C4 交互胶囊（[长按 E] 安装 / 拆除）
+func _build_c4_interaction() -> void:
+	var root := VBoxContainer.new()
+	root.name = "C4InteractRoot"
+	root.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	root.anchor_left = 0.5
+	root.anchor_right = 0.5
+	root.offset_left = -260.0
+	root.offset_right = 260.0
+	root.offset_top = 236.0
+	root.offset_bottom = 360.0
+	root.alignment = BoxContainer.ALIGNMENT_BEGIN
+	root.add_theme_constant_override("separation", 8)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	# 胶囊：暗夜玻璃 + 细边，文字随动作换色
+	_c4_prompt_panel = PanelContainer.new()
+	_c4_prompt_panel.name = "C4Prompt"
+	_c4_prompt_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.094, 0.169, 0.86)
+	sb.border_color = HUD_SKY_SOFT
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(9)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	sb.shadow_size = 14
+	sb.content_margin_left = 16
+	sb.content_margin_right = 16
+	sb.content_margin_top = 7
+	sb.content_margin_bottom = 7
+	_c4_prompt_panel.add_theme_stylebox_override("panel", sb)
+	_c4_prompt_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_c4_prompt_panel)
+
+	_c4_prompt_lbl = Label.new()
+	_c4_prompt_lbl.name = "C4PromptLabel"
+	_c4_prompt_lbl.text = ""
+	_c4_prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_c4_prompt_lbl.add_theme_font_size_override("font_size", 14)
+	_c4_prompt_lbl.add_theme_color_override("font_color", HUD_SKY)
+	_c4_prompt_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_c4_prompt_panel.add_child(_c4_prompt_lbl)
+	_c4_prompt_panel.visible = false
+
+	# 进度条容器：标题 + 280px 发光填充条
+	_c4_progress_root = VBoxContainer.new()
+	_c4_progress_root.name = "C4ProgressRoot"
+	_c4_progress_root.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_c4_progress_root.add_theme_constant_override("separation", 5)
+	_c4_progress_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_c4_progress_root)
+
+	_c4_progress_lbl = Label.new()
+	_c4_progress_lbl.name = "C4ProgressLabel"
+	_c4_progress_lbl.text = ""
+	_c4_progress_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_c4_progress_lbl.add_theme_font_size_override("font_size", 13)
+	_c4_progress_lbl.add_theme_color_override("font_color", HUD_TEXT)
+	_c4_progress_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.7))
+	_c4_progress_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_c4_progress_root.add_child(_c4_progress_lbl)
+
+	_c4_progress_bar = ProgressBar.new()
+	_c4_progress_bar.name = "C4ProgressBar"
+	_c4_progress_bar.custom_minimum_size = Vector2(280.0, 8.0)
+	_c4_progress_bar.min_value = 0.0
+	_c4_progress_bar.max_value = 1.0
+	_c4_progress_bar.step = 0.0
+	_c4_progress_bar.value = 0.0
+	_c4_progress_bar.show_percentage = false
+	var bar_bg := StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.04, 0.07, 0.13, 0.92)
+	bar_bg.set_corner_radius_all(4)
+	bar_bg.set_border_width_all(1)
+	bar_bg.border_color = Color(1.0, 1.0, 1.0, 0.12)
+	var bar_fill := StyleBoxFlat.new()
+	bar_fill.bg_color = HUD_SKY
+	bar_fill.set_corner_radius_all(4)
+	bar_fill.shadow_color = Color(0.22, 0.74, 0.97, 0.65)
+	bar_fill.shadow_size = 8
+	_c4_progress_bar.add_theme_stylebox_override("background", bar_bg)
+	_c4_progress_bar.add_theme_stylebox_override("fill", bar_fill)
+	_c4_progress_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_c4_progress_root.add_child(_c4_progress_bar)
+	_c4_progress_root.visible = false
+
+
+## 每帧刷新 C4 交互提示与长按进度（仅爆破模式）
+func _refresh_c4_interaction() -> void:
+	if _c4_prompt_panel == null or _c4_progress_root == null:
+		return
+	if not GameManager.is_defuse_mode() or _local_player == null or not is_instance_valid(_local_player):
+		_c4_prompt_panel.visible = false
+		_c4_progress_root.visible = false
+		return
+
+	var prompt: String = ""
+	if _local_player.has_method("get_c4_prompt"):
+		prompt = String(_local_player.call("get_c4_prompt"))
+	var action: Dictionary = {}
+	if _local_player.has_method("get_c4_action_state"):
+		action = _local_player.call("get_c4_action_state") as Dictionary
+	var kind: String = String(action.get("action", ""))
+	var acting: bool = not kind.is_empty()
+
+	_c4_prompt_panel.visible = (not acting) and not prompt.is_empty()
+	if _c4_prompt_panel.visible:
+		_c4_prompt_lbl.text = prompt
+		# 拆包走天蓝、下包走琥珀，和包点主题色区分开
+		_c4_prompt_lbl.add_theme_color_override("font_color", HUD_SKY if prompt.contains("拆除") else Color(1.0, 0.78, 0.34))
+
+	_c4_progress_root.visible = acting
+	if not acting:
+		return
+	var remaining: float = float(action.get("remaining", 0.0))
+	var progress: float = float(action.get("progress", 0.0))
+	_c4_progress_bar.value = progress
+	var title: String = "正在安装 C4" if kind == "plant" else "正在拆除 C4"
+	_c4_progress_lbl.text = "%s ... %.1fs" % [title, maxf(0.0, remaining)]
+	var fill_col: Color = Color(1.0, 0.72, 0.28) if kind == "plant" else HUD_SKY
+	var fill := _c4_progress_bar.get_theme_stylebox("fill") as StyleBoxFlat
+	if fill != null:
+		fill.bg_color = fill_col
 
 
 ## 观战状态条：屏幕底部正中（仅观战时显示）
@@ -987,7 +1127,12 @@ func _update_defuse_hud(delta: float) -> void:
 	if int(mgr.phase) == DEFUSE_PHASE_FREEZE:
 		hint += " · 按 [B] 买枪"
 	elif int(mgr.phase) == DEFUSE_PHASE_BOMB_PLANTED:
-		hint = "第 %d 回合 · C4 已安装" % int(mgr.round_number)
+		# M2-2B：明确标出 C4 装在哪一侧包点
+		var site_tag: String = String(mgr.bomb_site)
+		hint = "第 %d 回合 · C4 已安装%s" % [
+			int(mgr.round_number),
+			" (%s点)" % site_tag if not site_tag.is_empty() else "",
+		]
 	if _defuse_round_lbl != null:
 		_defuse_round_lbl.text = hint
 		var badge_color: Color = HUD_SKY_SOFT
@@ -1005,6 +1150,7 @@ func _update_defuse_hud(delta: float) -> void:
 	_refresh_defuse_banner(int(mgr.phase), mgr)
 	_refresh_spectate_bar()
 	_refresh_combat_card()
+	_refresh_c4_interaction()
 	_refresh_match_header()
 
 

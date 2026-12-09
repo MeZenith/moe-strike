@@ -81,6 +81,8 @@ func register_world(world: Node3D) -> void:
 	_spawn_counter = {0: 0, 1: 0}
 	# M2-1：回合 / 对局重置时清空上一局遗留的地面掉落武器
 	DroppedWeaponScript.clear_all()
+	# M2-2B：切图时清掉上一张图遗留的 C4 实体
+	active_c4 = null
 
 	if multiplayer.is_server():
 		round_time_left = ROUND_DURATION
@@ -98,6 +100,7 @@ func unregister_world() -> void:
 	world_root = null
 	player_nodes.clear()
 	DroppedWeaponScript.clear_all()
+	active_c4 = null
 	_teardown_defuse()
 	_teardown_tdm()
 
@@ -528,6 +531,8 @@ func _apply_authoritative_damage(
 
 		# M2-1：阵亡掉落——在尸体上方 0.9m 抛出主武器（无主武器时掉非默认副武器沙鹰）
 		_drop_weapons_on_death(victim_id, hit_pos if hit_pos != Vector3.ZERO else from_pos)
+		# M2-2B：持包者阵亡时把 C4 掉在脚下，供其他潜伏者捡回
+		drop_c4_on_death(victim_id, hit_pos if hit_pos != Vector3.ZERO else from_pos)
 
 		# 模式分家：击杀结算只转发给当前激活的模式控制器
 		if defuse_live:
@@ -1076,3 +1081,170 @@ func refresh_team_visuals() -> void:
 			if node.has_method("_resolve_local_viewer_team"):
 				local_team = int(node._resolve_local_viewer_team())
 			node.refresh_team_highlight(local_team)
+
+
+# ==============================================================================
+# M2-2B C4 爆破包：实体生成 / 拾取 / 安装 / 拆除 / 爆炸 权威桥接
+# 所有状态变更都由服务端发起并通过 RPC 广播，客户端只做表现。
+# ==============================================================================
+
+const C4BombScript := preload("res://scripts/game/C4Bomb.gd")
+
+## 当前场上唯一的 C4 实体（掉落态或已安装态）；每回合开始与退回大厅时清空
+var active_c4: Node3D = null
+
+
+## 清理场上 C4（回合重置 / 回大厅 / 拆包成功 / 爆炸完毕）
+func clear_active_c4() -> void:
+	if active_c4 != null and is_instance_valid(active_c4):
+		active_c4.queue_free()
+	active_c4 = null
+	if _can_rpc():
+		client_clear_c4.rpc()
+	elif multiplayer.multiplayer_peer != null:
+		client_clear_c4()
+
+
+## 服务端生成 C4 实体（DROPPED 掉落态 / PLANTED 已安装态）
+func spawn_c4_bomb(state: int, world_pos: Vector3, plant_time: float, site: String, dropper_id: int) -> Node3D:
+	clear_active_c4()
+	var node: Node3D = _create_c4_local(state, world_pos, plant_time, site, dropper_id)
+	if _can_rpc():
+		client_spawn_c4.rpc(state, world_pos, plant_time, site, dropper_id)
+	return node
+
+
+func _create_c4_local(state: int, world_pos: Vector3, plant_time: float, site: String, dropper_id: int) -> Node3D:
+	var parent: Node = world_root if world_root != null else get_tree().current_scene
+	if parent == null:
+		return null
+	var bomb: Node3D = C4BombScript.new()
+	parent.add_child(bomb)
+	bomb.global_position = world_pos
+	if bomb.has_method("setup"):
+		bomb.setup(state, plant_time, site, dropper_id)
+	bomb.set("dropper_peer_id", dropper_id)
+	active_c4 = bomb
+	return bomb
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_spawn_c4(state: int, world_pos: Vector3, plant_time: float, site: String, dropper_id: int) -> void:
+	_create_c4_local(state, world_pos, plant_time, site, dropper_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_clear_c4() -> void:
+	if active_c4 != null and is_instance_valid(active_c4):
+		active_c4.queue_free()
+	active_c4 = null
+
+
+## 潜伏者走近掉落 C4 自动拾取（由 C4Bomb 服务端检测后调用）
+func request_pickup_c4(peer_id: int) -> void:
+	if not multiplayer.is_server() or defuse == null:
+		return
+	if active_c4 == null or not is_instance_valid(active_c4):
+		return
+	if int(active_c4.get("state")) != C4BombScript.State.DROPPED:
+		return
+	if not NetworkManager.players.has(peer_id):
+		return
+	var info: Dictionary = NetworkManager.players[peer_id]
+	if not bool(info.get("alive", false)) or int(info.get("team", NetworkManager.TEAM_BLUE)) != NetworkManager.TEAM_RED:
+		return
+	defuse.grant_c4_carrier(peer_id)
+	clear_active_c4()
+
+
+## 玩家存活持包时按 G 丢包
+func request_drop_c4(peer_id: int, world_pos: Vector3, init_vel: Vector3) -> void:
+	if not multiplayer.is_server() or defuse == null:
+		return
+	defuse.clear_c4_carrier(peer_id)
+	spawn_c4_bomb(C4BombScript.State.DROPPED, world_pos, 0.0, "", peer_id)
+
+
+## 潜伏者在包点长按完成安装
+func request_plant_c4(peer_id: int, site: String) -> bool:
+	if not multiplayer.is_server() or defuse == null:
+		return false
+	if not NetworkManager.players.has(peer_id):
+		return false
+	var info: Dictionary = NetworkManager.players[peer_id]
+	if not bool(info.get("alive", false)) or int(info.get("team", NetworkManager.TEAM_BLUE)) != NetworkManager.TEAM_RED:
+		return false
+	if not defuse.has_c4(peer_id):
+		return false
+	var node: Node = player_nodes.get(peer_id)
+	var at: Vector3 = node.global_position if node is Node3D else Vector3.ZERO
+	defuse.clear_c4_carrier(peer_id)
+	spawn_c4_bomb(C4BombScript.State.PLANTED, at + Vector3.UP * 0.12, 0.0, site, peer_id)
+	defuse.on_bomb_planted(site, peer_id)
+	return true
+
+
+## 保卫者长按完成拆包
+func request_defuse_c4(peer_id: int) -> bool:
+	if not multiplayer.is_server() or defuse == null:
+		return false
+	if not bool(defuse.bomb_planted):
+		return false
+	clear_active_c4()
+	defuse.on_bomb_defused(peer_id)
+	return true
+
+
+## C4 倒计时归零：半径衰减伤害后判定爆炸胜方
+func on_c4_exploded(bomb_pos: Vector3) -> void:
+	if not multiplayer.is_server() or defuse == null:
+		return
+	var planter: int = 0
+	if active_c4 != null and is_instance_valid(active_c4):
+		planter = int(active_c4.get("planter_id"))
+	var ids: Array = NetworkManager.players.keys()
+	for pid_var in ids:
+		var pid: int = int(pid_var)
+		var info: Dictionary = NetworkManager.players.get(pid, {})
+		if info.is_empty() or not bool(info.get("alive", false)):
+			continue
+		var node: Node = player_nodes.get(pid)
+		if node == null or not is_instance_valid(node) or not (node is Node3D):
+			continue
+		var dmg: int = C4BombScript.explosion_damage_at(bomb_pos, (node as Node3D).global_position)
+		if dmg <= 0:
+			continue
+		var attacker: int = planter if NetworkManager.players.has(planter) else pid
+		_apply_authoritative_damage(attacker, pid, dmg, 0, "c4", "C4 爆破", false, bomb_pos, (node as Node3D).global_position)
+	active_c4 = null
+	defuse.on_bomb_exploded()
+
+
+## 把某个玩家节点上真实持有的槽位回写给 DefuseManager（单账本权威）
+func writeback_player_slots(peer_id: int) -> Dictionary:
+	var out: Dictionary = {"primary": "", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+	var node: Node = player_nodes.get(peer_id)
+	if node == null or not is_instance_valid(node):
+		return out
+	for slot in ["primary", "secondary", "melee"]:
+		if node.has_method("get_slot_weapon"):
+			out[slot] = String(node.get_slot_weapon(slot))
+	if node.has_method("get_grenade_list"):
+		out["grenades"] = node.get_grenade_list()
+	elif node.get("owned_slots") is Dictionary:
+		out["grenades"] = (node.get("owned_slots") as Dictionary).get("grenades", []).duplicate()
+	if node.get("owned_slots") is Dictionary:
+		out["c4"] = bool((node.get("owned_slots") as Dictionary).get("c4", false))
+	return out
+
+
+## 持包者阵亡：脚下掉落 C4（掉落态）
+func drop_c4_on_death(peer_id: int, death_pos: Vector3) -> void:
+	if not multiplayer.is_server() or defuse == null:
+		return
+	if not defuse.has_c4(peer_id):
+		return
+	defuse.clear_c4_carrier(peer_id)
+	var node: Node = player_nodes.get(peer_id)
+	var at: Vector3 = (node as Node3D).global_position if node is Node3D else death_pos
+	spawn_c4_bomb(C4BombScript.State.DROPPED, at + Vector3.UP * 0.9, 0.0, "", peer_id)

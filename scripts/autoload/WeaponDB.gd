@@ -458,6 +458,43 @@ const WEAPONS := {
 			"ricochet": AUDIO_IMPACT_ROOT + "metal_2.wav",
 		},
 	},
+	# ==========================================================================
+	# C4 爆破包（M2-2B）：5 号槽位，可丢弃、可被潜伏者拾取，不参与射击
+	# ==========================================================================
+	"c4": {
+		"id": "c4",
+		"display_name": "C4 爆破包",
+		"label": "C4 爆破包",
+		"slot": 5,
+		"category": "c4",
+		"equip_slot": "c4",
+		"price": 0,
+		"droppable": true,
+		"damage": 0.0,
+		"head_mult": 1.0,
+		"armor_penetration": 0.0,
+		"fire_rate": 1.0,
+		"auto": false,
+		"mag_size": 0,
+		"reserve_max": 0,
+		"reload_time": 0.0,
+		"draw_time": 0.35,
+		"move_speed": 5.55,
+		"scoped_speed": 0.0,
+		"recoil_pitch": 0.0,
+		"recoil_yaw": 0.0,
+		"spread_base": 0.2,
+		"spread_move": 2.0,
+		"spread_air": 6.0,
+		"spray_pattern": [],
+		"has_scope": false,
+		"has_silencer": false,
+		"v_model": "",
+		"p_model": "",
+		"w_model": "",
+		"anims": {},
+		"sounds": {},
+	},
 }
 
 # ------------------------------------------------------------------

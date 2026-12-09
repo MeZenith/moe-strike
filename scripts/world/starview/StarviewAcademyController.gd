@@ -171,6 +171,60 @@ func get_nearest_waypoint(world_pos: Vector3) -> String:
 	return best_id
 
 
+## ==============================================================================
+## C4 包点判定区域（M2-2B）
+## 严格对齐 StarviewAcademyBuilder 地面已绘制的 SiteAOutline / SiteBOutline，
+## 用「中心 + 长宽 + 高度区间」的矩形盒判定，比网格碰撞体更轻、且客户端完全一致。
+## ==============================================================================
+
+const BOMB_SITE_DEFS: Array[Dictionary] = [
+	{
+		"id": "A",
+		"label": "A 点 · 教学楼社团高台",
+		"center": Vector3(25.2, 2.825, -24.5),
+		"size": Vector2(10.5, 8.2),
+		"y_min": 1.6,
+		"y_max": 5.5,
+	},
+	{
+		"id": "B",
+		"label": "B 点 · 校园露天篮球场",
+		"center": Vector3(-24.8, 0.855, -24.2),
+		"size": Vector2(9.6, 7.6),
+		"y_min": -0.2,
+		"y_max": 3.5,
+	},
+]
+
+
+## 两个包点的完整定义（id / center / size / y_min / y_max）
+func get_bomb_sites() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for d in BOMB_SITE_DEFS:
+		out.append((d as Dictionary).duplicate(true))
+	return out
+
+
+## 某个世界坐标落在哪个包点：命中返回 "A" / "B"，否则返回空串
+func get_bomb_site_at(pos: Vector3) -> String:
+	for d in BOMB_SITE_DEFS:
+		var center: Vector3 = d["center"]
+		var size: Vector2 = d["size"]
+		if pos.y < float(d["y_min"]) or pos.y > float(d["y_max"]):
+			continue
+		if absf(pos.x - center.x) <= size.x * 0.5 and absf(pos.z - center.z) <= size.y * 0.5:
+			return String(d["id"])
+	return ""
+
+
+## 包点中文名（HUD 横幅 / 报点用），未知返回 ""
+func get_bomb_site_label(site_id: String) -> String:
+	for d in BOMB_SITE_DEFS:
+		if String(d["id"]) == site_id:
+			return String(d.get("label", site_id))
+	return ""
+
+
 func get_zone_label(p: Vector3) -> String:
 	if p.y < -1.1:
 		return "地下一层 · 学园地下联络通道 (B ↔ 中路 ↔ A坑)"

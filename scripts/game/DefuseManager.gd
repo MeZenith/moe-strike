@@ -37,6 +37,9 @@ const LOSS_STREAK_REWARDS: Array[int] = [1400, 1900, 2400, 2900, 3400]
 const KILL_REWARD_DEFAULT: int = 300
 const KILL_REWARD_SNIPER: int = 150
 const KILL_REWARD_MELEE: int = 1500
+## M2-2B：下包 / 拆包成功赏金
+const PLANT_REWARD: int = 300
+const DEFUSE_REWARD: int = 300
 
 ## 武器购买清单（价格与 WeaponDB 同源，这里单独列出便于 UI 与校验统一）
 const WEAPON_ITEMS: Dictionary = {
@@ -79,6 +82,8 @@ var match_over: bool = false
 var half_swapped: bool = false
 var bomb_planted: bool = false
 var bomb_site: String = ""
+## M2-2B：当前背弹手（-1 表示本回合无人持包）
+var c4_carrier: int = 0
 var live_elapsed: float = 0.0
 var last_result: Dictionary = {}
 ## 用于测试与日志的独立推进量（不受引擎时间缩放影响）
@@ -285,6 +290,9 @@ func _begin_round() -> void:
 
 	# 清空上一回合遗留的地面武器，避免回合间无限堆积
 	GameManager.clear_dropped_weapons()
+	# M2-2B：清掉上一回合遗留的 C4 实体（掉落态 / 安装态都回收）
+	GameManager.clear_active_c4()
+	c4_carrier = 0
 
 	for pid_var in NetworkManager.players.keys():
 		var pid: int = int(pid_var)
@@ -304,6 +312,8 @@ func _begin_round() -> void:
 	NetworkManager.broadcast_player_list()
 	GameManager.reset_round_damage_log()
 	_auto_buy_for_bots()
+	# M2-2B：每回合发包给 1 名潜伏者（优先真人）
+	_assign_c4_carrier()
 	_broadcast_phase()
 
 
@@ -351,9 +361,41 @@ func _advance_after_round() -> void:
 
 	if round_number >= HALF_TIME_ROUND and not half_swapped:
 		_half_time_swap()
+	else:
+		# M2-2B：非换边时结算背包——阵亡者清空装备、存活者真实保枪
+		_settle_survivor_loadouts()
 
 	round_number += 1
 	_begin_round()
+
+
+## 回合间账本结算：
+##   阵亡者 → 背包回到默认（primary 空 / usps / knife）、清护甲头盔拆弹钳，金钱保留
+##   存活者 → 从服务端 PlayerController 节点回写真实 owned_slots（捡来的 AWP 也能保到下回合）
+func _settle_survivor_loadouts() -> void:
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		var info: Dictionary = NetworkManager.players[pid]
+		if bool(info.get("alive", false)):
+			if GameManager.player_nodes.has(pid):
+				var lo: Dictionary = _ensure_loadout(pid)
+				var snap: Dictionary = GameManager.writeback_player_slots(pid)
+				lo["primary"] = String(snap.get("primary", ""))
+				lo["secondary"] = String(snap.get("secondary", "usps"))
+				lo["melee"] = String(snap.get("melee", "knife"))
+				lo["grenades"] = (snap.get("grenades", []) as Array).duplicate()
+				# C4 不跨回合继承，下回合重新发包
+				lo["c4"] = false
+				loadout_changed.emit(pid, lo.duplicate(true))
+				GameManager.push_defuse_loadout(pid, lo.duplicate(true), get_money(pid))
+			continue
+		var eco: Dictionary = _ensure_economy(pid)
+		eco["has_armor"] = false
+		eco["has_helmet"] = false
+		eco["has_defuse_kit"] = false
+		loadouts[pid] = _default_loadout_for(pid, info)
+		loadout_changed.emit(pid, (loadouts[pid] as Dictionary).duplicate(true))
+		GameManager.push_defuse_loadout(pid, (loadouts[pid] as Dictionary).duplicate(true), int(eco.get("money", START_MONEY)))
 
 
 ## 半场攻守互换：阵营互换 + 比分对调 + 经济重置 800 + 背包回到默认
@@ -399,10 +441,20 @@ func _check_elimination() -> bool:
 	if phase != Phase.LIVE and phase != Phase.BOMB_PLANTED:
 		return false
 	var counts: Dictionary = get_alive_counts()
-	if int(counts.get(NetworkManager.TEAM_RED, 0)) <= 0 and int(counts.get(NetworkManager.TEAM_BLUE, 0)) > 0:
+	var red_alive: int = int(counts.get(NetworkManager.TEAM_RED, 0))
+	var blue_alive: int = int(counts.get(NetworkManager.TEAM_BLUE, 0))
+
+	# 已下包：潜伏者全灭不再直接判负，必须由保卫者在 40 秒内拆包才赢
+	if phase == Phase.BOMB_PLANTED:
+		if blue_alive <= 0 and red_alive > 0:
+			_end_round(NetworkManager.TEAM_RED, "elimination")
+			return true
+		return false
+
+	if red_alive <= 0 and blue_alive > 0:
 		_end_round(NetworkManager.TEAM_BLUE, "elimination")
 		return true
-	if int(counts.get(NetworkManager.TEAM_BLUE, 0)) <= 0 and int(counts.get(NetworkManager.TEAM_RED, 0)) > 0:
+	if blue_alive <= 0 and red_alive > 0:
 		_end_round(NetworkManager.TEAM_RED, "elimination")
 		return true
 	return false
@@ -441,8 +493,8 @@ func get_kill_reward(weapon_id: String) -> int:
 # C4 接口预留（M2-2B 接入实体）
 # ==============================================================================
 
-## 下包：进入 40 秒倒计时
-func on_bomb_planted(site: String = "B") -> void:
+## 下包：进入 40 秒倒计时，并给下包者 +$300
+func on_bomb_planted(site: String = "B", planter_id: int = 0) -> void:
 	if not running or match_over:
 		return
 	if phase != Phase.LIVE:
@@ -451,17 +503,113 @@ func on_bomb_planted(site: String = "B") -> void:
 	bomb_site = site
 	phase = Phase.BOMB_PLANTED
 	phase_time_left = BOMB_TIME
+	if planter_id != 0:
+		_add_money(planter_id, PLANT_REWARD)
 	bomb_updated.emit(true, bomb_site, phase_time_left)
 	_broadcast_phase()
 
 
-## 拆包：保卫者成功拆弹，回合立刻判蓝方胜
-func on_bomb_defused() -> void:
+## 拆包：保卫者成功拆弹，回合立刻判蓝方胜，并给拆包者 +$300
+func on_bomb_defused(defuser_id: int = 0) -> void:
 	if not running or match_over or not bomb_planted:
 		return
 	bomb_planted = false
+	if defuser_id != 0:
+		_add_money(defuser_id, DEFUSE_REWARD)
 	bomb_updated.emit(false, bomb_site, 0.0)
 	_end_round(NetworkManager.TEAM_BLUE, "defused")
+
+
+## C4 爆炸：潜伏者胜利（回合已由 C4Bomb 倒计时归零触发）
+func on_bomb_exploded() -> void:
+	if not running or match_over:
+		return
+	if not bomb_planted or phase != Phase.BOMB_PLANTED:
+		return
+	bomb_planted = false
+	bomb_updated.emit(false, bomb_site, 0.0)
+	_end_round(NetworkManager.TEAM_RED, "bomb_explode")
+
+
+# ==============================================================================
+# M2-2B 背弹手账本：发包 / 拾包 / 丢包
+# ==============================================================================
+
+## 本回合是否由该玩家持包
+func has_c4(peer_id: int) -> bool:
+	if not loadouts.has(peer_id):
+		return false
+	return bool((loadouts[peer_id] as Dictionary).get("c4", false))
+
+
+## 是否持有拆弹钳（决定拆包时长 4.0s / 8.0s）
+func has_defuse_kit(peer_id: int) -> bool:
+	if not economy.has(peer_id):
+		return false
+	return bool((economy[peer_id] as Dictionary).get("has_defuse_kit", false))
+
+
+## 把 C4 授予某个潜伏者（拾包成功后调用）
+func grant_c4_carrier(peer_id: int) -> void:
+	if not running or not NetworkManager.players.has(peer_id):
+		return
+	for pid_var in loadouts.keys():
+		(loadouts[pid_var] as Dictionary)["c4"] = false
+	var lo: Dictionary = _ensure_loadout(peer_id)
+	lo["c4"] = true
+	c4_carrier = peer_id
+	loadout_changed.emit(peer_id, lo.duplicate(true))
+	GameManager.push_defuse_loadout(peer_id, lo.duplicate(true), get_money(peer_id))
+
+
+## 清掉某个玩家的持包标记（丢包 / 下包 / 阵亡后调用）
+func clear_c4_carrier(peer_id: int) -> void:
+	if loadouts.has(peer_id):
+		var lo: Dictionary = loadouts[peer_id]
+		lo["c4"] = false
+		loadout_changed.emit(peer_id, lo.duplicate(true))
+		GameManager.push_defuse_loadout(peer_id, lo.duplicate(true), get_money(peer_id))
+	if c4_carrier == peer_id:
+		c4_carrier = 0
+
+
+## 玩家丢枪 / 捡枪后把真实槽位回写进账本（单账本权威，避免丢出去的枪回合末又凭空再生）
+func sync_loadout_from_player(peer_id: int, snap: Dictionary) -> void:
+	if not running or snap.is_empty():
+		return
+	var lo: Dictionary = _ensure_loadout(peer_id)
+	lo["primary"] = String(snap.get("primary", lo.get("primary", "")))
+	lo["secondary"] = String(snap.get("secondary", lo.get("secondary", "usps")))
+	lo["melee"] = String(snap.get("melee", lo.get("melee", "knife")))
+	lo["grenades"] = (snap.get("grenades", []) as Array).duplicate()
+	loadout_changed.emit(peer_id, lo.duplicate(true))
+
+
+## 每回合开局：优先挑真人潜伏者背包，没有真人则交给第一个红方 BOT
+func _assign_c4_carrier() -> void:
+	c4_carrier = 0
+	for pid_var in loadouts.keys():
+		(loadouts[pid_var] as Dictionary)["c4"] = false
+	var humans: Array[int] = []
+	var bots: Array[int] = []
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		var info: Dictionary = NetworkManager.players[pid]
+		if int(info.get("team", NetworkManager.TEAM_BLUE)) != NetworkManager.TEAM_RED:
+			continue
+		if not bool(info.get("alive", false)):
+			continue
+		if NetworkManager.is_bot_id(pid):
+			bots.append(pid)
+		else:
+			humans.append(pid)
+	if humans.is_empty() and bots.is_empty():
+		return
+	var carrier: int = humans[0] if not humans.is_empty() else bots[0]
+	var lo: Dictionary = _ensure_loadout(carrier)
+	lo["c4"] = true
+	c4_carrier = carrier
+	GameManager.push_defuse_loadout(carrier, lo.duplicate(true), get_money(carrier))
 
 
 # ==============================================================================
