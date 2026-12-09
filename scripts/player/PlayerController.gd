@@ -50,6 +50,8 @@ var is_alive: bool = true
 var _bot_ai: Node = null
 ## 队友头顶轻巧蔚蓝菱形战术标识（仅同队非本机可见，绝非头顶光环）
 var _ally_marker: Node3D = null
+## M2-2C：队友持包时叠在头顶标识上的琥珀金 [C4] 小标（丢包 / 下包 / 阵亡立刻隐藏）
+var _c4_tag_lbl: Label3D = null
 
 var current_weapon_id: String = "ak47"
 var last_weapon_id: String = "knife"
@@ -283,6 +285,13 @@ func is_local_player() -> bool:
 	return peer_id == multiplayer.get_unique_id()
 
 
+## M2-2C：供 HUD 判断战术军械库是否正开着（M 键全图地图 / F6 调试键必须让位给买枪菜单）
+func is_buy_menu_open() -> bool:
+	if _buy_menu == null or not is_instance_valid(_buy_menu):
+		return false
+	return bool(_buy_menu.is_open())
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_local_player():
 		return
@@ -480,6 +489,10 @@ func _physics_process(delta: float) -> void:
 	# 物理帧末尾统一将分区受击盒实时对齐到角色骨架真实世界坐标（无骨架时自动回退默认坐标）
 	if is_alive:
 		_sync_hitboxes_to_skeleton()
+
+	# M2-2C：队友头顶 [C4] 标随持包 / 丢包 / 下包 / 阵亡实时显隐（仅本地观察者副本有该节点）
+	if _c4_tag_lbl != null:
+		_refresh_c4_tag_visibility()
 
 
 ## 服务端权威驱动 BOT 移动（共用 GoldSrcMovement 物理公式）并向所有远端客户端同步位置与动画
@@ -2434,6 +2447,7 @@ func refresh_team_highlight(local_team: int) -> void:
 		if _ally_marker != null and is_instance_valid(_ally_marker):
 			_ally_marker.queue_free()
 			_ally_marker = null
+		_c4_tag_lbl = null
 	else:
 		_ensure_ally_overhead_marker()
 		if _ally_marker != null:
@@ -2475,7 +2489,38 @@ func _ensure_ally_overhead_marker() -> void:
 	name_lbl.position = Vector3(0.0, 0.13, 0.0)
 	root_mark.add_child(name_lbl)
 
+	# M2-2C：持包队友的琥珀金 [C4] 标签，压在小菱形下方（丢包 / 下包 / 阵亡立即隐藏）
+	_c4_tag_lbl = Label3D.new()
+	_c4_tag_lbl.name = "C4CarrierTag"
+	_c4_tag_lbl.text = "[C4]"
+	_c4_tag_lbl.font_size = 26
+	_c4_tag_lbl.pixel_size = 0.0042
+	_c4_tag_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_c4_tag_lbl.modulate = Color(1.0, 0.76, 0.26, 1.0)
+	_c4_tag_lbl.outline_size = 9
+	_c4_tag_lbl.outline_modulate = Color(0.16, 0.08, 0.01, 0.96)
+	_c4_tag_lbl.no_depth_test = false
+	_c4_tag_lbl.position = Vector3(0.0, -0.17, 0.0)
+	_c4_tag_lbl.visible = false
+	root_mark.add_child(_c4_tag_lbl)
+
 	_ally_marker = root_mark
+
+
+## M2-2C：只有「我的红方同队队友 + 存活 + 当前持包」才点亮 [C4]；保卫者视角永不显示
+func _refresh_c4_tag_visibility() -> void:
+	if _c4_tag_lbl == null or not is_instance_valid(_c4_tag_lbl):
+		return
+	var show_tag: bool = false
+	if is_alive and GameManager.is_defuse_mode() and team == NetworkManager.TEAM_RED:
+		if _resolve_local_viewer_team() == NetworkManager.TEAM_RED:
+			show_tag = has_c4()
+			if not show_tag:
+				var mgr: Node = GameManager.get_defuse_manager()
+				if mgr != null and int(mgr.get("c4_carrier")) == peer_id:
+					show_tag = true
+	if _c4_tag_lbl.visible != show_tag:
+		_c4_tag_lbl.visible = show_tag
 
 
 ## 接受服务端奥特飞踢身体命中后的击退脉冲

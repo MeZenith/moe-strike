@@ -27,6 +27,16 @@ const MINIMAP_CONFIGS: Dictionary = {
 	},
 }
 
+# ── M2-2C：冻结倒计时冰蓝 / CF 存活人数格 / M 键全图战术地图参数 ──────────────
+const DEFUSE_ICE_BLUE := Color(0.49, 0.827, 0.988, 1.0)   # #7DD3FC 冻结期高可读冰蓝
+const ALIVE_PIP_SIZE := Vector2(8.0, 17.0)                # 单个人像小胶囊宽高
+const ALIVE_PIP_GAP := 3.0
+const TAC_MAP_FRAME_SIZE := 560.0                         # 全图战术地图外框（正方形）
+const TAC_MAP_CANVAS_SIZE := 520.0                        # 内部正方形地图画布
+const TAC_MAP_REDRAW_INTERVAL := 0.05
+const C4_AMBER := Color(1.0, 0.72, 0.22, 1.0)             # C4 琥珀金战术标
+const HUD_TOAST_SEC := 2.0                                # F6 调试提示停留时长
+
 # ── 暗夜学园战术玻璃调色板（与 Sprint C1 设置面板 100% 同源）────────────────────
 const HUD_GLASS := Color(0.06, 0.10, 0.18, 0.72)      # 藏青战术玻璃主底（透明度按块微调）
 const HUD_SKY := Color(0.22, 0.74, 0.97, 1.0)         # #38BDF8 天空蓝
@@ -150,6 +160,43 @@ var _score_accent_blue: ColorRect = null
 var _score_accent_pink: ColorRect = null
 var _uid_lbl: Label = null
 
+# ── M2-2C：单回合连杀重置守卫（爆破模式检测回合号递增 / 重新进入冻结期）──────
+var _guard_round_seen: int = -1
+var _guard_phase_seen: int = -1
+
+# ── M2-2C：CF 风格双方存活人数栏（仅爆破模式构建，TDM / 靶场完全不存在）──────
+var _alive_blue_bar: PanelContainer = null
+var _alive_red_bar: PanelContainer = null
+var _alive_blue_num: Label = null
+var _alive_red_num: Label = null
+var _alive_blue_caps: Control = null
+var _alive_red_caps: Control = null
+var _alive_blue_states: Array[bool] = []
+var _alive_red_states: Array[bool] = []
+var _alive_sig: String = ""
+var _pip_blue_solid: StyleBoxFlat = null
+var _pip_red_solid: StyleBoxFlat = null
+var _pip_blue_hollow: StyleBoxFlat = null
+var _pip_red_hollow: StyleBoxFlat = null
+
+# ── M2-2C：M 键全图战术大地图（TDM / 爆破通用，不抢鼠标、不停移动）────────────
+var _tac_map_root: Control = null
+var _tac_map_panel: PanelContainer = null
+var _tac_map_canvas: Control = null
+var _tac_map_title: Label = null
+var _tac_map_open: bool = false
+var _tac_map_tex: Texture2D = null
+var _tac_map_key: String = ""
+var _tac_map_center: Vector2 = Vector2.ZERO
+var _tac_map_world_size: float = 88.0
+var _tac_map_redraw_accum: float = 0.0
+
+# ── M2-2C：F6 C4 发包调试开关的屏幕轻提示 ────────────────────────────────────
+var _hud_toast_root: Control = null
+var _hud_toast: PanelContainer = null
+var _hud_toast_lbl: Label = null
+var _hud_toast_timer: float = 0.0
+
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
@@ -159,6 +206,7 @@ func _ready() -> void:
 	_setup_m200_scope_material()
 	_setup_tactical_radar_backdrop()
 	radar_canvas.draw.connect(_on_radar_draw)
+	_setup_tactical_map()
 
 	# 靶场训练场模式：自动隐藏顶部联机比分牌、右上角击杀播报条和空联机雷达，彻底消除与右侧压枪墙文字重叠！
 	if NetworkManager.is_training_range:
@@ -222,7 +270,25 @@ func _bind_local_player(player: Node) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# M2-2C：M 键开关全图战术地图 / F6 切换 C4 发包调试模式。
+	# 两个热键都绝不触碰 Input.mouse_mode、绝不吞掉 WASD —— 跑图时随时瞄一眼全图。
+	if event is InputEventKey:
+		var key_ev := event as InputEventKey
+		if key_ev.pressed and not key_ev.echo:
+			var code: int = int(key_ev.physical_keycode) if key_ev.physical_keycode != 0 else int(key_ev.keycode)
+			if code == KEY_M:
+				if not _is_paused and not _is_buy_menu_open():
+					_toggle_tactical_map()
+					get_viewport().set_input_as_handled()
+				return
+			if code == KEY_F6:
+				if GameManager.is_defuse_mode() and _hud_is_host() and not _is_paused and not _is_buy_menu_open():
+					_toggle_c4_debug_mode()
+					get_viewport().set_input_as_handled()
+				return
+
 	if event.is_action_pressed("ui_cancel"):
+		_set_tac_map_open(false)
 		_is_paused = not _is_paused
 		pause_panel.visible = _is_paused
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _is_paused else Input.MOUSE_MODE_CAPTURED
@@ -246,7 +312,10 @@ func _tick_tactical_radar(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_tick_tactical_radar(delta)
+	_guard_defuse_round_reset()
 	_update_defuse_hud(delta)
+	_tick_tactical_map(delta)
+	_tick_hud_toast(delta)
 	if fps_lbl != null and fps_lbl.visible:
 		fps_lbl.text = _format_perf_text()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
@@ -254,6 +323,9 @@ func _process(delta: float) -> void:
 		scoreboard_panel.visible = show_tab
 		if show_tab:
 			_refresh_scoreboard()
+	# M2-2C：暂停 / 记分板 / 买枪菜单打开时全图自动收起
+	if _tac_map_open and (_is_paused or show_tab or _is_buy_menu_open()):
+		_set_tac_map_open(false)
 
 	if _damage_flash_alpha > 0.0:
 		_damage_flash_alpha = maxf(0.0, _damage_flash_alpha - delta * 2.4)
@@ -654,6 +726,13 @@ func _setup_defuse_hud() -> void:
 	_build_spectate_bar()
 	_build_combat_card()
 	_build_c4_interaction()
+	# M2-2C：顶部大计时器补一层轻微深色阴影，冰蓝冻结时间在暗夜玻璃底上更立体
+	if timer_lbl != null:
+		timer_lbl.add_theme_color_override("font_shadow_color", Color(0.01, 0.05, 0.10, 0.85))
+		timer_lbl.add_theme_constant_override("shadow_offset_x", 1)
+		timer_lbl.add_theme_constant_override("shadow_offset_y", 2)
+	_setup_alive_bars()
+	_ensure_hud_toast()
 
 
 ## M2-2B：准星下方的 C4 交互胶囊（[长按 E] 安装 / 拆除）
@@ -1169,6 +1248,7 @@ func _update_defuse_hud(delta: float) -> void:
 	_refresh_spectate_bar()
 	_refresh_combat_card()
 	_refresh_c4_interaction()
+	_update_alive_bars()
 	_refresh_match_header()
 
 
@@ -1254,8 +1334,8 @@ func _refresh_match_header() -> void:
 		return
 	var phase: int = int(GameManager.defuse_phase)
 	match phase:
-		0:  # FREEZE
-			timer_lbl.add_theme_color_override("font_color", HUD_SKY_SOFT)
+		0:  # FREEZE：冰蓝 #7DD3FC 高可读提亮，暗夜玻璃底上清晰醒目
+			timer_lbl.add_theme_color_override("font_color", DEFUSE_ICE_BLUE)
 			_timer_pulse = 0.0
 		1:  # LIVE
 			if sec_total <= 10:
@@ -1320,7 +1400,8 @@ func _on_kill_feed(entry: Dictionary) -> void:
 		_kill_streak += 1
 		show_kill_badge(w_id, _kill_streak, is_hs, w_label)
 	elif victim_id == my_id:
-		_kill_streak = 0
+		# 两种模式都遵循「阵亡即清零」；爆破模式另由 _guard_defuse_round_reset() 在新回合再清一次
+		reset_kill_streak()
 
 	# 靶场训练场隐藏右上角击杀播报条（只保留屏幕中下三玖徽章 + 递进冰晶音效，不与压枪墙重叠）
 	if NetworkManager.is_training_range:
@@ -1645,6 +1726,7 @@ func _on_radar_draw() -> void:
 		var now_sec: float = Time.get_ticks_msec() * 0.001
 		var cos_y: float = cos(my_yaw)
 		var sin_y: float = sin(my_yaw)
+		var is_defuse: bool = GameManager.is_defuse_mode()
 
 		# 2. 绘制队友（常驻醒目天蓝圆点）与敌人（仅开火或视野内显示醒目赤红圆点）
 		for pid in GameManager.player_nodes.keys():
@@ -1693,6 +1775,10 @@ func _on_radar_draw() -> void:
 				var alpha: float = 0.72 if clamped else 1.0
 				radar_canvas.draw_circle(draw_pos, 4.8, Color(0.04, 0.12, 0.22, 0.90 * alpha))
 				radar_canvas.draw_circle(draw_pos, 3.6, Color(0.20, 0.86, 1.0, alpha))
+				# M2-2C：同队持包者（红方视角）叠一圈琥珀金 C4 战术环
+				if is_defuse and my_team == NetworkManager.TEAM_RED and _is_player_c4_carrier(ipid, node):
+					radar_canvas.draw_arc(draw_pos, 7.6, 0.0, TAU, 20, Color(C4_AMBER.r, C4_AMBER.g, C4_AMBER.b, 0.92 * alpha), 1.6, true)
+					_draw_radar_c4_text(draw_pos + Vector2(6.0, -5.0))
 			else:
 				if is_firing_ping and fire_age < 0.85:
 					var pulse_t: float = clampf(fire_age / 0.85, 0.0, 1.0)
@@ -1700,6 +1786,10 @@ func _on_radar_draw() -> void:
 				var e_alpha: float = 0.78 if clamped else 1.0
 				radar_canvas.draw_circle(draw_pos, 5.2, Color(1.0, 1.0, 1.0, 0.92 * e_alpha))
 				radar_canvas.draw_circle(draw_pos, 3.9, Color(1.0, 0.18, 0.30, e_alpha))
+
+		# 2.5 M2-2C：C4 掉落 / 已安装的雷达战术标（严格防透视：掉落仅潜伏者可见）
+		if is_defuse:
+			_draw_radar_c4_markers(center, radius, my_pos, my_team, cos_y, sin_y, now_sec)
 
 		# 3. 边缘正北 N 方位指针（随玩家朝向转动，辨识东西南北方向）
 		var north_dir := Vector2(sin_y, -cos_y)
@@ -2113,3 +2203,653 @@ func _format_uid_text() -> String:
 	if SettingsManager != null:
 		uid = String(SettingsManager.player_uid)
 	return "UID %s" % (uid if uid != "" else "------")
+
+
+# ==============================================================================
+# M2-2C：单回合连杀重置 / CF 存活人数栏 / M 键全图战术地图 / F6 调试开关
+# 严格模式分家：存活栏、C4 标注、F6 仅为爆破模式；M 图在 TDM 也开放但只画团队信息
+# ==============================================================================
+
+## 主机端判定（单机 = 主机；联机 = 房主/服务端）
+func _hud_is_host() -> bool:
+	if multiplayer.multiplayer_peer == null:
+		return true
+	return multiplayer.is_server()
+
+
+## 战术军械库是否正开着（M / F6 必须让位，避免和买枪操作抢键）
+func _is_buy_menu_open() -> bool:
+	if _local_player == null or not is_instance_valid(_local_player):
+		return false
+	if _local_player.has_method("is_buy_menu_open"):
+		return bool(_local_player.call("is_buy_menu_open"))
+	return false
+
+
+## 爆破模式「单回合」连杀重置：回合号递增，或重新进入冻结期，都强制清零。
+## TDM 完全不进入这里 —— 保持原有「单条命累计」逻辑，只在阵亡时清零。
+func _guard_defuse_round_reset() -> void:
+	if not GameManager.is_defuse_mode():
+		_guard_round_seen = -1
+		_guard_phase_seen = -1
+		return
+	var round_now: int = int(GameManager.defuse_round)
+	var phase_now: int = int(GameManager.defuse_phase)
+	var new_round: bool = (round_now != _guard_round_seen)
+	if phase_now == DEFUSE_PHASE_FREEZE and _guard_phase_seen != DEFUSE_PHASE_FREEZE:
+		new_round = true
+	_guard_round_seen = round_now
+	_guard_phase_seen = phase_now
+	if new_round:
+		reset_kill_streak()
+
+
+# ── CF 风格双方存活人数栏 ────────────────────────────────────────────────────
+
+## 顶部比分牌左右两侧对称挂载蓝 / 红存活栏（仅爆破模式构建）
+func _setup_alive_bars() -> void:
+	if _score_panel == null:
+		return
+	_pip_blue_solid = _make_pip_style(HUD_SKY, true)
+	_pip_red_solid = _make_pip_style(HUD_SAKURA, true)
+	_pip_blue_hollow = _make_pip_style(HUD_SKY, false)
+	_pip_red_hollow = _make_pip_style(HUD_SAKURA, false)
+
+	_alive_blue_bar = _make_alive_bar("AliveBarBlue", HUD_SKY, true)
+	_alive_red_bar = _make_alive_bar("AliveBarRed", HUD_SAKURA, false)
+	add_child(_alive_blue_bar)
+	add_child(_alive_red_bar)
+	_alive_blue_bar.visible = false
+	_alive_red_bar.visible = false
+	_score_panel.resized.connect(_sync_alive_bars)
+	if top_center != null:
+		top_center.visibility_changed.connect(_sync_alive_bars)
+	resized.connect(_sync_alive_bars)
+	_sync_alive_bars.call_deferred()
+
+
+func _make_pip_style(accent: Color, solid: bool) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.set_corner_radius_all(4)
+	sb.set_border_width_all(1)
+	if solid:
+		sb.bg_color = accent
+		sb.border_color = Color(1.0, 1.0, 1.0, 0.55)
+		sb.shadow_color = Color(accent.r, accent.g, accent.b, 0.45)
+		sb.shadow_size = 4
+	else:
+		sb.bg_color = Color(0.04, 0.08, 0.14, 0.58)
+		sb.border_color = Color(accent.r, accent.g, accent.b, 0.34)
+	return sb
+
+
+## 单侧存活栏：暗夜玻璃底条 + 人数 + 一排人像小胶囊
+func _make_alive_bar(node_name: String, accent: Color, is_blue: bool) -> PanelContainer:
+	var bar := PanelContainer.new()
+	bar.name = node_name
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.085, 0.15, 0.78)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.42)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(7)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.32)
+	sb.shadow_size = 6
+	sb.shadow_offset = Vector2(0.0, 2.0)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 5
+	sb.content_margin_bottom = 5
+	bar.add_theme_stylebox_override("panel", sb)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 7)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.add_child(row)
+
+	var caps := Control.new()
+	caps.name = "Pips"
+	caps.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caps.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	caps.custom_minimum_size = Vector2(0.0, ALIVE_PIP_SIZE.y)
+	caps.draw.connect(_on_alive_pips_draw.bind(is_blue))
+
+	var num := Label.new()
+	num.name = "Count"
+	num.text = "0"
+	num.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	num.add_theme_font_size_override("font_size", 18)
+	num.add_theme_color_override("font_color", accent)
+	_apply_text_shadow(num)
+
+	# 数字统一朝向比分牌，胶囊朝外 —— 左右完全对称
+	if is_blue:
+		row.add_child(caps)
+		row.add_child(num)
+	else:
+		row.add_child(num)
+		row.add_child(caps)
+
+	if is_blue:
+		_alive_blue_caps = caps
+		_alive_blue_num = num
+	else:
+		_alive_red_caps = caps
+		_alive_red_num = num
+	return bar
+
+
+func _update_alive_bars() -> void:
+	if _alive_blue_bar == null or _alive_red_bar == null:
+		return
+	var blue_states: Array[bool] = []
+	var red_states: Array[bool] = []
+	var blue_alive: int = 0
+	var red_alive: int = 0
+	var pids: Array = NetworkManager.players.keys()
+	pids.sort()
+	for pid_var in pids:
+		var info: Dictionary = NetworkManager.players[pid_var]
+		var t: int = int(info.get("team", -1))
+		var alive: bool = bool(info.get("alive", false))
+		if t == NetworkManager.TEAM_BLUE:
+			blue_states.append(alive)
+			if alive:
+				blue_alive += 1
+		elif t == NetworkManager.TEAM_RED:
+			red_states.append(alive)
+			if alive:
+				red_alive += 1
+	if _alive_blue_num != null:
+		_alive_blue_num.text = str(blue_alive)
+	if _alive_red_num != null:
+		_alive_red_num.text = str(red_alive)
+
+	var sig: String = "%d:%s|%d:%s" % [blue_alive, str(blue_states), red_alive, str(red_states)]
+	if sig == _alive_sig:
+		_sync_alive_bars()
+		return
+	_alive_sig = sig
+	_alive_blue_states = blue_states
+	_alive_red_states = red_states
+	_resize_alive_caps(_alive_blue_caps, blue_states.size())
+	_resize_alive_caps(_alive_red_caps, red_states.size())
+	if _alive_blue_caps != null:
+		_alive_blue_caps.queue_redraw()
+	if _alive_red_caps != null:
+		_alive_red_caps.queue_redraw()
+	_sync_alive_bars()
+
+
+func _resize_alive_caps(caps: Control, count: int) -> void:
+	if caps == null:
+		return
+	var w: float = 0.0
+	if count > 0:
+		w = float(count) * ALIVE_PIP_SIZE.x + float(count - 1) * ALIVE_PIP_GAP
+	caps.custom_minimum_size = Vector2(w, ALIVE_PIP_SIZE.y)
+	caps.size = Vector2(maxf(w, 1.0), ALIVE_PIP_SIZE.y)
+
+
+## 自绘一排人像格：存活填充发光胶囊，阵亡极暗镂空 + 斜杠
+func _on_alive_pips_draw(is_blue: bool) -> void:
+	var caps: Control = _alive_blue_caps if is_blue else _alive_red_caps
+	if caps == null:
+		return
+	var states: Array[bool] = _alive_blue_states if is_blue else _alive_red_states
+	if states.is_empty():
+		return
+	var solid: StyleBoxFlat = _pip_blue_solid if is_blue else _pip_red_solid
+	var hollow: StyleBoxFlat = _pip_blue_hollow if is_blue else _pip_red_hollow
+	var accent: Color = HUD_SKY if is_blue else HUD_SAKURA
+	var h: float = maxf(caps.size.y, ALIVE_PIP_SIZE.y)
+	var y: float = (h - ALIVE_PIP_SIZE.y) * 0.5
+	for i in range(states.size()):
+		var rect := Rect2(Vector2(float(i) * (ALIVE_PIP_SIZE.x + ALIVE_PIP_GAP), y), ALIVE_PIP_SIZE)
+		if states[i]:
+			caps.draw_style_box(solid, rect)
+		else:
+			caps.draw_style_box(hollow, rect)
+			caps.draw_line(
+				rect.position + Vector2(1.5, rect.size.y - 2.5),
+				rect.position + Vector2(rect.size.x - 1.5, 2.5),
+				Color(accent.r, accent.g, accent.b, 0.55), 1.2, true
+			)
+
+
+## 把两侧存活栏紧贴比分牌左右两端（跟随比分牌尺寸 / 分辨率变化实时同步）
+func _sync_alive_bars() -> void:
+	if _alive_blue_bar == null or _alive_red_bar == null:
+		return
+	var shown: bool = _score_panel != null and _score_panel.is_visible_in_tree()
+	_alive_blue_bar.visible = shown
+	_alive_red_bar.visible = shown
+	if not shown:
+		return
+	var r: Rect2 = _score_panel.get_global_rect()
+	var origin: Vector2 = get_global_rect().position
+	var left: float = r.position.x - origin.x
+	var top: float = r.position.y - origin.y
+	var bmin: Vector2 = _alive_blue_bar.get_combined_minimum_size()
+	var rmin: Vector2 = _alive_red_bar.get_combined_minimum_size()
+	_alive_blue_bar.size = bmin
+	_alive_blue_bar.position = Vector2(left - 10.0 - bmin.x, top + (r.size.y - bmin.y) * 0.5)
+	_alive_red_bar.size = rmin
+	_alive_red_bar.position = Vector2(left + r.size.x + 10.0, top + (r.size.y - rmin.y) * 0.5)
+
+
+# ── M 键全图战术大地图 ───────────────────────────────────────────────────────
+
+## 屏幕正中 560×560 暗夜学园玻璃框 + 顶部标题（TDM / 爆破通用；靶场不构建）
+func _setup_tactical_map() -> void:
+	if NetworkManager.is_training_range:
+		return
+	_tac_map_root = Control.new()
+	_tac_map_root.name = "TacticalMapRoot"
+	_tac_map_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_tac_map_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tac_map_root.visible = false
+	add_child(_tac_map_root)
+
+	var center_box := CenterContainer.new()
+	center_box.name = "TacticalMapCenter"
+	center_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tac_map_root.add_child(center_box)
+
+	_tac_map_panel = PanelContainer.new()
+	_tac_map_panel.name = "TacticalMapFrame"
+	_tac_map_panel.custom_minimum_size = Vector2(TAC_MAP_FRAME_SIZE, TAC_MAP_FRAME_SIZE)
+	_tac_map_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.085, 0.15, 0.88)
+	sb.border_color = Color(HUD_SKY.r, HUD_SKY.g, HUD_SKY.b, 0.78)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.52)
+	sb.shadow_size = 24
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 8
+	_tac_map_panel.add_theme_stylebox_override("panel", sb)
+	center_box.add_child(_tac_map_panel)
+
+	var box := VBoxContainer.new()
+	box.name = "TacticalMapBody"
+	box.add_theme_constant_override("separation", 6)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tac_map_panel.add_child(box)
+
+	_tac_map_title = Label.new()
+	_tac_map_title.name = "TacticalMapTitle"
+	_tac_map_title.text = "TACTICAL MAP // 星见学园 · 按 [M] 关闭"
+	_tac_map_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tac_map_title.add_theme_font_size_override("font_size", 13)
+	_tac_map_title.add_theme_color_override("font_color", Color(0.78, 0.92, 1.0, 0.96))
+	_tac_map_title.add_theme_constant_override("outline_size", 2)
+	_tac_map_title.add_theme_color_override("font_outline_color", Color(0.02, 0.06, 0.12, 0.90))
+	_tac_map_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_tac_map_title)
+
+	_tac_map_canvas = Control.new()
+	_tac_map_canvas.name = "TacticalMapCanvas"
+	_tac_map_canvas.custom_minimum_size = Vector2(TAC_MAP_CANVAS_SIZE, TAC_MAP_CANVAS_SIZE)
+	_tac_map_canvas.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_tac_map_canvas.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_tac_map_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_tac_map_canvas.draw.connect(_on_tac_map_draw)
+	box.add_child(_tac_map_canvas)
+
+
+## 解析当前地图并加载整张俯视纹理（北向固定，1:1 全图映射）
+func _ensure_tac_map_texture() -> void:
+	var map_key: String = "starview"
+	if GameManager.world_root != null and is_instance_valid(GameManager.world_root):
+		var wn: String = GameManager.world_root.name.to_lower()
+		if wn.contains("dust2"):
+			map_key = "dust2"
+		elif wn.contains("starview"):
+			map_key = "starview"
+	if map_key == _tac_map_key and _tac_map_tex != null:
+		return
+	_tac_map_key = map_key
+	var cfg: Dictionary = MINIMAP_CONFIGS.get(map_key, {})
+	_tac_map_center = cfg.get("center", Vector2.ZERO)
+	_tac_map_world_size = float(cfg.get("world_size", 88.0))
+	_tac_map_tex = null
+	var tex_path: String = String(cfg.get("path", ""))
+	if not tex_path.is_empty():
+		if ResourceLoader.exists(tex_path):
+			_tac_map_tex = load(tex_path) as Texture2D
+		elif FileAccess.file_exists(tex_path):
+			var img := Image.load_from_file(tex_path)
+			if img != null and not img.is_empty():
+				_tac_map_tex = ImageTexture.create_from_image(img)
+	if _tac_map_title != null:
+		_tac_map_title.text = "TACTICAL MAP // %s · 按 [M] 关闭" % ("星见学园" if map_key == "starview" else "Dust2")
+
+
+func _toggle_tactical_map() -> void:
+	if _tac_map_root == null:
+		return
+	_set_tac_map_open(not _tac_map_open)
+
+
+func _set_tac_map_open(want_open: bool) -> void:
+	if _tac_map_root == null:
+		return
+	_tac_map_open = want_open
+	if want_open:
+		_ensure_tac_map_texture()
+		_tac_map_redraw_accum = TAC_MAP_REDRAW_INTERVAL
+	_tac_map_root.visible = want_open
+	if want_open and _tac_map_canvas != null:
+		_tac_map_canvas.queue_redraw()
+
+
+func _tick_tactical_map(delta: float) -> void:
+	if not _tac_map_open or _tac_map_canvas == null:
+		return
+	_tac_map_redraw_accum += delta
+	if _tac_map_redraw_accum < TAC_MAP_REDRAW_INTERVAL:
+		return
+	_tac_map_redraw_accum = 0.0
+	_tac_map_canvas.queue_redraw()
+
+
+## 世界 XZ → 全图 1:1 像素（北向固定，不随玩家朝向旋转）
+func _tac_map_project(world: Vector3, side: float, origin: Vector2) -> Vector2:
+	var ws: float = maxf(1.0, _tac_map_world_size)
+	var u: float = (world.x - _tac_map_center.x) / ws + 0.5
+	var v: float = (world.z - _tac_map_center.y) / ws + 0.5
+	return origin + Vector2(u, v) * side
+
+
+func _on_tac_map_draw() -> void:
+	if _tac_map_canvas == null:
+		return
+	_ensure_tac_map_texture()
+	var csize: Vector2 = _tac_map_canvas.size
+	var side: float = minf(csize.x, csize.y)
+	if side <= 1.0:
+		return
+	var origin: Vector2 = (csize - Vector2(side, side)) * 0.5
+	var map_rect := Rect2(origin, Vector2(side, side))
+
+	# 底图（缺失时用暗夜底盘兜底，绝不露纯黑）
+	_tac_map_canvas.draw_rect(map_rect, Color(0.03, 0.06, 0.11, 0.94), true)
+	if _tac_map_tex != null:
+		_tac_map_canvas.draw_texture_rect(_tac_map_tex, map_rect, false, Color(1.0, 1.0, 1.0, 0.94))
+	# 战术网格 + 1px 天蓝内框
+	var grid_col := Color(0.55, 0.83, 1.0, 0.06)
+	for i in range(1, 8):
+		var t: float = float(i) / 8.0
+		_tac_map_canvas.draw_line(origin + Vector2(side * t, 0.0), origin + Vector2(side * t, side), grid_col, 1.0)
+		_tac_map_canvas.draw_line(origin + Vector2(0.0, side * t), origin + Vector2(side, side * t), grid_col, 1.0)
+	_tac_map_canvas.draw_rect(map_rect, Color(HUD_SKY.r, HUD_SKY.g, HUD_SKY.b, 0.55), false, 1.0)
+
+	var is_defuse: bool = GameManager.is_defuse_mode()
+	if is_defuse:
+		_draw_tac_map_bomb_sites(side, origin)
+
+	var local_ok: bool = _local_player != null and is_instance_valid(_local_player) and multiplayer.multiplayer_peer != null
+	var my_pos := Vector3.ZERO
+	var my_yaw: float = 0.0
+	var my_team: int = NetworkManager.TEAM_BLUE
+	var my_id: int = multiplayer.get_unique_id()
+	if local_ok:
+		my_pos = (_local_player as Node3D).global_position
+		my_yaw = float(_local_player.get("yaw"))
+		my_team = int(NetworkManager.get_player_info(my_id).get("team", NetworkManager.TEAM_BLUE))
+
+	var font: Font = get_theme_default_font()
+	var now_sec: float = Time.get_ticks_msec() * 0.001
+	for pid in GameManager.player_nodes.keys():
+		var ipid: int = int(pid)
+		if ipid == my_id:
+			continue
+		var node: Node = GameManager.player_nodes[pid]
+		if not is_instance_valid(node):
+			continue
+		var info: Dictionary = NetworkManager.get_player_info(ipid)
+		var p_team: int = int(info.get("team", -1))
+		var p_alive: bool = bool(info.get("alive", false))
+		var p_pos: Vector3 = (node as Node3D).global_position
+		if p_team == my_team:
+			var ap: Vector2 = _tac_map_project(p_pos, side, origin)
+			if p_alive:
+				_tac_map_canvas.draw_circle(ap, 5.4, Color(0.04, 0.10, 0.18, 0.92))
+				_tac_map_canvas.draw_circle(ap, 4.0, HUD_SKY)
+				if font != null:
+					_tac_map_canvas.draw_string(font, ap + Vector2(7.0, 4.0), String(info.get("name", "特工")),
+						HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.86, 0.96, 1.0, 0.92))
+				if is_defuse and my_team == NetworkManager.TEAM_RED and _is_player_c4_carrier(ipid, node):
+					_draw_tac_c4_badge(ap + Vector2(0.0, -14.0), now_sec, false)
+			else:
+				_draw_tac_cross(ap, Color(0.62, 0.68, 0.76, 0.55), 4.5)
+		else:
+			var spotted: bool = now_sec <= float(_enemy_spotted_until.get(ipid, 0.0))
+			var fire_rec: Dictionary = _enemy_fire_reveal.get(ipid, {})
+			var fire_revealed: bool = now_sec <= float(fire_rec.get("until", 0.0))
+			if not spotted and not fire_revealed:
+				continue
+			var e_pos: Vector3 = p_pos
+			if fire_revealed and not spotted:
+				e_pos = fire_rec.get("pos", p_pos)
+			var ep: Vector2 = _tac_map_project(e_pos, side, origin)
+			_tac_map_canvas.draw_circle(ep, 5.2, Color(1.0, 1.0, 1.0, 0.92))
+			_tac_map_canvas.draw_circle(ep, 3.9, HUD_SAKURA)
+
+	if local_ok:
+		_draw_tac_map_self(my_pos, my_yaw, side, origin)
+	if is_defuse:
+		_draw_tac_map_c4(side, origin, my_team)
+
+
+## A / B 包点圆徽：坐标直接取自地图 get_bomb_sites()，与真实包点 1:1 对齐
+func _draw_tac_map_bomb_sites(side: float, origin: Vector2) -> void:
+	if GameManager.world_root == null or not GameManager.world_root.has_method("get_bomb_sites"):
+		return
+	var sites: Array = GameManager.world_root.call("get_bomb_sites")
+	var font: Font = get_theme_default_font()
+	for d in sites:
+		var site: Dictionary = d
+		var center: Vector3 = site.get("center", Vector3.ZERO)
+		var p: Vector2 = _tac_map_project(center, side, origin)
+		_tac_map_canvas.draw_circle(p, 15.0, Color(0.10, 0.07, 0.03, 0.92))
+		_tac_map_canvas.draw_arc(p, 15.0, 0.0, TAU, 32, Color(1.0, 0.72, 0.28, 0.96), 2.0, true)
+		_tac_map_canvas.draw_arc(p, 11.0, 0.0, TAU, 28, Color(1.0, 0.84, 0.52, 0.42), 1.0, true)
+		if font != null:
+			_tac_map_canvas.draw_string(font, p + Vector2(-5.5, 5.5), String(site.get("id", "?")),
+				HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.92, 0.76, 1.0))
+
+
+## 自己：纯白战术箭头 + 朝向锥形视野扇区
+func _draw_tac_map_self(my_pos: Vector3, my_yaw: float, side: float, origin: Vector2) -> void:
+	var sp: Vector2 = _tac_map_project(my_pos, side, origin)
+	var dir := Vector2(-sin(my_yaw), -cos(my_yaw))
+	if dir.length() < 0.001:
+		dir = Vector2(0.0, -1.0)
+	dir = dir.normalized()
+	var base_angle: float = atan2(dir.y, dir.x)
+	var cone := PackedVector2Array([sp])
+	for i in range(9):
+		var a: float = base_angle - 0.62 + 1.24 * float(i) / 8.0
+		cone.append(sp + Vector2(cos(a), sin(a)) * 38.0)
+	_tac_map_canvas.draw_colored_polygon(cone, Color(0.86, 0.96, 1.0, 0.13))
+	var perp := Vector2(-dir.y, dir.x)
+	var tip: Vector2 = sp + dir * 10.5
+	var back_l: Vector2 = sp + perp * 5.6 - dir * 4.5
+	var back_r: Vector2 = sp - perp * 5.6 - dir * 4.5
+	var notch: Vector2 = sp - dir * 1.5
+	var tri := PackedVector2Array([tip, back_l, notch, back_r])
+	_tac_map_canvas.draw_colored_polygon(tri, Color(1.0, 1.0, 1.0, 0.98))
+	tri.append(tip)
+	_tac_map_canvas.draw_polyline(tri, Color(0.04, 0.08, 0.16, 0.92), 1.2, true)
+
+
+func _draw_tac_cross(at: Vector2, col: Color, half: float) -> void:
+	_tac_map_canvas.draw_line(at + Vector2(-half, -half), at + Vector2(half, half), col, 1.6, true)
+	_tac_map_canvas.draw_line(at + Vector2(-half, half), at + Vector2(half, -half), col, 1.6, true)
+
+
+## 琥珀金 C4 方框 / 警戒红脉冲波纹（alert=true 为已安装态）
+func _draw_tac_c4_badge(at: Vector2, now_sec: float, alert: bool) -> void:
+	var col: Color = Color(1.0, 0.22, 0.30, 0.95) if alert else C4_AMBER
+	if alert:
+		var pulse: float = 0.5 + 0.5 * sin(now_sec * 5.0)
+		_tac_map_canvas.draw_arc(at, 13.0 + pulse * 9.0, 0.0, TAU, 28,
+			Color(col.r, col.g, col.b, (1.0 - pulse) * 0.80), 1.8, true)
+	var rect := Rect2(at - Vector2(14.0, 9.0), Vector2(28.0, 18.0))
+	_tac_map_canvas.draw_rect(rect, Color(0.10, 0.07, 0.02, 0.92), true)
+	_tac_map_canvas.draw_rect(rect, col, false, 1.6)
+	_draw_tac_c4_text(at)
+
+
+func _draw_tac_c4_text(at: Vector2) -> void:
+	var font: Font = get_theme_default_font()
+	if font == null:
+		return
+	_tac_map_canvas.draw_string(font, at + Vector2(-8.0, 4.0), "C4",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.92, 0.70, 0.98))
+
+
+## C4 掉落（仅潜伏者可见）/ 已安装（全员可见脉冲红波纹）—— 严格防透视
+func _draw_tac_map_c4(side: float, origin: Vector2, my_team: int) -> void:
+	var bomb: Node = GameManager.active_c4
+	if bomb == null or not is_instance_valid(bomb):
+		return
+	var state: int = int(bomb.get("state"))  # 0 = DROPPED, 1 = PLANTED
+	if state != 1 and my_team != NetworkManager.TEAM_RED:
+		return
+	var p: Vector2 = _tac_map_project((bomb as Node3D).global_position, side, origin)
+	var now_sec: float = Time.get_ticks_msec() * 0.001
+	if state == 1:
+		_draw_tac_c4_badge(p, now_sec, true)
+		return
+	var blink: float = 0.42 + 0.58 * absf(sin(now_sec * 4.0))
+	var rect := Rect2(p - Vector2(14.0, 9.0), Vector2(28.0, 18.0))
+	_tac_map_canvas.draw_rect(rect, Color(0.10, 0.07, 0.02, 0.92), true)
+	_tac_map_canvas.draw_rect(rect, Color(C4_AMBER.r, C4_AMBER.g, C4_AMBER.b, blink), false, 1.6)
+	_draw_tac_c4_text(p)
+
+
+# ── 雷达 C4 标注辅助 ────────────────────────────────────────────────────────
+
+## 同队持包者判定（优先读角色背包，其次回退 DefuseManager 的权威背弹手）
+func _is_player_c4_carrier(pid: int, node: Node = null) -> bool:
+	if node != null and is_instance_valid(node):
+		var slots: Variant = node.get("owned_slots")
+		if slots is Dictionary and bool((slots as Dictionary).get("c4", false)):
+			return true
+	var mgr: Node = GameManager.get_defuse_manager()
+	if mgr == null:
+		return false
+	if mgr.has_method("has_c4") and bool(mgr.call("has_c4", pid)):
+		return true
+	return int(mgr.get("c4_carrier")) == pid
+
+
+func _draw_radar_c4_text(at: Vector2) -> void:
+	var font: Font = get_theme_default_font()
+	if font == null:
+		return
+	radar_canvas.draw_string(font, at, "C4", HORIZONTAL_ALIGNMENT_LEFT, -1, 8, Color(1.0, 0.82, 0.42, 0.98))
+
+
+## 左上角小雷达的 C4 掉落 / 已安装标注（掉落仅潜伏者可见）
+func _draw_radar_c4_markers(center: Vector2, radius: float, my_pos: Vector3, my_team: int,
+		cos_y: float, sin_y: float, now_sec: float) -> void:
+	var bomb: Node = GameManager.active_c4
+	if bomb == null or not is_instance_valid(bomb):
+		return
+	var state: int = int(bomb.get("state"))  # 0 = DROPPED, 1 = PLANTED
+	if state != 1 and my_team != NetworkManager.TEAM_RED:
+		return
+	var rel: Vector3 = (bomb as Node3D).global_position - my_pos
+	var local_x: float = rel.x * cos_y - rel.z * sin_y
+	var local_z: float = rel.x * sin_y + rel.z * cos_y
+	var pt := Vector2(local_x, local_z) / RADAR_VIEW_RADIUS_M * radius
+	if pt.length() > radius - 9.0:
+		pt = pt.normalized() * (radius - 9.0)
+	var p: Vector2 = center + pt
+	if state == 1:
+		var pulse: float = 0.5 + 0.5 * sin(now_sec * 5.0)
+		radar_canvas.draw_arc(p, 6.0 + pulse * 7.0, 0.0, TAU, 24, Color(1.0, 0.20, 0.28, (1.0 - pulse) * 0.9), 1.6, true)
+		radar_canvas.draw_circle(p, 3.4, Color(1.0, 0.24, 0.32, 0.95))
+	else:
+		var blink: float = 0.42 + 0.58 * absf(sin(now_sec * 4.0))
+		radar_canvas.draw_rect(Rect2(p - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), Color(0.10, 0.07, 0.02, 0.90), true)
+		radar_canvas.draw_rect(Rect2(p - Vector2(4.0, 4.0), Vector2(8.0, 8.0)), Color(C4_AMBER.r, C4_AMBER.g, C4_AMBER.b, blink), false, 1.4)
+	_draw_radar_c4_text(p + Vector2(6.0, -4.0))
+
+
+# ── F6：C4 发包调试开关 + 屏幕轻提示 ────────────────────────────────────────
+
+func _toggle_c4_debug_mode() -> void:
+	var mgr: Node = GameManager.get_defuse_manager()
+	if mgr == null:
+		return
+	var next_force: bool = not bool(mgr.get("debug_force_c4_to_human"))
+	mgr.set("debug_force_c4_to_human", next_force)
+	_show_hud_toast("[调试] C4 发包模式：%s" % ("固定发给我 (潜伏者)" if next_force else "阵营随机分配"))
+
+
+func _ensure_hud_toast() -> void:
+	if _hud_toast_root != null:
+		return
+	_hud_toast_root = CenterContainer.new()
+	_hud_toast_root.name = "HudToastRoot"
+	_hud_toast_root.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_hud_toast_root.offset_top = 118.0
+	_hud_toast_root.offset_bottom = 156.0
+	_hud_toast_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_toast_root.visible = false
+	add_child(_hud_toast_root)
+
+	_hud_toast = PanelContainer.new()
+	_hud_toast.name = "HudToast"
+	_hud_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.085, 0.15, 0.90)
+	sb.border_color = Color(C4_AMBER.r, C4_AMBER.g, C4_AMBER.b, 0.62)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+	sb.shadow_size = 10
+	sb.content_margin_left = 14
+	sb.content_margin_right = 14
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	_hud_toast.add_theme_stylebox_override("panel", sb)
+	_hud_toast_root.add_child(_hud_toast)
+
+	_hud_toast_lbl = Label.new()
+	_hud_toast_lbl.name = "HudToastLabel"
+	_hud_toast_lbl.text = ""
+	_hud_toast_lbl.add_theme_font_size_override("font_size", 14)
+	_hud_toast_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.56, 1.0))
+	_hud_toast_lbl.add_theme_constant_override("outline_size", 2)
+	_hud_toast_lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.04, 0.02, 0.92))
+	_hud_toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_toast.add_child(_hud_toast_lbl)
+
+
+func _show_hud_toast(text: String) -> void:
+	_ensure_hud_toast()
+	if _hud_toast_root == null or _hud_toast_lbl == null:
+		return
+	_hud_toast_lbl.text = text
+	_hud_toast_timer = HUD_TOAST_SEC
+	_hud_toast_root.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	_hud_toast_root.visible = true
+
+
+func _tick_hud_toast(delta: float) -> void:
+	if _hud_toast_root == null or _hud_toast_timer <= 0.0:
+		return
+	_hud_toast_timer = maxf(0.0, _hud_toast_timer - delta)
+	_hud_toast_root.modulate.a = clampf(_hud_toast_timer / 0.4, 0.0, 1.0)
+	if _hud_toast_timer <= 0.0:
+		_hud_toast_root.visible = false

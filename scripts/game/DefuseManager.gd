@@ -84,6 +84,9 @@ var bomb_planted: bool = false
 var bomb_site: String = ""
 ## M2-2B：当前背弹手（-1 表示本回合无人持包）
 var c4_carrier: int = 0
+## M2-2C 调试开关：true = 每回合固定把 C4 发给潜伏者真人（单机测试友好）；
+## false = 在所有存活潜伏者（含 BOT）之间真随机发包。
+@export var debug_force_c4_to_human: bool = true
 var live_elapsed: float = 0.0
 var last_result: Dictionary = {}
 ## 用于测试与日志的独立推进量（不受引擎时间缩放影响）
@@ -585,7 +588,8 @@ func sync_loadout_from_player(peer_id: int, snap: Dictionary) -> void:
 	loadout_changed.emit(peer_id, lo.duplicate(true))
 
 
-## 每回合开局：优先挑真人潜伏者背包，没有真人则交给第一个红方 BOT
+## 每回合开局：默认优先挑真人潜伏者背包（debug_force_c4_to_human）；
+## 关掉调试开关后，在所有存活潜伏者（含 BOT）之间真随机分配，让 BOT 也能背包。
 func _assign_c4_carrier() -> void:
 	c4_carrier = 0
 	for pid_var in loadouts.keys():
@@ -605,7 +609,14 @@ func _assign_c4_carrier() -> void:
 			humans.append(pid)
 	if humans.is_empty() and bots.is_empty():
 		return
-	var carrier: int = humans[0] if not humans.is_empty() else bots[0]
+	var carrier: int = 0
+	if debug_force_c4_to_human:
+		carrier = humans[0] if not humans.is_empty() else bots[0]
+	else:
+		var pool: Array[int] = []
+		pool.append_array(humans)
+		pool.append_array(bots)
+		carrier = pool[randi() % pool.size()]
 	var lo: Dictionary = _ensure_loadout(carrier)
 	lo["c4"] = true
 	c4_carrier = carrier
