@@ -10,13 +10,13 @@ radius = 0.36
 height = 1.8
 
 [sub_resource type="SphereShape3D" id="Sphere_head"]
-radius = 0.124
+radius = 0.148
 
 [sub_resource type="BoxShape3D" id="Box_chest"]
-size = Vector3(0.285, 0.38, 0.215)
+size = Vector3(0.35, 0.41, 0.245)
 
 [sub_resource type="BoxShape3D" id="Box_limb"]
-size = Vector3(0.285, 0.215, 0.205)
+size = Vector3(0.34, 0.23, 0.235)
 
 [node name="Player" type="CharacterBody3D" unique_id=970108306]
 collision_layer = 2

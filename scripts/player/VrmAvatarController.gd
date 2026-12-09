@@ -2323,11 +2323,11 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	torso_right = torso_fwd.cross(torso_up).normalized()
 	var chest_basis := Basis(torso_right, torso_up, torso_fwd)
 
-	# 1. 头部球盒（r = 0.124m 紧身包裹整张正脸与颅骨，沿真实面朝向 torso_fwd 前移 +0.026m，彻底避免正脸漏判且不吃头顶/马尾空气！）
-	var head_radius: float = 0.124
-	var head_world: Vector3 = head_base_world + torso_up * 0.068 + torso_fwd * 0.026
+	# 1. 头部球盒（r = 0.148m，按现代竞技 FPS 标准包裹正脸/颅骨与发际轮廓，解决发梢/耳侧擦边漏判且不吃远处空气）
+	var head_radius: float = 0.148
+	var head_world: Vector3 = head_base_world + torso_up * 0.072 + torso_fwd * 0.022
 
-	# 2. 胸腹贴身 OBB：随脊柱与双肩真实旋转，宽度贴肩、厚度 0.215m（胸背表面均覆薄贴膜，背后零空气书包！）
+	# 2. 胸腹贴身 OBB：随脊柱与双肩真实旋转，按竞技 FPS 标准适当加宽肩胸与厚度（0.33~0.37m 宽 / 0.245m 厚），消除腋下与锁骨漏判
 	var pelvis_center: Vector3 = hip_world
 	var pelvis_basis: Basis = chest_basis
 	if l_th_i >= 0 and r_th_i >= 0:
@@ -2342,44 +2342,43 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 			pr_n = pf_n.cross(torso_up).normalized()
 			pelvis_basis = Basis(pr_n, torso_up, pf_n)
 
-	var chest_top_pt: Vector3 = sh_mid + torso_up * 0.050
-	var chest_bot_pt: Vector3 = pelvis_center + torso_up * 0.075
-	var chest_h: float = clampf(chest_top_pt.distance_to(chest_bot_pt), 0.32, 0.45)
-	var chest_w: float = clampf(shoulder_w * 0.96, 0.265, 0.305)
-	var chest_d: float = 0.215
+	var chest_top_pt: Vector3 = sh_mid + torso_up * 0.062
+	var chest_bot_pt: Vector3 = pelvis_center + torso_up * 0.065
+	var chest_h: float = clampf(chest_top_pt.distance_to(chest_bot_pt), 0.35, 0.47)
+	var chest_w: float = clampf(shoulder_w * 1.12, 0.33, 0.37)
+	var chest_d: float = 0.245
 	var chest_world: Vector3 = (chest_top_pt + chest_bot_pt) * 0.5 + torso_fwd * 0.008
 	var chest_xf := Transform3D(chest_basis, chest_world)
 	var chest_size := Vector3(chest_w, chest_h, chest_d)
 
-	# 3. 骨盆紧凑 OBB：紧贴真实骨盆与髋关节（宽 0.285 / 高 0.215 / 厚 0.205），无缝封死腰胯到大腿根衔接带且不吃两腿间空气！
-	var pelvis_size := Vector3(0.285, 0.215, 0.205)
+	# 3. 骨盆紧凑 OBB：贴合胯部与百褶裙轮廓（宽 0.34 / 高 0.23 / 厚 0.235），腰胯到大腿根无缝衔接
+	var pelvis_size := Vector3(0.34, 0.23, 0.235)
 	var limb_world: Vector3 = pelvis_center
 	var limb_xf := Transform3D(pelvis_basis, limb_world)
 
-	# 4. 10 根 1:1 紧身衣级贴皮骨骼胶囊（4 手臂+手掌 + 2 大腿 + 2 小腿 + 2 脚掌鞋尖）：
-	#    表面紧贴皮肤/衣袖微透薄绿膜，既无空气虚胖又绝无真身裸露漏判！
+	# 4. 10 根 FPS 竞技级骨骼受击胶囊（4 手臂+手掌 + 2 大腿 + 2 小腿 + 2 脚掌鞋尖）：贴合衣袖/腿部视觉体积，移动对枪手脚不再频繁穿空
 	var limb_capsules: Array[Dictionary] = []
 	var l_fore_i: int = int(_limb_bone_indices.get("l_fore", -1))
 	var l_hand_i: int = int(_limb_bone_indices.get("l_hand", -1))
 	if l_arm_i >= 0 and l_fore_i >= 0:
 		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_arm_i).origin
 		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_fore_i).origin
-		limb_capsules.append({"a": pa, "b": pf, "r": 0.056})
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.072})
 		if l_hand_i >= 0:
 			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_hand_i).origin
-			var ext: Vector3 = (ph - pf).normalized() * 0.072 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
-			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.050})
+			var ext: Vector3 = (ph - pf).normalized() * 0.075 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.064})
 
 	var r_fore_i: int = int(_limb_bone_indices.get("r_fore", -1))
 	var r_hand_i: int = int(_limb_bone_indices.get("r_hand", -1))
 	if r_arm_i >= 0 and r_fore_i >= 0:
 		var pa: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_arm_i).origin
 		var pf: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_fore_i).origin
-		limb_capsules.append({"a": pa, "b": pf, "r": 0.056})
+		limb_capsules.append({"a": pa, "b": pf, "r": 0.072})
 		if r_hand_i >= 0:
 			var ph: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_hand_i).origin
-			var ext: Vector3 = (ph - pf).normalized() * 0.072 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
-			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.050})
+			var ext: Vector3 = (ph - pf).normalized() * 0.075 if ph.distance_to(pf) > 0.02 else Vector3.ZERO
+			limb_capsules.append({"a": pf, "b": ph + ext, "r": 0.064})
 
 	var l_ca_i: int = int(_limb_bone_indices.get("l_calf", -1))
 	var l_ft_i: int = int(_limb_bone_indices.get("l_foot", -1))
@@ -2387,19 +2386,19 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	if l_th_i >= 0 and l_ca_i >= 0:
 		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_th_i).origin
 		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ca_i).origin
-		limb_capsules.append({"a": pt + torso_up * 0.025, "b": pc, "r": 0.080})
+		limb_capsules.append({"a": pt + torso_up * 0.025, "b": pc, "r": 0.098})
 		if l_ft_i >= 0:
 			var pft: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_ft_i).origin
-			limb_capsules.append({"a": pc, "b": pft, "r": 0.058})
+			limb_capsules.append({"a": pc, "b": pft, "r": 0.074})
 			var p_heel := Vector3(pft.x, feet_world_y + 0.048, pft.z)
 			if l_to_i >= 0:
 				var pto: Vector3 = skel_xf * _skeleton.get_bone_global_pose(l_to_i).origin
 				var fdir := Vector3(pto.x - pft.x, 0.0, pto.z - pft.z)
 				var fdir_n: Vector3 = fdir.normalized() if fdir.length_squared() > 0.0004 else torso_fwd
 				var p_tip := Vector3(pto.x, feet_world_y + 0.042, pto.z) + fdir_n * 0.064
-				limb_capsules.append({"a": p_heel - fdir_n * 0.022, "b": p_tip, "r": 0.052})
+				limb_capsules.append({"a": p_heel - fdir_n * 0.022, "b": p_tip, "r": 0.064})
 			else:
-				limb_capsules.append({"a": p_heel, "b": p_heel + torso_fwd * 0.16, "r": 0.052})
+				limb_capsules.append({"a": p_heel, "b": p_heel + torso_fwd * 0.16, "r": 0.064})
 
 	var r_ca_i: int = int(_limb_bone_indices.get("r_calf", -1))
 	var r_ft_i: int = int(_limb_bone_indices.get("r_foot", -1))
@@ -2407,19 +2406,19 @@ func get_hitbox_bone_world_positions(feet_world_y: float) -> Dictionary:
 	if r_th_i >= 0 and r_ca_i >= 0:
 		var pt: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_th_i).origin
 		var pc: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ca_i).origin
-		limb_capsules.append({"a": pt + torso_up * 0.025, "b": pc, "r": 0.080})
+		limb_capsules.append({"a": pt + torso_up * 0.025, "b": pc, "r": 0.098})
 		if r_ft_i >= 0:
 			var pft: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_ft_i).origin
-			limb_capsules.append({"a": pc, "b": pft, "r": 0.058})
+			limb_capsules.append({"a": pc, "b": pft, "r": 0.074})
 			var p_heel := Vector3(pft.x, feet_world_y + 0.048, pft.z)
 			if r_to_i >= 0:
 				var pto: Vector3 = skel_xf * _skeleton.get_bone_global_pose(r_to_i).origin
 				var fdir := Vector3(pto.x - pft.x, 0.0, pto.z - pft.z)
 				var fdir_n: Vector3 = fdir.normalized() if fdir.length_squared() > 0.0004 else torso_fwd
 				var p_tip := Vector3(pto.x, feet_world_y + 0.042, pto.z) + fdir_n * 0.064
-				limb_capsules.append({"a": p_heel - fdir_n * 0.022, "b": p_tip, "r": 0.052})
+				limb_capsules.append({"a": p_heel - fdir_n * 0.022, "b": p_tip, "r": 0.064})
 			else:
-				limb_capsules.append({"a": p_heel, "b": p_heel + torso_fwd * 0.16, "r": 0.052})
+				limb_capsules.append({"a": p_heel, "b": p_heel + torso_fwd * 0.16, "r": 0.064})
 
 	return {
 		"valid": true,

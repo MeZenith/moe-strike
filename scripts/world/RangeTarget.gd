@@ -287,21 +287,21 @@ func _apply_visual_mode() -> void:
 			var col_h := hb_head.get_node_or_null("Col") as CollisionShape3D
 			if col_h != null:
 				var sph := SphereShape3D.new()
-				sph.radius = 0.124
+				sph.radius = 0.148
 				col_h.shape = sph
 			hb_head.position = Vector3(0.0, 1.62, 0.0)
 		if hb_chest != null:
 			var col_c := hb_chest.get_node_or_null("Col") as CollisionShape3D
 			if col_c != null:
 				var bx := BoxShape3D.new()
-				bx.size = Vector3(0.285, 0.38, 0.215)
+				bx.size = Vector3(0.35, 0.41, 0.245)
 				col_c.shape = bx
 			hb_chest.position = Vector3(0.0, 1.22, 0.0)
 		if hb_limb != null:
 			var col_l := hb_limb.get_node_or_null("Col") as CollisionShape3D
 			if col_l != null:
 				var bl := BoxShape3D.new()
-				bl.size = Vector3(0.285, 0.215, 0.205)
+				bl.size = Vector3(0.34, 0.23, 0.235)
 				col_l.shape = bl
 			hb_limb.position = Vector3(0.0, 0.92, 0.0)
 		_ensure_dummy_limb_capsules()
