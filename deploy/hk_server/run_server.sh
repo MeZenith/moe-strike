@@ -94,8 +94,15 @@ fi
 
 # 引擎参数：与 NetworkManager.get_cli_value 约定一致（--mode / --port / --max-players / --bots / --bot-difficulty）
 run_engine() {
+	# 引擎在非 TTY 下是块缓冲（4KB 才刷一次），systemd 下会导致 journalctl -f 长时间空白。
+	# stdbuf 强制行缓冲，让开服 / 玩家加入 / 战局事件能实时进 journald。
+	local BUF=""
+	if command -v stdbuf >/dev/null 2>&1; then
+		BUF="stdbuf -oL -eL"
+	fi
+
 	if [ "$LOG_TIMESTAMPS" = "1" ]; then
-		"$GODOT_BIN" --headless \
+		$BUF "$GODOT_BIN" --headless \
 			--mode="$MODE" \
 			--port="$PORT" \
 			--max-players="$MAX_PLAYERS" \
@@ -104,7 +111,7 @@ run_engine() {
 			| while IFS= read -r line; do printf '[%s] %s\n' "$(TS)" "$line"; done
 	else
 		# exec 交给 Godot 主进程：systemd 的 stop / restart 能直接把 SIGTERM 打到引擎上
-		exec "$GODOT_BIN" --headless \
+		exec $BUF "$GODOT_BIN" --headless \
 			--mode="$MODE" \
 			--port="$PORT" \
 			--max-players="$MAX_PLAYERS" \
