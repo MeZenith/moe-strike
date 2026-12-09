@@ -2542,6 +2542,8 @@ func _reset_death_camera_fov() -> void:
 		camera.fov = _cam_fov_base
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
+		# M2-5B 边角修复：死亡瞬间若相机仍带蹲伏/受击造成的抬升偏移，观战视角会一直悬在半空
+		camera.position.y = 0.0
 	# M2-4A 顺修：吃闪阵亡后 _tick_flash_blind 不再推进（只对存活角色 tick），
 	# 白屏残留会一路卡进观战画面 —— 死亡即彻底清空闪光状态，观战立刻恢复清晰。
 	_flash_left = 0.0

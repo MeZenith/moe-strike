@@ -1,0 +1,49 @@
+# ==============================================================================
+# 萌弹反击 Moe-Strike 专用服 · 5v5 爆破（UDP 27015）
+# 部署路径：/etc/systemd/system/moestrike-defuse.service
+# 由 deploy/hk_server/setup_ubuntu.sh 自动拷贝并启用
+# ==============================================================================
+[Unit]
+Description=Moe-Strike Dedicated Server (Defuse 5v5, UDP 27015)
+Documentation=file:/opt/moestrike/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+# 崩溃重启限流：5 分钟内最多 10 次，避免坏配置把 2G 小机器拖成雪崩
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=moestrike
+Group=moestrike
+WorkingDirectory=/opt/moestrike
+Environment=HOME=/opt/moestrike
+Environment=MODE=defuse
+Environment=PORT=27015
+Environment=MAX_PLAYERS=10
+Environment=BOTS=true
+Environment=BOT_DIFF=1
+Environment=GODOT_BIN=/opt/moestrike/moestrike_server.x86_64
+ExecStart=/bin/bash /opt/moestrike/deploy/run_server.sh
+
+# ---- 生产级守护策略 ----
+Restart=always
+RestartSec=3
+# 2G 内存双开两道防线：单服硬顶 750M，两个服加起来也留出系统与突发余量
+MemoryMax=750M
+MemoryAccounting=true
+# 网络转发线程提权，避免 5Mbps 小带宽下因调度抖动丢包
+Nice=-5
+# 允许非 root 用户设置负 nice（否则部分发行版会拒绝 Nice=-5）
+AmbientCapabilities=CAP_SYS_NICE
+LimitNOFILE=8192
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=moestrike-defuse
+# 停止时先发 SIGTERM 让 Godot 正常关服，10 秒不退再强杀
+KillSignal=SIGTERM
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

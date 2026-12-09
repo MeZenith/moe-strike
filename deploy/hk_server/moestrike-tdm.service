@@ -1,0 +1,45 @@
+# ==============================================================================
+# 萌弹反击 Moe-Strike 专用服 · 5v5 团队竞技（UDP 27016）
+# 部署路径：/etc/systemd/system/moestrike-tdm.service
+# 由 deploy/hk_server/setup_ubuntu.sh 自动拷贝并启用
+# ==============================================================================
+[Unit]
+Description=Moe-Strike Dedicated Server (TDM 5v5, UDP 27016)
+Documentation=file:/opt/moestrike/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=moestrike
+Group=moestrike
+WorkingDirectory=/opt/moestrike
+Environment=HOME=/opt/moestrike
+Environment=MODE=tdm
+Environment=PORT=27016
+Environment=MAX_PLAYERS=10
+Environment=BOTS=true
+Environment=BOT_DIFF=1
+Environment=GODOT_BIN=/opt/moestrike/moestrike_server.x86_64
+ExecStart=/bin/bash /opt/moestrike/deploy/run_server.sh
+
+# ---- 生产级守护策略 ----
+Restart=always
+RestartSec=3
+# 与爆破服同规格：750M 硬顶，双开总占用约 1.5G，留 500M 给系统与页缓存
+MemoryMax=750M
+MemoryAccounting=true
+Nice=-5
+AmbientCapabilities=CAP_SYS_NICE
+LimitNOFILE=8192
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=moestrike-tdm
+KillSignal=SIGTERM
+TimeoutStopSec=10
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

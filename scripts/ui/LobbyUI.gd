@@ -113,6 +113,22 @@ var _placeholder_portraits: Dictionary = {}
 ## 抽屉顶部 3px 天空蓝饰条：[抽屉节点, 饰条 ColorRect] 配对，随抽屉显隐/尺寸实时贴合
 var _drawer_accents: Array = []
 
+# === M2-5B：联机大厅快捷入口（纯代码动态构建，LobbyUI.tscn 保持零改动）===
+## 加入抽屉里的「快捷服务器」卡片容器
+var quick_server_box: VBoxContainer = null
+## 快捷服务器卡片：预设 id -> Button（用于高亮与状态刷新）
+var _quick_server_buttons: Dictionary = {}
+## 当前选中的快捷服务器预设 id（空串 = 未选，手动输入优先）
+var _quick_server_selected_id: String = ""
+## 抽屉底部「当前传输协议」细字状态条
+var join_transport_lbl: Label = null
+## 创建抽屉里的两颗「一键开战」按钮（保留引用便于无头断言与音效绑定）
+var btn_quick_host_defuse: Button = null
+var btn_quick_host_tdm: Button = null
+## 加房按钮是否处于「连接中…」锁定态，以及防误解锁的世代号
+var _join_pending: bool = false
+var _join_pending_generation: int = 0
+
 
 func _ready() -> void:
 	_init_options()
@@ -120,6 +136,9 @@ func _ready() -> void:
 	_apply_concept_art_styles()
 	_setup_mode_selector()
 	_apply_night_academy_drawer_style()
+	# M2-5B：样式打底之后再插动态区，避免被 _apply_night_academy_drawer_style 的批量 Label 重置覆盖
+	_setup_quick_server_presets()
+	_setup_quick_host_presets()
 	_connect_signals()
 	_setup_profile_card_interaction()
 	_select_team(_selected_team)
@@ -228,6 +247,20 @@ func _connect_signals() -> void:
 
 	# 绑定暗夜战术 UI 音效（全部严格走 SettingsManager 的 UI 音频总线）
 	_bind_lobby_ui_sfx()
+
+	# M2-5B：无论连接成功 / 失败 / 被服务器踢回大厅，都要把「连接中…」按钮解锁
+	# 注意：NetworkManager 对外广播的是 connected_to_host（已成功入房），不是 multiplayer 的 connected_to_server
+	for settle_signal: Signal in [NetworkManager.connected_to_host, NetworkManager.connection_failed, NetworkManager.returned_to_lobby]:
+		if not settle_signal.is_connected(_on_join_connection_settled):
+			settle_signal.connect(_on_join_connection_settled)
+	# M2-5B：每次打开「加入联机」抽屉，自动回填上次联机地址并刷新快捷服卡片
+	drawer_join.visibility_changed.connect(_on_join_drawer_visibility_changed)
+	# M2-5B：动态按钮补挂极简音效
+	if SettingsManager != null:
+		if btn_quick_host_defuse != null:
+			SettingsManager.bind_button_sfx(btn_quick_host_defuse, "equip_confirm")
+		if btn_quick_host_tdm != null:
+			SettingsManager.bind_button_sfx(btn_quick_host_tdm, "equip_confirm")
 
 
 ## 仅在真正【点击主按钮 / 切换页签 / 装备武器角色】时播放极简低通「微哒」轻音（无悬停噪音，走 UI -12 dB 总线）
@@ -602,19 +635,300 @@ func _on_enter_training_range() -> void:
 
 
 func _on_do_join() -> void:
+	if _join_pending:
+		return
 	var ip: String = join_ip_edit.text.strip_edges()
 	var port: int = _parse_port(join_port_edit)
 	var pname: String = join_name_edit.text.strip_edges()
 	# M2-4B：加入战局同样默认随机阵营（手动点过蓝/红则尊重选择）
 	var team: int = _resolve_match_team()
+	if ip.is_empty():
+		ip = "127.0.0.1"
+	# M2-5B：选中的是香港快捷服，或玩家手动填了非局域网的公网 IP，都视为香港官方服地址，记忆下来
+	var save_as_hk: bool = _quick_server_selected_id.begins_with("hk_") or not _is_private_ip(ip)
 	if SettingsManager != null:
 		SettingsManager.player_name = pname
-		SettingsManager.last_ip = ip if not ip.is_empty() else "127.0.0.1"
-		SettingsManager.last_port = port
 		SettingsManager.preferred_team = team
-		SettingsManager.save_settings()
+		SettingsManager.remember_server(ip, port, save_as_hk)
+		# 香港 IP 可能刚被记住，卡片地址文字立刻刷新成真实地址
+		_rebuild_quick_server_list()
 	_show_toast("正在连接 %s:%d ..." % [ip, port])
-	NetworkManager.join_server(ip, port, pname, team)
+	var err: Error = NetworkManager.join_server(ip, port, pname, team)
+	# M2-5B：真正进入连接流程才锁按钮；建房失败（端口占用等）立刻退回可点状态
+	_set_join_pending(err == OK)
+
+
+## ==============================================================================
+## M2-5B：联机大厅快捷入口（快捷服务器卡片 + 一键开战预设）
+## 全部在运行时动态插入，LobbyUI.tscn 一行不改；样式统一沿用暗夜学园战术玻璃风。
+## ==============================================================================
+
+## 在「加入联机」抽屉标题下方插入「快捷服务器」卡片列表，并在底部补传输协议细字状态条
+func _setup_quick_server_presets() -> void:
+	if drawer_join == null:
+		return
+	var vbox: VBoxContainer = drawer_join.get_node_or_null("VBox") as VBoxContainer
+	if vbox == null:
+		return
+	if vbox.has_node("QuickServerSection"):
+		return
+
+	var section := VBoxContainer.new()
+	section.name = "QuickServerSection"
+	section.add_theme_constant_override("separation", 6)
+
+	var title := Label.new()
+	title.name = "QuickServerTitle"
+	title.text = "快捷服务器"
+	title.add_theme_font_size_override("font_size", 12)
+	title.add_theme_color_override("font_color", NIGHT_TEXT_MUTED)
+	section.add_child(title)
+
+	quick_server_box = VBoxContainer.new()
+	quick_server_box.name = "QuickServerList"
+	quick_server_box.add_theme_constant_override("separation", 6)
+	section.add_child(quick_server_box)
+
+	vbox.add_child(section)
+	# 紧跟 Header 之下、手动输入区之上
+	vbox.move_child(section, 1)
+
+	join_transport_lbl = Label.new()
+	join_transport_lbl.name = "JoinTransportHint"
+	var tname: String = "ENet"
+	if NetworkManager != null and NetworkManager.transport != null:
+		tname = NetworkManager.transport.get_transport_name()
+	join_transport_lbl.text = "当前传输协议：%s · Steam 好友直连即将上线" % tname
+	join_transport_lbl.add_theme_font_size_override("font_size", 11)
+	join_transport_lbl.add_theme_color_override("font_color", NIGHT_TEXT_MUTED)
+	vbox.add_child(join_transport_lbl)
+
+	# 抽屉原为固定高度（350px），塞进标题 + 3 张卡片 + 状态条会溢出：以垂直中心为轴向上下各扩 100px
+	drawer_join.offset_top -= 100.0
+	drawer_join.offset_bottom += 100.0
+
+	_rebuild_quick_server_list()
+
+
+## 重建快捷服务器卡片（读 SettingsManager.get_server_presets()，香港 IP 变化后即时刷新）
+func _rebuild_quick_server_list() -> void:
+	if quick_server_box == null or not is_instance_valid(quick_server_box):
+		return
+	for child in quick_server_box.get_children():
+		quick_server_box.remove_child(child)
+		child.queue_free()
+	_quick_server_buttons.clear()
+
+	var presets: Array[Dictionary] = []
+	if SettingsManager != null:
+		presets = SettingsManager.get_server_presets()
+	for preset in presets:
+		var pid: String = String(preset.get("id", ""))
+		var card := Button.new()
+		card.name = "QuickServer_" + pid
+		card.text = _quick_server_card_text(preset)
+		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		card.custom_minimum_size = Vector2(0, 46)
+		card.tooltip_text = "点击自动填入地址；未配置公网 IP 的香港服会提示先填写"
+		card.pressed.connect(_on_quick_server_pressed.bind(preset))
+		if SettingsManager != null:
+			SettingsManager.bind_button_sfx(card, "tab_switch")
+		quick_server_box.add_child(card)
+		_quick_server_buttons[pid] = card
+	_refresh_quick_server_highlight()
+
+
+## 卡片三行式文案：名称 / 模式标签 / 地址（香港服未配置时显示提示语）
+func _quick_server_card_text(preset: Dictionary) -> String:
+	var server_name: String = String(preset.get("name", "服务器"))
+	var tag: String = String(preset.get("tag", ""))
+	var ip: String = String(preset.get("ip", "")).strip_edges()
+	var port: int = int(preset.get("port", NetworkManager.DEFAULT_PORT))
+	var addr: String = ("%s:%d" % [ip, port]) if not ip.is_empty() else "待填入公网 IP"
+	return "%s   [%s]\n%s" % [server_name, tag, addr]
+
+
+## 选中态左侧亮条 + 天空蓝描边，未选中为深藏青玻璃底板
+func _style_quick_server_card(card: Button, selected: bool) -> void:
+	if card == null or not is_instance_valid(card):
+		return
+	var base := StyleBoxFlat.new()
+	base.bg_color = Color(0.10, 0.18, 0.30, 0.95) if selected else NIGHT_FIELD
+	base.border_color = SKY_CYAN if selected else NIGHT_LINE
+	base.set_border_width_all(1)
+	if selected:
+		base.border_width_left = 3
+	base.set_corner_radius_all(6)
+	base.set_content_margin_all(8)
+
+	var hover := base.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(0.14, 0.26, 0.42, 0.96) if selected else Color(0.11, 0.19, 0.32, 0.95)
+	var pressed := base.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(0.18, 0.32, 0.48, 0.98)
+
+	card.add_theme_stylebox_override("normal", base)
+	card.add_theme_stylebox_override("hover", hover)
+	card.add_theme_stylebox_override("pressed", pressed)
+	card.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	card.add_theme_color_override("font_color", NIGHT_TEXT if selected else NIGHT_TEXT_COOL)
+	card.add_theme_color_override("font_hover_color", NIGHT_TEXT)
+	card.add_theme_color_override("font_pressed_color", NIGHT_TEXT)
+	card.add_theme_font_size_override("font_size", 12)
+
+
+func _refresh_quick_server_highlight() -> void:
+	for pid in _quick_server_buttons.keys():
+		var card: Button = _quick_server_buttons[pid]
+		_style_quick_server_card(card, String(pid) == _quick_server_selected_id)
+
+
+## 点击快捷服卡片：已配置 IP 直接回填并高亮；香港服未配置则聚焦 IP 输入框并提示
+func _on_quick_server_pressed(preset: Dictionary) -> void:
+	var ip: String = String(preset.get("ip", "")).strip_edges()
+	var port: int = int(preset.get("port", NetworkManager.DEFAULT_PORT))
+	var pid: String = String(preset.get("id", ""))
+	if ip.is_empty():
+		_quick_server_selected_id = ""
+		_refresh_quick_server_highlight()
+		if is_instance_valid(join_ip_edit):
+			join_ip_edit.grab_focus()
+			join_ip_edit.caret_column = join_ip_edit.text.length()
+		_show_toast("请输入香港服务器 IP 后点击连接（将自动记住）")
+		return
+	join_ip_edit.text = ip
+	join_port_edit.text = str(port)
+	_quick_server_selected_id = pid
+	_refresh_quick_server_highlight()
+	_show_toast("已填入 %s，点击「立即连入战局」加入" % String(preset.get("name", "服务器")))
+
+
+## 打开「加入联机」抽屉：回填上次联机地址 + 刷新卡片地址 + 解除上次残留的锁定态
+func _on_join_drawer_visibility_changed() -> void:
+	if not drawer_join.visible:
+		return
+	_fill_join_fields_from_memory()
+	_rebuild_quick_server_list()
+	_set_join_pending(false)
+
+
+func _fill_join_fields_from_memory() -> void:
+	if SettingsManager == null:
+		return
+	var ip: String = SettingsManager.last_server_ip.strip_edges()
+	if ip.is_empty():
+		ip = "127.0.0.1"
+	if is_instance_valid(join_ip_edit):
+		join_ip_edit.text = ip
+	if is_instance_valid(join_port_edit):
+		join_port_edit.text = str(SettingsManager.last_server_port)
+
+
+## 局域网 / 回环地址判定：只有公网 IP 才会被记成香港官方服地址
+func _is_private_ip(ip: String) -> bool:
+	var clean: String = ip.strip_edges().to_lower()
+	if clean.is_empty() or clean == "localhost":
+		return true
+	if clean.begins_with("127.") or clean.begins_with("10.") or clean.begins_with("192.168."):
+		return true
+	if clean.begins_with("172."):
+		var parts: PackedStringArray = clean.split(".")
+		if parts.size() > 1:
+			var second: int = parts[1].to_int()
+			return second >= 16 and second <= 31
+	return false
+
+
+## 加房按钮锁定/解锁。NetworkManager 侧 8 秒会先报超时，这里再挂 12 秒兜底，双保险杜绝永久假死
+func _set_join_pending(pending: bool) -> void:
+	_join_pending = pending
+	if is_instance_valid(btn_do_join):
+		btn_do_join.disabled = pending
+		btn_do_join.text = "连接中…" if pending else "立即连入战局"
+	if not pending:
+		return
+	_join_pending_generation += 1
+	var gen: int = _join_pending_generation
+	if not is_inside_tree():
+		return
+	var timer: SceneTreeTimer = get_tree().create_timer(12.0)
+	timer.timeout.connect(func() -> void:
+		if gen == _join_pending_generation:
+			_set_join_pending(false)
+	)
+
+
+## 连接结果落定（成功 / 失败 / 被踢回大厅）：恢复按钮
+func _on_join_connection_settled() -> void:
+	_set_join_pending(false)
+
+
+## 在「创建房间」抽屉顶部插入两颗并排一键开战按钮，原有自定义配置项全部保留
+func _setup_quick_host_presets() -> void:
+	if drawer_host == null:
+		return
+	var vbox: VBoxContainer = drawer_host.get_node_or_null("VBox") as VBoxContainer
+	if vbox == null:
+		return
+	if vbox.has_node("QuickHostRow"):
+		return
+
+	var row := HBoxContainer.new()
+	row.name = "QuickHostRow"
+	row.add_theme_constant_override("separation", 8)
+
+	btn_quick_host_defuse = _make_quick_host_btn("⚡ 一键 5v5 爆破", "defuse", "BtnQuickHostDefuse", SAKURA_PINK)
+	btn_quick_host_tdm = _make_quick_host_btn("⚡ 一键 5v5 团竞", "tdm", "BtnQuickHostTdm", SKY_CYAN)
+	row.add_child(btn_quick_host_defuse)
+	row.add_child(btn_quick_host_tdm)
+
+	vbox.add_child(row)
+	# Header 之下、原有自定义配置项之上
+	vbox.move_child(row, 1)
+
+	# 抽屉固定高度，多一行 34px 按钮：整体向上/下各扩 22px，避免底部按钮溢出玻璃底板
+	drawer_host.offset_top -= 22.0
+	drawer_host.offset_bottom += 22.0
+
+
+func _make_quick_host_btn(label_text: String, mode_id: String, node_name: String, accent: Color) -> Button:
+	var btn := Button.new()
+	btn.name = node_name
+	btn.text = label_text
+	btn.custom_minimum_size = Vector2(0, 34)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.tooltip_text = "自动选中%s + 5v5 + 开启 BOT，直接以房主身份开局" % ("爆破模式" if mode_id == "defuse" else "团队竞技")
+	btn.pressed.connect(_on_quick_host_pressed.bind(mode_id))
+
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(accent.r, accent.g, accent.b, 0.18)
+	normal.border_color = Color(accent.r, accent.g, accent.b, 0.85)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(6)
+	normal.set_content_margin_all(6)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(accent.r, accent.g, accent.b, 0.34)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color(accent.r, accent.g, accent.b, 0.46)
+
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	btn.add_theme_color_override("font_color", NIGHT_TEXT)
+	btn.add_theme_color_override("font_hover_color", NIGHT_TEXT)
+	btn.add_theme_font_size_override("font_size", 13)
+	return btn
+
+
+## 一键开战：模式 + 5v5 + BOT 全部就位后，直接复用原有房主开局流程
+func _on_quick_host_pressed(mode_id: String) -> void:
+	if host_mode_opt != null:
+		host_mode_opt.selected = 0 if mode_id == "defuse" else 1
+	host_size_opt.selected = 1          # 索引 1 = 5v5 标准竞技
+	host_bot_chk.button_pressed = true  # 开启 BOT 自动补位
+	var mode_label: String = "5v5 爆破" if mode_id == "defuse" else "5v5 团竞"
+	_show_toast("一键开战：%s（BOT 已开启）" % mode_label)
+	_on_start_host()
 
 
 func _open_settings() -> void:

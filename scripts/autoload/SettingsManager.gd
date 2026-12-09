@@ -99,6 +99,13 @@ var last_ip: String = "127.0.0.1"
 var last_port: int = 27015
 var preferred_team: int = 0
 
+# === M2-5B：联机服务器地址记忆（[network] 节）===
+## 最近一次成功发起连接的地址与端口（大厅「加入联机」抽屉打开时自动回填）
+var last_server_ip: String = "127.0.0.1"
+var last_server_port: int = 27015
+## 香港官方服公网 IP；空串表示玩家还没填过。填过一次后永久记住，快捷服务器卡片直接可用
+var hk_server_ip: String = ""
+
 # === 个人档案：三姐妹头像与生涯战绩（M2-4B）===
 ## 三张真实角色海报（与军械库同一套素材图），id 即 avatar_id 的合法取值
 const AVATAR_DEFS: Array[Dictionary] = [
@@ -196,6 +203,13 @@ func load_settings() -> void:
 	last_port = clampi(int(cfg.get_value("profile", "last_port", 27015)), 1, 65535)
 	preferred_team = clampi(int(cfg.get_value("profile", "preferred_team", 0)), 0, 1)
 	avatar_id = _sanitize_avatar_id(String(cfg.get_value("profile", "avatar_id", DEFAULT_AVATAR_ID)))
+
+	# M2-5B：[network] 节。老存档没有该节时回落到 [profile] 的 last_ip / last_port，老玩家无感迁移
+	last_server_ip = String(cfg.get_value("network", "last_server_ip", last_ip)).strip_edges()
+	if last_server_ip.is_empty():
+		last_server_ip = "127.0.0.1"
+	last_server_port = clampi(int(cfg.get_value("network", "last_server_port", last_port)), 1, 65535)
+	hk_server_ip = String(cfg.get_value("network", "hk_server_ip", "")).strip_edges()
 	for key in CAREER_FIELDS:
 		career_stats[key] = maxi(0, int(cfg.get_value("career", key, 0)))
 	_load_keybinds_from_cfg(cfg)
@@ -373,6 +387,11 @@ func save_settings() -> void:
 	cfg.set_value("profile", "last_port", last_port)
 	cfg.set_value("profile", "preferred_team", preferred_team)
 	cfg.set_value("profile", "avatar_id", avatar_id)
+
+	# M2-5B：[network] 节 —— 大厅快捷服务器依赖这份记忆
+	cfg.set_value("network", "last_server_ip", last_server_ip)
+	cfg.set_value("network", "last_server_port", last_server_port)
+	cfg.set_value("network", "hk_server_ip", hk_server_ip)
 	for key in CAREER_FIELDS:
 		cfg.set_value("career", key, int(career_stats.get(key, 0)))
 
@@ -387,6 +406,54 @@ func save_settings() -> void:
 	apply_video_and_audio()
 	settings_changed.emit()
 	lighting_settings_changed.emit(lighting_preset, shadow_mode)
+
+
+## M2-5B：大厅「快捷服务器」卡片数据源
+## 香港两条官方服共用 hk_server_ip（空串时由 UI 提示「待填入公网 IP」），第三条固定本机测试服
+func get_server_presets() -> Array[Dictionary]:
+	var hk_ip: String = hk_server_ip.strip_edges()
+	var presets: Array[Dictionary] = []
+	presets.append({
+		"id": "hk_defuse",
+		"name": "香港官方服 · 5v5 爆破",
+		"ip": hk_ip,
+		"port": 27015,
+		"mode": "defuse",
+		"tag": "官方爆破",
+	})
+	presets.append({
+		"id": "hk_tdm",
+		"name": "香港官方服 · 团队竞技",
+		"ip": hk_ip,
+		"port": 27016,
+		"mode": "tdm",
+		"tag": "官方团竞",
+	})
+	presets.append({
+		"id": "local_test",
+		"name": "本机局域网测试服",
+		"ip": "127.0.0.1",
+		"port": 27015,
+		"mode": "defuse",
+		"tag": "本机",
+	})
+	return presets
+
+
+## M2-5B：记住最近一次联机地址。
+## save_as_hk 为 true 且不是本机回环地址时，同步写入 hk_server_ip（玩家填过一次香港 IP 后永久记住）。
+func remember_server(ip: String, port: int, save_as_hk: bool = false) -> void:
+	var clean_ip: String = ip.strip_edges()
+	if clean_ip.is_empty():
+		clean_ip = "127.0.0.1"
+	last_server_ip = clean_ip
+	last_server_port = clampi(port, 1, 65535)
+	if save_as_hk and clean_ip != "127.0.0.1" and clean_ip.to_lower() != "localhost":
+		hk_server_ip = clean_ip
+	# 旧字段同步一份，保持历史读取 last_ip / last_port 的设置页与大屏展示行为一致
+	last_ip = last_server_ip
+	last_port = last_server_port
+	save_settings()
 
 
 ## 恢复出厂推荐默认值并保存

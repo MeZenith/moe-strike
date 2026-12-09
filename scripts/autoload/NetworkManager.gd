@@ -51,6 +51,15 @@ var match_config: Dictionary = {
 }
 var _next_bot_id: int = BOT_ID_START
 
+## M2-5B：联机传输层。当前为 ENet；将来接入 GodotSteam 只需改 TransportAdapter.create_default()，
+## 建房 / 加房 / 专用服三条链路一律经由 transport，上层无需再认识具体网络后端。
+var transport: TransportAdapter = TransportAdapter.create_default()
+## M2-5B：客户端加房超时兜底（秒）。ENet 的 connection_failed 在部分网络环境下迟迟不触发，
+## 会导致大厅按钮永远停在「连接中…」，这里用主动计时器兜底。
+const JOIN_TIMEOUT_SEC: float = 8.0
+## 连接世代号：每次 join / disconnect 自增，旧计时器回调发现世代号不符就自动作废，避免误伤新连接
+var _join_generation: int = 0
+
 
 func _ready() -> void:
 	# 绑定 Godot 多人底层事件
@@ -141,9 +150,10 @@ func _apply_dedicated_config(port: int) -> int:
 func start_dedicated_server(port: int = DEFAULT_PORT) -> Error:
 	disconnect_network()
 	var resolved_port: int = _apply_dedicated_config(port)
-	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_server(resolved_port, MAX_CLIENTS)
-	if err != OK:
+	# M2-5B：经由传输层抽象建房（ENet 适配器内部仍是 ENetMultiplayerPeer.create_server，行为不变）
+	var peer: MultiplayerPeer = transport.create_server(resolved_port, MAX_CLIENTS)
+	var err: Error = transport.last_error
+	if peer == null or err != OK:
 		var msg := "启动专用服务端失败（端口 %d 可能被占用），错误码：%d" % [resolved_port, err]
 		push_error("[NetworkManager] " + msg)
 		status_message.emit(msg)
@@ -166,9 +176,9 @@ func start_host_and_play(port: int = DEFAULT_PORT, player_name: String = "", tea
 	local_player_name = _sanitize_name(player_name)
 	local_team = clampi(team, TEAM_BLUE, TEAM_RED)
 
-	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_server(port, MAX_CLIENTS)
-	if err != OK:
+	var peer: MultiplayerPeer = transport.create_server(port, MAX_CLIENTS)
+	var err: Error = transport.last_error
+	if peer == null or err != OK:
 		var msg := "建房失败（端口 %d 被占用？），错误码：%d" % [port, err]
 		push_error("[NetworkManager] " + msg)
 		status_message.emit(msg)
@@ -192,15 +202,18 @@ func start_host_and_play(port: int = DEFAULT_PORT, player_name: String = "", tea
 ## 客户端加入远程/本地服务器
 func join_server(ip: String, port: int = DEFAULT_PORT, player_name: String = "", team: int = TEAM_BLUE) -> Error:
 	disconnect_network()
+	# 世代号在 disconnect 之后取，保证本次连接的超时计时器只对本次连接有效
+	var generation: int = _join_generation
 	local_player_name = _sanitize_name(player_name)
 	local_team = clampi(team, TEAM_BLUE, TEAM_RED)
 	var target_ip := ip.strip_edges()
 	if target_ip.is_empty():
 		target_ip = "127.0.0.1"
 
-	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_client(target_ip, port)
-	if err != OK:
+	# M2-5B：经由传输层抽象加房（ENet 适配器内部仍是 ENetMultiplayerPeer.create_client，行为不变）
+	var peer: MultiplayerPeer = transport.create_client(target_ip, port)
+	var err: Error = transport.last_error
+	if peer == null or err != OK:
 		var msg := "连接服务器 %s:%d 失败，错误码：%d" % [target_ip, port, err]
 		push_error("[NetworkManager] " + msg)
 		status_message.emit(msg)
@@ -212,7 +225,32 @@ func join_server(ip: String, port: int = DEFAULT_PORT, player_name: String = "",
 	players.clear()
 	print("[NetworkManager] 正在连接服务器 %s:%d..." % [target_ip, port])
 	status_message.emit("正在连接 %s:%d..." % [target_ip, port])
+	# M2-5B：8 秒兜底。期间若已连上（_on_connected_to_server 会推进世代号）或已进入对局，计时器自动作废
+	_arm_join_timeout(generation)
 	return OK
+
+
+## M2-5B：加房超时兜底 —— 到点仍未连上且没进对局，就主动断开并回报失败，杜绝大厅按钮永久假死。
+## 多重保险：世代号（防旧计时器误伤新连接）+ in_match 判定 + 连接状态判定。
+func _arm_join_timeout(generation: int) -> void:
+	if not is_inside_tree():
+		return
+	var timer: SceneTreeTimer = get_tree().create_timer(JOIN_TIMEOUT_SEC)
+	timer.timeout.connect(func() -> void:
+		if generation != _join_generation:
+			return
+		if in_match:
+			return
+		var peer: MultiplayerPeer = multiplayer.multiplayer_peer
+		if peer == null or peer is OfflineMultiplayerPeer:
+			return
+		if peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			return
+		print("[NetworkManager] 连接服务器 %.1f 秒未成功，主动断开" % JOIN_TIMEOUT_SEC)
+		disconnect_network()
+		status_message.emit("连接服务器超时，请检查地址与端口")
+		connection_failed.emit()
+	)
 
 
 ## 启动单人离线「靶场训练场」（使用 OfflineMultiplayerPeer，零端口冲突、一键秒进！）
@@ -243,6 +281,8 @@ func start_training_range(player_name: String = "", team: int = TEAM_BLUE) -> Er
 
 ## 断开当前网络连接并重置状态
 func disconnect_network() -> void:
+	# M2-5B：推进连接世代号，让所有在途的加房超时计时器立刻作废
+	_join_generation += 1
 	if multiplayer.multiplayer_peer != null:
 		multiplayer.multiplayer_peer.close()
 		multiplayer.multiplayer_peer = null
@@ -411,6 +451,8 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
+	# M2-5B：已连上，推进世代号让加房超时计时器作废，避免连上后又被兜底逻辑踢掉
+	_join_generation += 1
 	print("[NetworkManager] 已连接到服务器，本机 peer_id = %d，发送注册信息..." % multiplayer.get_unique_id())
 	status_message.emit("连接成功！正在同步战局...")
 	connected_to_host.emit()
