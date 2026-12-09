@@ -126,6 +126,8 @@ var _reload_left: float = 0.0
 var _aim_head_this_burst: bool = false
 var _mag_ammo: int = 30
 var _is_firing_anim: bool = false
+## M2-3 闪光震撼弹致盲硬直剩余秒数（>0 时清空锁敌、禁止开火、小幅乱走）
+var _flash_blind_left: float = 0.0
 
 
 ## 绑定到所属 BOT 角色节点，并读取当前房间的难度配置
@@ -162,6 +164,22 @@ func step_bot(delta: float) -> Dictionary:
 	if _alert_timer <= 0.0:
 		_alert_attacker_id = 0
 	_is_firing_anim = false
+
+	# M2-3 被闪光弹致盲：清空锁敌、禁止开火，只做小幅随机后撤/横移（硬直期内彻底失去进攻性）
+	if _flash_blind_left > 0.0:
+		_flash_blind_left = maxf(0.0, _flash_blind_left - delta)
+		_target_id = 0
+		_alert_attacker_id = 0
+		_burst_shots_left = 0
+		_state = BotState.PATROL
+		var back_dir: Vector3 = -_player.global_transform.basis.z
+		back_dir.y = 0.0
+		var side_dir: Vector3 = _player.global_transform.basis.x * _strafe_sign
+		side_dir.y = 0.0
+		cmd["wish_dir"] = (back_dir.normalized() * 0.45 + side_dir.normalized() * 0.55).limit_length(0.8)
+		if randf() < delta * 1.4:
+			_strafe_sign = -_strafe_sign
+		return cmd
 
 	# 1. 换弹状态处理（边小幅横移躲子弹边等待换弹完成）
 	if _state == BotState.RELOAD:
@@ -201,6 +219,30 @@ func step_bot(delta: float) -> Dictionary:
 
 	cmd["firing"] = _is_firing_anim
 	return cmd
+
+
+## M2-3 吃闪光：致盲硬直，期间无法锁敌与开火（多次命中取最长）
+func apply_flash_blind(sec: float) -> void:
+	_flash_blind_left = maxf(_flash_blind_left, sec)
+	_target_id = 0
+	_alert_attacker_id = 0
+	_alert_timer = 0.0
+	_burst_shots_left = 0
+	_reaction_left = 0.0
+	_is_firing_anim = false
+
+
+## M2-3 统一视线检测：先过战术烟雾遮挡，再做 Layer 1 地形射线（绝不透视墙体与烟雾）
+func _has_line_of_sight(from: Vector3, to: Vector3) -> bool:
+	if GameManager.is_line_blocked_by_smoke(from, to):
+		return false
+	var space: PhysicsDirectSpaceState3D = null
+	if _player != null and _player.is_inside_tree():
+		space = _player.get_world_3d().direct_space_state
+	if space == null:
+		return true
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	return space.intersect_ray(query).is_empty()
 
 
 ## 计算对附近存活角色（尤其同队 BOT）的水平软分离推力，并先做 Layer 1 墙体探测防挤入墙内
@@ -545,8 +587,10 @@ func _process_engage(delta: float, cmd: Dictionary) -> void:
 
 ## 执行一次权威 BOT 射击（带难度散布角，直接交给 GameManager 判定伤害与广播弹道特效）
 func _fire_bot_shot(origin: Vector3, ideal_dir: Vector3) -> void:
-	# 双保险：冻结期任何路径都不许出枪
+	# 双保险：冻结期 / 闪光致盲硬直期任何路径都不许出枪
 	if _player == null or not is_instance_valid(_player) or _player.get("round_frozen") == true:
+		return
+	if _flash_blind_left > 0.0:
 		return
 	var wid: String = String(_player.get("current_weapon_id"))
 	var w: Dictionary = WeaponDB.get_weapon(wid)
@@ -607,9 +651,6 @@ func _start_reload(w: Dictionary) -> void:
 func _refresh_enemy_target() -> void:
 	if GameManager.world_root == null:
 		return
-	var space := GameManager.world_root.get_world_3d().direct_space_state
-	if space == null:
-		return
 
 	var my_id: int = int(_player.get("peer_id"))
 	var my_team: int = int(_player.get("team"))
@@ -646,10 +687,8 @@ func _refresh_enemy_target() -> void:
 		if not is_alerted and my_fwd.dot(flat_dir) < 0.38:
 			continue
 
-		# Layer 1 地形遮挡射线检查：绝不透视穿墙索敌
-		var query := PhysicsRayQueryParameters3D.create(my_eye, tgt_chest, 1)
-		var wall_hit := space.intersect_ray(query)
-		if not wall_hit.is_empty():
+		# Layer 1 地形遮挡 + M2-3 烟雾遮挡：绝不透视穿墙，也绝不看穿烟雾
+		if not _has_line_of_sight(my_eye, tgt_chest):
 			continue
 
 		# 优先锁定更近的敌人（刚打过自己的敌人略微提权）

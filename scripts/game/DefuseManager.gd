@@ -64,6 +64,8 @@ const GRENADE_ITEMS: Dictionary = {
 	"flashbang": {"price": 200, "label": "闪光弹"},
 	"molotov": {"price": 400, "label": "燃烧瓶"},
 }
+## M2-3：每种投掷物限带 1 枚，四类合计最多 4 枚
+const MAX_GRENADES: int = 4
 ## 击杀赏金按武器分类（狙击枪更低、匕首 1500）
 const SNIPER_IDS: Array[String] = ["awp", "m200_huanying"]
 
@@ -238,6 +240,7 @@ func stop_match() -> void:
 	bomb_site = ""
 	economy.clear()
 	loadouts.clear()
+	GameManager.clear_all_grenades()
 
 
 ## 权威时钟推进（_process 调用；测试可直接手动调用）
@@ -295,6 +298,8 @@ func _begin_round() -> void:
 	GameManager.clear_dropped_weapons()
 	# M2-2B：清掉上一回合遗留的 C4 实体（掉落态 / 安装态都回收）
 	GameManager.clear_active_c4()
+	# M2-3：清空上一回合遗留的飞行投掷物 / 烟雾 / 火海
+	GameManager.clear_all_grenades()
 	c4_carrier = 0
 
 	for pid_var in NetworkManager.players.keys():
@@ -700,6 +705,9 @@ func request_buy_item(peer_id: int, item_id: String) -> Dictionary:
 		var grenades: Array = lo.get("grenades", [])
 		if grenades.has(item_id):
 			result["reason"] = "owned"
+			return result
+		if grenades.size() >= MAX_GRENADES:
+			result["reason"] = "grenade_full"
 			return result
 		if money < int(it4.get("price", 0)):
 			result["reason"] = "no_money"

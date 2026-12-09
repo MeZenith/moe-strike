@@ -76,6 +76,18 @@ const DROP_UPWARD_SPEED := 2.2       # 丢出瞬间的上扬初速（m/s）
 const PICKUP_RANGE := 1.45           # 自动拾取判定距离（m）
 var _pending_pickup_check: float = 0.0
 var _grenade_slot_index: int = 0    # 4 号键投掷物循环位置（grenades 列表为空时不使用）
+## M2-3：4 号键固定循环顺序（不随背包购买顺序漂移）
+const GRENADE_ORDER: Array[String] = ["he_grenade", "smoke_grenade", "flashbang", "molotov"]
+
+# ==============================================================================
+# M2-3：闪光震撼弹本地致盲状态（HUD 读 flash_alpha 做全屏白屏，音效程序化生成）
+# ==============================================================================
+var _flash_left: float = 0.0
+var _flash_total: float = 0.0
+var _flash_full: float = 0.0
+var _flash_strength: float = 0.0
+var _flash_seq: int = 0
+var _tinnitus_player: AudioStreamPlayer = null
 
 # ==============================================================================
 # M2-2B C4 长按交互：安装 / 拆除（期间锁死位移与开火，松手立即中断）
@@ -547,6 +559,87 @@ func notify_bot_damaged(attacker_id: int) -> void:
 		_bot_ai.on_damaged_by(attacker_id)
 
 
+# ==============================================================================
+# M2-3 闪光震撼弹：真人全屏白屏 + 程序化耳鸣；BOT 转交 BotAI 硬直
+# ==============================================================================
+## strength 0~1 决定白屏峰值，total 为总时长，full_time 为全白平台时长
+func apply_flash_blind(strength: float, total: float, full_time: float) -> void:
+	if not is_alive:
+		return
+	if _bot_ai != null and _bot_ai.has_method("apply_flash_blind"):
+		_bot_ai.apply_flash_blind(total)
+		return
+	var s: float = clampf(strength, 0.0, 1.0)
+	if s <= 0.01 or total <= 0.0:
+		return
+	# 连续多吃闪时取更强 / 更久，不做无限叠加，避免整局白屏
+	_flash_strength = maxf(_flash_strength, s)
+	_flash_total = maxf(_flash_total, total)
+	_flash_full = maxf(_flash_full, minf(full_time, total))
+	_flash_left = maxf(_flash_left, total)
+	_flash_seq += 1
+	_play_tinnitus()
+	_emit_hud_state()
+
+
+## HUD 每帧读取：全白平台期内恒为峰值，平台结束后线性渐隐
+func _flash_alpha() -> float:
+	if _flash_left <= 0.0:
+		return 0.0
+	var fade_total: float = maxf(0.01, _flash_total - _flash_full)
+	if _flash_left >= fade_total:
+		return _flash_strength
+	return clampf(_flash_left / fade_total, 0.0, 1.0) * _flash_strength
+
+
+func _tick_flash_blind(delta: float) -> void:
+	if _flash_left <= 0.0:
+		return
+	_flash_left = maxf(0.0, _flash_left - delta)
+	if _flash_left <= 0.0:
+		_flash_strength = 0.0
+		_flash_total = 0.0
+		_flash_full = 0.0
+
+
+func _play_tinnitus() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if _tinnitus_player == null:
+		_tinnitus_player = AudioStreamPlayer.new()
+		_tinnitus_player.name = "FlashTinnitus"
+		_tinnitus_player.stream = _make_tinnitus_stream()
+		_tinnitus_player.volume_db = -7.0
+		add_child(_tinnitus_player)
+	if _tinnitus_player.playing:
+		_tinnitus_player.stop()
+	_tinnitus_player.play()
+
+
+## 程序化耳鸣：3200Hz + 3247Hz 双音拍频 + 1.2kHz 气声，2.8s 指数衰减
+func _make_tinnitus_stream() -> AudioStreamWAV:
+	var rate: int = 22050
+	var n: int = int(rate * 2.8)
+	var samples := PackedFloat32Array()
+	samples.resize(n)
+	for i in range(n):
+		var t: float = float(i) / float(rate)
+		var env: float = minf(1.0, t * 30.0) * exp(-t * 1.05)
+		var tone: float = sin(TAU * 3200.0 * t) * 0.32 + sin(TAU * 3247.0 * t) * 0.22
+		var whistle: float = sin(TAU * 1200.0 * t) * 0.06
+		samples[i] = (tone + whistle) * env * 0.8
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		data.encode_s16(i * 2, int(clampf(samples[i], -1.0, 1.0) * 32767.0))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+
 func _process_local_player(delta: float) -> void:
 	if not is_alive:
 		# 死亡状态：先把开镜残留的 FOV 复位，再接管观战镜头，避免整段观战卡在狙击镜放大
@@ -564,6 +657,7 @@ func _process_local_player(delta: float) -> void:
 	_fire_cd = maxf(0.0, _fire_cd - delta)
 	kick_cooldown_left = maxf(0.0, kick_cooldown_left - delta)
 	_kick_active_timer = maxf(0.0, _kick_active_timer - delta)
+	_tick_flash_blind(delta)
 
 	# M2-2A：爆破准备冻结期状态（仅 defuse 模式生效）
 	_update_defuse_freeze()
@@ -643,11 +737,18 @@ func _process_local_player(delta: float) -> void:
 
 	# 开火检测（支持自动连发与单发）
 	var want_fire: bool = false
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
-		if bool(w.get("auto", false)):
-			want_fire = Input.is_action_pressed("fire")
-		else:
-			want_fire = Input.is_action_just_pressed("fire")
+	var holding_grenade: bool = _is_holding_grenade()
+	if holding_grenade:
+		# 手持投掷物：左键远投，完全绕过枪械射击流水
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
+			if Input.is_action_just_pressed("fire"):
+				_throw_grenade(false)
+	else:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen and not c4_locked:
+			if bool(w.get("auto", false)):
+				want_fire = Input.is_action_pressed("fire")
+			else:
+				want_fire = Input.is_action_just_pressed("fire")
 	# 切到 5 号 C4 时，按住左键同样可以在包点内下包（松开即中断）
 	if current_weapon_id == "c4" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen:
 		if Input.is_action_pressed("fire"):
@@ -701,8 +802,8 @@ func _process_local_player(delta: float) -> void:
 
 	# 驱动第一人称枪模摆动与第三人称 VRM 动画
 	if view_model.has_method("update_sway"):
-		# 第三人称观察模式下第一人称枪模整体隐藏（改看角色手里的实体枪）
-		view_model.visible = (scope_level == 0) and not _is_third_person
+		# 第三人称观察模式下第一人称枪模整体隐藏（改看角色手里的实体枪）；手持投掷物同样不显示枪模
+		view_model.visible = (scope_level == 0) and not _is_third_person and not _is_holding_grenade()
 		view_model.update_sway(horiz_speed, is_on_floor(), delta)
 	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, want_fire)
 
@@ -1022,8 +1123,8 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	else:
 		_fire_cd = float(w_cfg.get("draw_time", 0.28))
 
-	if weapon_id == "c4":
-		# C4 没有枪模：收起第一人称武器模型，避免上一个枪模残留在屏幕上
+	if weapon_id == "c4" or _is_grenade_id(weapon_id):
+		# C4 / 投掷物没有枪模：收起第一人称武器模型，避免上一个枪模残留在屏幕上
 		view_model.visible = false
 	else:
 		view_model.visible = true
@@ -1100,17 +1201,82 @@ func _switch_last_weapon() -> void:
 	_equip_weapon(last_weapon_id)
 
 
-## 4 号键：投掷物循环槽（当前无投掷物定义时 owned_slots["grenades"] 为空列表 → 静默无动作）
+## 4 号键循环顺序（纯函数，便于无头断言）：返回 owned 中按固定顺序的下一颗，空背包返回 ""
+static func grenade_cycle_next(owned: Array, current_id: String) -> String:
+	var owned_order: Array[String] = []
+	for gid in GRENADE_ORDER:
+		if owned.has(gid):
+			owned_order.append(gid)
+	if owned_order.is_empty():
+		return ""
+	var cur_idx: int = owned_order.find(current_id)
+	return owned_order[(cur_idx + 1) % owned_order.size()]
+
+
+## 4 号键：投掷物循环槽（固定 he -> smoke -> flash -> molotov，缺哪颗跳过哪颗；全空则静默无动作）
 func _try_cycle_grenades() -> void:
 	var grenades: Array = owned_slots.get("grenades", []) as Array
 	if grenades.is_empty():
 		return
-	var idx: int = grenades.find(current_weapon_id)
-	var wid := String(grenades[(idx + 1) % grenades.size()])
-	if wid.is_empty() or WeaponDB.get_weapon(wid).is_empty():
+	var next_id: String = grenade_cycle_next(grenades, current_weapon_id)
+	if next_id.is_empty() or WeaponDB.get_weapon(next_id).is_empty():
 		return
-	_grenade_slot_index = (idx + 1) % grenades.size()
-	_equip_weapon(wid)
+	_grenade_slot_index = maxi(0, GRENADE_ORDER.find(next_id))
+	_equip_weapon(next_id)
+
+
+## 当前手持的是不是投掷物
+func _is_holding_grenade() -> bool:
+	return _is_grenade_id(current_weapon_id)
+
+
+func _is_grenade_id(wid: String) -> bool:
+	return String(WeaponDB.get_weapon(wid).get("category", "")) == "grenade"
+
+
+## 左键远投 / 右键低抛：扣雷 → 服务端生成弹体 → 自动切下一颗 / 主武器
+func _throw_grenade(low_arc: bool) -> void:
+	if not is_alive or round_frozen:
+		return
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		# 买枪菜单 / 暂停菜单 / 记分板打开时鼠标是可见的，一律不许投雷
+		return
+	if _fire_cd > 0.0 or is_reloading:
+		return
+	var gid: String = current_weapon_id
+	if not _is_grenade_id(gid):
+		return
+	var grenades: Array = owned_slots.get("grenades", []) as Array
+	if not grenades.has(gid):
+		return
+	var cfg: Dictionary = WeaponDB.get_weapon(gid)
+	var aim: Transform3D = _get_aim_transform()
+	var forward: Vector3 = (-aim.basis.z).normalized()
+	var speed: float = float(cfg.get("lob_speed" if low_arc else "throw_speed", 9.0 if low_arc else 18.5))
+	var lift: float = float(cfg.get("lob_up" if low_arc else "throw_up", 1.2 if low_arc else 2.2))
+	var origin: Vector3 = aim.origin + forward * 0.35 + Vector3.DOWN * 0.05
+	var launch: Vector3 = forward * speed + Vector3.UP * lift
+	_fire_cd = maxf(0.45, float(cfg.get("fire_rate", 0.75)))
+	_grenade_slot_index = maxi(0, GRENADE_ORDER.find(gid))
+
+	var local_authority: bool = multiplayer.multiplayer_peer == null or multiplayer.is_server()
+	if local_authority:
+		# 主机本地：由 GameManager 权威扣除同一份 owned_slots（不再本地预先 erase，避免双重扣账）
+		GameManager.server_authoritative_throw(peer_id, origin, launch, gid)
+	else:
+		# 客户端乐观更新：先扣本地背包保证手感，服务端 handler 会二次校验并扣服务端账本
+		grenades.erase(gid)
+		owned_slots["grenades"] = grenades
+		if multiplayer.multiplayer_peer != null:
+			GameManager.server_request_throw_grenade.rpc_id(1, origin, launch, gid)
+
+	# 手里还有雷就切下一颗；没有了按主武器 → 副武器 → 匕首 自动回落
+	var remaining: Array = owned_slots.get("grenades", []) as Array
+	if not remaining.is_empty():
+		_try_cycle_grenades()
+	else:
+		_switch_after_drop()
+	_emit_hud_state()
 
 
 ## 5 号键：C4 槽（未持有 C4 时 owned_slots["c4"] 为 false → 静默无动作）
@@ -1415,7 +1581,7 @@ func try_auto_pickup(drop_node: Node3D) -> bool:
 
 ## 丢枪 / 拾枪后把真实槽位回写给爆破账本（服务端权威）
 func _sync_slots_to_defuse() -> void:
-	if not multiplayer.is_server():
+	if not is_inside_tree() or not multiplayer.is_server():
 		return
 	if GameManager.defuse == null or not GameManager.defuse.has_method("sync_loadout_from_player"):
 		return
@@ -1531,6 +1697,10 @@ func _execute_primary_fire() -> void:
 
 
 func _handle_alt_fire() -> void:
+	if _is_holding_grenade():
+		# 右键低抛（短抛、近点封烟封路）
+		_throw_grenade(true)
+		return
 	if is_reloading or _kick_active_timer > 0.0:
 		return
 	var w_alt: Dictionary = WeaponDB.get_weapon(current_weapon_id)
@@ -2549,6 +2719,10 @@ func _emit_hud_state() -> void:
 		"respawn_left": _respawn_left,
 		"third_person": _is_third_person,
 		"c4_held": has_c4(),
+		"grenades": (owned_slots.get("grenades", []) as Array).duplicate(),
+		"grenade_count": (owned_slots.get("grenades", []) as Array).size(),
+		"flash_alpha": _flash_alpha(),
+		"flash_seq": _flash_seq,
 	})
 
 

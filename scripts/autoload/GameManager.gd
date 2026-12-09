@@ -41,6 +41,20 @@ var _player_scene_cache: PackedScene = null
 # ==============================================================================
 const DefuseManagerScript := preload("res://scripts/game/DefuseManager.gd")
 const TdmModeScript := preload("res://scripts/game/TdmMode.gd")
+## M2-3 战术投掷物：弹体 / 程序化烟雾 / 火海 / 冲击波全部由该脚本现场生成
+const GrenadeProjectileScript := preload("res://scripts/game/GrenadeProjectile.gd")
+const GRENADE_HE_RADIUS: float = 7.5
+const GRENADE_HE_MAX_DAMAGE: int = 92
+const GRENADE_HE_MIN_DAMAGE: int = 18
+const GRENADE_FLASH_RADIUS: float = 32.0
+## BOT 没有屏幕可白，统一折算成 2.5s 起跳的战术硬直（正视 3.4s 仍更长）
+const GRENADE_BOT_FLASH_STUN: float = 2.5
+const GRENADE_SMOKE_EXTINGUISH_RANGE: float = 4.8
+const GRENADE_SMOKE_RADIUS: float = 4.2
+const GRENADE_SMOKE_DURATION: float = 15.0
+const GRENADE_FIRE_RADIUS: float = 3.4
+const GRENADE_FIRE_DURATION: float = 7.0
+const GRENADE_GENERIC_LABEL: String = "投掷物"
 
 ## 爆破回合制与经济控制器（GameManager 子节点；TDM 与靶场下永远为 null）
 var defuse: Node = null
@@ -53,6 +67,19 @@ var defuse_round: int = 0
 
 signal defuse_manager_ready(manager: Node)
 
+# ==============================================================================
+# M2-3 战术投掷物运行时状态（仅服务端维护权威区间；客户端只保留视觉节点副本）
+# ==============================================================================
+## 活跃烟雾区：{id:int, pos:Vector3, radius:float, until:float, node:Node3D}
+var _smoke_zones: Array[Dictionary] = []
+## 活跃火海区：{id:int, pos:Vector3, radius:float, until:float, next_tick:float, owner_id:int, node:Node3D}
+var _fire_zones: Array[Dictionary] = []
+## 所有已生成的视觉效果节点：zone_id -> Node3D（客户端灭火广播也查这里）
+var _grenade_effects: Dictionary = {}
+## 飞行中的投掷物节点（回合清理用）
+var _live_grenades: Array[Node3D] = []
+var _grenade_seq: int = 0
+
 
 func _ready() -> void:
 	NetworkManager.player_list_changed.connect(_on_player_list_changed)
@@ -60,9 +87,16 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if world_root == null or multiplayer.multiplayer_peer == null:
+	if world_root == null:
 		return
-	if not multiplayer.is_server():
+	var authority: bool = multiplayer.multiplayer_peer == null or multiplayer.is_server()
+	if not authority:
+		return
+
+	# M2-3：灼烧伤害与烟雾 / 火海生命周期在单机与联机主机上都由服务端权威推进
+	_tick_grenade_zones(delta)
+
+	if multiplayer.multiplayer_peer == null:
 		return
 
 	# 模式分家：当前激活的模式控制器独占回合计时，GameManager 不再自带 TDM 计时补丁
@@ -83,6 +117,8 @@ func register_world(world: Node3D) -> void:
 	DroppedWeaponScript.clear_all()
 	# M2-2B：切图时清掉上一张图遗留的 C4 实体
 	active_c4 = null
+	# M2-3：切图时清空上一张图遗留的投掷物 / 烟雾 / 火海
+	clear_all_grenades()
 
 	if multiplayer.is_server():
 		round_time_left = ROUND_DURATION
@@ -97,6 +133,7 @@ func register_world(world: Node3D) -> void:
 
 ## 卸载世界场景时解绑
 func unregister_world() -> void:
+	clear_all_grenades()
 	world_root = null
 	player_nodes.clear()
 	DroppedWeaponScript.clear_all()
@@ -746,6 +783,412 @@ func _can_rpc() -> bool:
 	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
 		return false
 	return multiplayer.is_server()
+
+# ==============================================================================
+# M2-3 战术投掷物：服务端权威生成 / 爆炸与灼烧结算 / 闪光致盲 / 烟雾遮挡
+# 客户端只做视觉跟随，真正的伤害、烟区、火海全部由主机裁决
+# ==============================================================================
+
+func _now_sec() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
+
+
+func _grenade_parent() -> Node3D:
+	if world_root != null and is_instance_valid(world_root):
+		return world_root
+	return get_tree().current_scene as Node3D
+
+
+func _next_grenade_id() -> int:
+	_grenade_seq += 1
+	return _grenade_seq
+
+
+## 主机本地投掷（单机 / 服务器自己）：校验并扣除服务端账本后生成弹体
+func server_authoritative_throw(thrower_id: int, origin: Vector3, launch_velocity: Vector3, grenade_id: String) -> Node3D:
+	if multiplayer.multiplayer_peer != null and not multiplayer.is_server():
+		return null
+	if not _consume_grenade_from_player(thrower_id, grenade_id):
+		return null
+	return spawn_grenade(grenade_id, thrower_id, origin, launch_velocity)
+
+
+## 远端客户端请求投掷：服务端二次校验背包后生成弹体
+@rpc("any_peer", "call_local", "reliable")
+func server_request_throw_grenade(origin: Vector3, launch_velocity: Vector3, grenade_id: String) -> void:
+	if multiplayer.multiplayer_peer != null and not multiplayer.is_server():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender == 0 or multiplayer.multiplayer_peer == null:
+		sender = multiplayer.get_unique_id()
+	if not _consume_grenade_from_player(sender, grenade_id):
+		return
+	spawn_grenade(grenade_id, sender, origin, launch_velocity)
+
+
+func _consume_grenade_from_player(peer_id: int, grenade_id: String) -> bool:
+	if not player_nodes.has(peer_id):
+		return false
+	var node: Node = player_nodes[peer_id]
+	if not is_instance_valid(node):
+		return false
+	var slots: Dictionary = node.get("owned_slots")
+	if slots.is_empty():
+		return false
+	var grenades: Array = slots.get("grenades", []) as Array
+	if not grenades.has(grenade_id):
+		return false
+	grenades.erase(grenade_id)
+	slots["grenades"] = grenades
+	node.set("owned_slots", slots)
+	# 服务端直接同步爆破账本（不依赖玩家节点是否在树内，单机 / 无头环境同样一致）
+	if defuse != null and is_instance_valid(defuse) and defuse.has_method("sync_loadout_from_player"):
+		defuse.call("sync_loadout_from_player", peer_id, {
+			"primary": String(slots.get("primary", "")),
+			"secondary": String(slots.get("secondary", "usps")),
+			"melee": String(slots.get("melee", "knife")),
+			"grenades": grenades.duplicate(),
+		})
+	if node.has_method("_sync_slots_to_defuse"):
+		node.call("_sync_slots_to_defuse")
+	return true
+
+
+## 服务端生成弹体；联机时广播给远端客户端做视觉跟随
+func spawn_grenade(grenade_id: String, owner_id: int, origin: Vector3, launch_velocity: Vector3) -> Node3D:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return null
+	var projectile := GrenadeProjectileScript.new()
+	parent.add_child(projectile)
+	projectile.setup(grenade_id, owner_id, origin, launch_velocity, false)
+	_live_grenades.append(projectile)
+	if _can_rpc():
+		client_spawn_grenade.rpc(grenade_id, owner_id, origin, launch_velocity)
+	return projectile
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_spawn_grenade(grenade_id: String, owner_id: int, origin: Vector3, launch_velocity: Vector3) -> void:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	var projectile := GrenadeProjectileScript.new()
+	parent.add_child(projectile)
+	projectile.setup(grenade_id, owner_id, origin, launch_velocity, true)
+	_live_grenades.append(projectile)
+
+
+## 弹体引爆统一入口（仅服务端）：按类型结算伤害 / 致盲 / 烟区 / 火海，并向下广播视觉效果
+func resolve_grenade_detonation(grenade_id: String, at: Vector3, owner_id: int) -> void:
+	if multiplayer.multiplayer_peer != null and not multiplayer.is_server():
+		return
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	var label: String = String(WeaponDB.get_weapon(grenade_id).get("label", GRENADE_GENERIC_LABEL))
+	match grenade_id:
+		"he_grenade":
+			_resolve_he_grenade(at, owner_id, grenade_id, label)
+			GrenadeProjectileScript.create_blast(parent, at)
+			if _can_rpc():
+				client_play_grenade_effect.rpc(grenade_id, at)
+		"flashbang":
+			_resolve_flashbang(at)
+			GrenadeProjectileScript.create_flash(parent, at)
+			if _can_rpc():
+				client_play_grenade_effect.rpc(grenade_id, at)
+		"smoke_grenade":
+			_deploy_smoke(at)
+		"molotov":
+			_ignite_fire(at, owner_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_play_grenade_effect(grenade_id: String, at: Vector3) -> void:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	if grenade_id == "he_grenade":
+		GrenadeProjectileScript.create_blast(parent, at)
+	elif grenade_id == "flashbang":
+		GrenadeProjectileScript.create_flash(parent, at)
+
+
+# ---------------------------------------------------------------- 高爆手雷
+func _resolve_he_grenade(at: Vector3, owner_id: int, grenade_id: String, label: String) -> void:
+	for pid in player_nodes.keys():
+		var target: Node = player_nodes[pid]
+		if not is_instance_valid(target):
+			continue
+		var info: Dictionary = NetworkManager.players.get(pid, {})
+		if info.is_empty() or not bool(info.get("alive", false)):
+			continue
+		var chest: Vector3 = target.global_position + Vector3.UP * 1.1
+		var dist: float = at.distance_to(chest)
+		if dist > GRENADE_HE_RADIUS:
+			continue
+		if _grenade_ray_blocked(at + Vector3.UP * 0.35, chest):
+			continue
+		var falloff: float = clampf(1.0 - dist / GRENADE_HE_RADIUS, 0.0, 1.0)
+		var raw: int = int(round(lerpf(float(GRENADE_HE_MIN_DAMAGE), float(GRENADE_HE_MAX_DAMAGE), pow(falloff, 0.9))))
+		var has_armor: bool = int(info.get("armor", 0)) > 0
+		var hp_dmg: int = int(round(float(raw) * (0.65 if has_armor else 1.0)))
+		var armor_dmg: int = int(round(float(raw) * 0.35)) if has_armor else 0
+		_apply_authoritative_damage(owner_id, int(pid), hp_dmg, armor_dmg, grenade_id, label, false, at, chest, "chest")
+
+
+# ---------------------------------------------------------------- 闪光震撼弹
+## 水平夹角 -> 致盲档位（纯函数，便于无头断言）：65° 内正视全白，65~115° 侧视减半，>115° 背身微闪
+static func flash_profile_for_angle(angle_deg: float) -> Dictionary:
+	if angle_deg <= 65.0:
+		return {"strength": 1.0, "total": 3.4, "full_time": 2.2}
+	if angle_deg <= 115.0:
+		return {"strength": 0.65, "total": 1.6, "full_time": 0.9}
+	return {"strength": 0.22, "total": 0.45, "full_time": 0.45}
+
+
+func _resolve_flashbang(at: Vector3) -> void:
+	var flash_eye: Vector3 = at + Vector3.UP * 0.25
+	for pid in player_nodes.keys():
+		var target: Node = player_nodes[pid]
+		if not is_instance_valid(target):
+			continue
+		var info: Dictionary = NetworkManager.players.get(pid, {})
+		if info.is_empty() or not bool(info.get("alive", false)):
+			continue
+		var eye: Vector3 = target.global_position + Vector3.UP * 1.55
+		if flash_eye.distance_to(eye) > GRENADE_FLASH_RADIUS:
+			continue
+		if _grenade_ray_blocked(flash_eye, eye):
+			continue
+		var forward: Vector3 = -target.global_transform.basis.z
+		forward.y = 0.0
+		if forward.length_squared() < 0.001:
+			forward = Vector3.FORWARD
+		var to_flash: Vector3 = (at - eye)
+		to_flash.y = 0.0
+		if to_flash.length_squared() < 0.001:
+			continue
+		var angle: float = rad_to_deg(acos(clampf(forward.normalized().dot(to_flash.normalized()), -1.0, 1.0)))
+		var profile: Dictionary = flash_profile_for_angle(angle)
+		var strength: float = float(profile["strength"])
+		var total: float = float(profile["total"])
+		var full_time: float = float(profile["full_time"])
+		if NetworkManager.is_bot_id(int(pid)):
+			if target.has_method("apply_flash_blind"):
+				# BOT 没有屏幕，统一折算为 2.5s 起步的战术硬直（正视 3.4s 更长）
+				target.apply_flash_blind(maxf(total, GRENADE_BOT_FLASH_STUN))
+		elif int(pid) == multiplayer.get_unique_id():
+			if target.has_method("apply_flash_blind"):
+				target.apply_flash_blind(strength, total, full_time)
+		elif _can_rpc():
+			client_apply_flash_blind.rpc_id(int(pid), strength, total, full_time)
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_apply_flash_blind(strength: float, total: float, full_time: float) -> void:
+	var my_id: int = multiplayer.get_unique_id()
+	if not player_nodes.has(my_id):
+		return
+	var node: Node = player_nodes[my_id]
+	if is_instance_valid(node) and node.has_method("apply_flash_blind"):
+		node.apply_flash_blind(strength, total, full_time)
+
+
+func _grenade_ray_blocked(from: Vector3, to: Vector3) -> bool:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return false
+	var space: PhysicsDirectSpaceState3D = parent.get_world_3d().direct_space_state
+	if space == null:
+		return false
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	return not space.intersect_ray(query).is_empty()
+
+
+# ---------------------------------------------------------------- 战术烟雾弹
+func _deploy_smoke(at: Vector3) -> void:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	var zone_id: int = _next_grenade_id()
+	var node: Node3D = GrenadeProjectileScript.create_smoke_cloud(parent, zone_id, at, GRENADE_SMOKE_RADIUS, GRENADE_SMOKE_DURATION)
+	_grenade_effects[zone_id] = node
+	_smoke_zones.append({
+		"id": zone_id,
+		"pos": at,
+		"radius": GRENADE_SMOKE_RADIUS,
+		"until": _now_sec() + GRENADE_SMOKE_DURATION,
+		"node": node,
+	})
+	if _can_rpc():
+		client_spawn_smoke.rpc(zone_id, at, GRENADE_SMOKE_RADIUS, GRENADE_SMOKE_DURATION)
+	# 经典互动：烟雾弹落进火海 4.8m 内立刻把火扑灭
+	_extinguish_fires_near(at, GRENADE_SMOKE_EXTINGUISH_RANGE)
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_spawn_smoke(zone_id: int, at: Vector3, radius: float, duration: float) -> void:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	_grenade_effects[zone_id] = GrenadeProjectileScript.create_smoke_cloud(parent, zone_id, at, radius, duration)
+
+
+## 线段到烟球球心的最短距离 < 半径 * 0.92 即判定视线被烟雾切断
+func is_line_blocked_by_smoke(from: Vector3, to: Vector3) -> bool:
+	for zone in _smoke_zones:
+		var center: Vector3 = (zone["pos"] as Vector3) + Vector3.UP * 1.0
+		var radius: float = float(zone.get("radius", GRENADE_SMOKE_RADIUS))
+		if _point_segment_distance(center, from, to) < radius * 0.92:
+			return true
+	return false
+
+
+func _point_segment_distance(point: Vector3, a: Vector3, b: Vector3) -> float:
+	var ab: Vector3 = b - a
+	var len_sq: float = ab.length_squared()
+	if len_sq < 0.000001:
+		return point.distance_to(a)
+	var t: float = clampf((point - a).dot(ab) / len_sq, 0.0, 1.0)
+	return point.distance_to(a + ab * t)
+
+
+func _smoke_near(pos: Vector3, radius: float) -> bool:
+	for zone in _smoke_zones:
+		var center: Vector3 = zone["pos"] as Vector3
+		if Vector2(center.x - pos.x, center.z - pos.z).length() <= radius:
+			return true
+	return false
+
+
+# ---------------------------------------------------------------- 燃烧弹
+func _ignite_fire(at: Vector3, owner_id: int) -> void:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	var zone_id: int = _next_grenade_id()
+	var node: Node3D = GrenadeProjectileScript.create_fire_zone(parent, zone_id, at, GRENADE_FIRE_RADIUS, GRENADE_FIRE_DURATION)
+	_grenade_effects[zone_id] = node
+	_fire_zones.append({
+		"id": zone_id,
+		"pos": at,
+		"radius": GRENADE_FIRE_RADIUS,
+		"until": _now_sec() + GRENADE_FIRE_DURATION,
+		"next_tick": _now_sec(),
+		"owner_id": owner_id,
+		"node": node,
+	})
+	if _can_rpc():
+		client_spawn_fire.rpc(zone_id, at, GRENADE_FIRE_RADIUS, GRENADE_FIRE_DURATION)
+	# 经典互动：火海若直接落在活跃烟雾里，立刻熄灭
+	if _smoke_near(at, GRENADE_SMOKE_EXTINGUISH_RANGE):
+		_extinguish_fire(zone_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_spawn_fire(zone_id: int, at: Vector3, radius: float, duration: float) -> void:
+	var parent: Node3D = _grenade_parent()
+	if parent == null:
+		return
+	_grenade_effects[zone_id] = GrenadeProjectileScript.create_fire_zone(parent, zone_id, at, radius, duration)
+
+
+func _extinguish_fire(zone_id: int) -> void:
+	for i in range(_fire_zones.size() - 1, -1, -1):
+		if int(_fire_zones[i].get("id", -1)) != zone_id:
+			continue
+		var node: Node3D = _fire_zones[i].get("node")
+		if is_instance_valid(node) and node.has_method("extinguish"):
+			node.extinguish()
+		_fire_zones.remove_at(i)
+		break
+	if _can_rpc():
+		client_extinguish_fire.rpc(zone_id)
+
+
+func _extinguish_fires_near(pos: Vector3, radius: float) -> void:
+	var hit_ids: Array[int] = []
+	for zone in _fire_zones:
+		var center: Vector3 = zone["pos"] as Vector3
+		if Vector2(center.x - pos.x, center.z - pos.z).length() <= radius:
+			hit_ids.append(int(zone.get("id", -1)))
+	for zid in hit_ids:
+		_extinguish_fire(zid)
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_extinguish_fire(zone_id: int) -> void:
+	var node: Node = _grenade_effects.get(zone_id)
+	if is_instance_valid(node) and node.has_method("extinguish"):
+		node.extinguish()
+
+
+# ---------------------------------------------------------------- 生命周期
+func _tick_grenade_zones(_delta: float) -> void:
+	var now: float = _now_sec()
+	for i in range(_smoke_zones.size() - 1, -1, -1):
+		if now >= float(_smoke_zones[i].get("until", 0.0)):
+			_smoke_zones.remove_at(i)
+
+	for i in range(_fire_zones.size() - 1, -1, -1):
+		var zone: Dictionary = _fire_zones[i]
+		if now >= float(zone.get("until", 0.0)):
+			_fire_zones.remove_at(i)
+			continue
+		if now < float(zone.get("next_tick", 0.0)):
+			continue
+		zone["next_tick"] = now + 0.25
+		_fire_zones[i] = zone
+		var center: Vector3 = zone["pos"] as Vector3
+		var radius: float = float(zone.get("radius", GRENADE_FIRE_RADIUS))
+		var owner_id: int = int(zone.get("owner_id", 0))
+		for pid in player_nodes.keys():
+			var target: Node = player_nodes[pid]
+			if not is_instance_valid(target):
+				continue
+			var info: Dictionary = NetworkManager.players.get(pid, {})
+			if info.is_empty() or not bool(info.get("alive", false)):
+				continue
+			var body: Vector3 = target.global_position + Vector3.UP * 0.6
+			if body.distance_to(center) > radius:
+				continue
+			_apply_authoritative_damage(owner_id, int(pid), 10, 0, "molotov", "燃烧弹", false, center, body, "chest")
+
+
+## 清空所有飞行投掷物 / 烟雾 / 火海（每回合 _begin_round 与退出对局时调用）
+func clear_all_grenades() -> void:
+	_clear_grenade_nodes_local()
+	if _can_rpc():
+		client_clear_grenades.rpc()
+
+
+func _clear_grenade_nodes_local() -> void:
+	for zone in _smoke_zones:
+		var sn: Node = zone.get("node")
+		if is_instance_valid(sn):
+			sn.queue_free()
+	for zone in _fire_zones:
+		var fn: Node = zone.get("node")
+		if is_instance_valid(fn):
+			fn.queue_free()
+	for node in _grenade_effects.values():
+		if is_instance_valid(node):
+			node.queue_free()
+	for projectile in _live_grenades:
+		if is_instance_valid(projectile):
+			projectile.queue_free()
+	_smoke_zones.clear()
+	_fire_zones.clear()
+	_grenade_effects.clear()
+	_live_grenades.clear()
+
+
+@rpc("authority", "call_remote", "reliable")
+func client_clear_grenades() -> void:
+	_clear_grenade_nodes_local()
+
 
 # ==============================================================================
 # M2-2A：经典爆破模式（5v5 抢7）接线

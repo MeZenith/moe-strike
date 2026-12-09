@@ -197,6 +197,13 @@ var _hud_toast: PanelContainer = null
 var _hud_toast_lbl: Label = null
 var _hud_toast_timer: float = 0.0
 
+# ── M2-3：闪光震撼弹全屏白屏遮罩 + 4 号投掷物槽位 ─────────────────────────────
+var _flash_overlay: ColorRect = null
+var _flash_alpha_now: float = 0.0
+var _flash_alpha_target: float = 0.0
+var _grenade_held: Array = []
+var _slot4_lbl: Label = null
+
 
 func _ready() -> void:
 	_apply_minimal_hud_theme()
@@ -259,6 +266,7 @@ func _ready() -> void:
 	pause_panel.visible = false
 	_refresh_match_header()
 	_setup_defuse_hud()
+	_setup_grenade_hud()
 
 
 func _bind_local_player(player: Node) -> void:
@@ -316,6 +324,7 @@ func _process(delta: float) -> void:
 	_update_defuse_hud(delta)
 	_tick_tactical_map(delta)
 	_tick_hud_toast(delta)
+	_tick_grenade_hud(delta)
 	if fps_lbl != null and fps_lbl.visible:
 		fps_lbl.text = _format_perf_text()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
@@ -491,6 +500,8 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	var kick_cd: float = float(state.get("kick_cd", 0.0))
 	var spread: float = float(state.get("spread", 10.0))
 	var respawn_left: float = float(state.get("respawn_left", 0.0))
+	_flash_alpha_target = clampf(float(state.get("flash_alpha", 0.0)), 0.0, 1.0)
+	_grenade_held = (state.get("grenades", []) as Array).duplicate()
 
 	# 左下：极简大号 HP / AC 与 6px 能量条
 	hp_lbl.text = str(hp)
@@ -508,6 +519,10 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	elif wid == "knife":
 		ammo_mag_lbl.text = "∞"
 		ammo_res_lbl.text = ""
+	elif String(WeaponDB.get_weapon(wid).get("category", "")) == "grenade":
+		# 手持投掷物：大号数字显示背包里还剩几颗，右侧小字是 4 颗总携带上限
+		ammo_mag_lbl.text = "%02d" % _grenade_held.size()
+		ammo_res_lbl.text = "/ %02d" % 4
 	else:
 		ammo_mag_lbl.text = "%02d" % mag
 		ammo_res_lbl.text = "/ %03d" % res
@@ -524,6 +539,14 @@ func _on_player_hud_state(state: Dictionary) -> void:
 				col = Color(1.0, 0.78, 0.30)
 			elif not is_cur:
 				col = Color(1.0, 1.0, 1.0, 0.55)
+			# M2-3：4 号槽显示投掷物数量角标，选中或用有雷时点亮为琥珀橙
+			if (i + 1) == 4:
+				var gcount: int = _grenade_held.size()
+				lbl.text = ("4(%d)" % gcount) if gcount > 0 else "4"
+				if is_cur:
+					col = Color(1.0, 0.62, 0.22)
+				elif gcount > 0:
+					col = Color(1.0, 0.74, 0.38, 0.95)
 			lbl.add_theme_color_override("font_color", col)
 			lbl.add_theme_font_size_override("font_size", 16 if is_cur else 12)
 
@@ -533,8 +556,12 @@ func _on_player_hud_state(state: Dictionary) -> void:
 		w_short += "·消音" if silenced else ""
 	if reloading:
 		w_short += "·换弹"
+	var is_grenade: bool = String(WeaponDB.get_weapon(wid).get("category", "")) == "grenade"
 	if is_tp:
 		mini_status_lbl.text = "[F3 第三人称观察] 滚轮调远近 · 再按 F3 返回"
+	elif is_grenade:
+		# 手持投掷物：武器名栏直接写清左右键分工，玩家不用猜
+		mini_status_lbl.text = "%s · 左键远投 / 右键低抛" % w_short
 	elif NetworkManager.is_training_range:
 		mini_status_lbl.text = "%s · B:控台 · F:检视 · F3:视角" % w_short
 	else:
@@ -2226,7 +2253,7 @@ func _is_buy_menu_open() -> bool:
 	return false
 
 
-## 爆破模式「单回合」连杀重置：回合号递增，或重新进入冻结期，都强制清零。
+## 爆破模式「单回合」连杀重置：回合号递增、重新进入冻结期、或刚进入回合结束瞬间，都强制清零。
 ## TDM 完全不进入这里 —— 保持原有「单条命累计」逻辑，只在阵亡时清零。
 func _guard_defuse_round_reset() -> void:
 	if not GameManager.is_defuse_mode():
@@ -2238,10 +2265,47 @@ func _guard_defuse_round_reset() -> void:
 	var new_round: bool = (round_now != _guard_round_seen)
 	if phase_now == DEFUSE_PHASE_FREEZE and _guard_phase_seen != DEFUSE_PHASE_FREEZE:
 		new_round = true
+	# 小对局刚结束（进入 ROUND_END 的那一帧）立即清零，别让上一局的连杀角标飘进结算画面
+	if phase_now == DEFUSE_PHASE_ROUND_END and _guard_phase_seen != DEFUSE_PHASE_ROUND_END:
+		new_round = true
 	_guard_round_seen = round_now
 	_guard_phase_seen = phase_now
 	if new_round:
 		reset_kill_streak()
+
+
+# ── M2-3：闪光全屏白屏 + 4 号投掷物槽位 ──────────────────────────────────────
+
+## 构建闪光遮罩（暂停菜单之下的最高层级，绝不抢鼠标）并缓存 4 号槽标签
+func _setup_grenade_hud() -> void:
+	if _flash_overlay == null:
+		_flash_overlay = ColorRect.new()
+		_flash_overlay.name = "FlashBlindOverlay"
+		_flash_overlay.color = Color(1.0, 1.0, 1.0, 0.0)
+		_flash_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_flash_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_flash_overlay.offset_left = 0.0
+		_flash_overlay.offset_top = 0.0
+		_flash_overlay.offset_right = 0.0
+		_flash_overlay.offset_bottom = 0.0
+		_flash_overlay.visible = false
+		add_child(_flash_overlay)
+		# 插到暂停菜单之前：盖住准星 / 血条 / 击杀播报，但暂停菜单永远在最上层
+		if pause_panel != null and pause_panel.get_parent() == self:
+			move_child(_flash_overlay, maxi(0, pause_panel.get_index()))
+	if _slot4_lbl == null and slot_box != null and slot_box.get_child_count() >= 4:
+		_slot4_lbl = slot_box.get_child(3) as Label
+
+
+## 每帧把白屏 alpha 平滑逼近玩家状态里给的致盲强度（避免 12.5Hz 的 HUD 包造成台阶感）
+func _tick_grenade_hud(delta: float) -> void:
+	if _flash_overlay == null:
+		return
+	_flash_alpha_now = lerpf(_flash_alpha_now, clampf(_flash_alpha_target, 0.0, 1.0), minf(1.0, delta * 16.0))
+	if absf(_flash_alpha_now - _flash_alpha_target) < 0.004:
+		_flash_alpha_now = _flash_alpha_target
+	_flash_overlay.visible = _flash_alpha_now > 0.004
+	_flash_overlay.color = Color(0.98, 0.99, 1.0, clampf(_flash_alpha_now, 0.0, 1.0))
 
 
 # ── CF 风格双方存活人数栏 ────────────────────────────────────────────────────
