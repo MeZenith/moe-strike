@@ -1,4 +1,4 @@
-extends Control
+﻿extends Control
 ## CF（穿越火线）经典布局 × 蔚蓝档案全透明无黑框极简 HUD
 ##
 ## 视觉原则：
@@ -107,6 +107,13 @@ var _hitmarker_is_headshot: bool = false
 var _radar_map_rect: ColorRect = null
 var _radar_map_mat: ShaderMaterial = null
 var _radar_loaded_map_key: String = ""
+
+# M2-2A 爆破 HUD
+var _defuse_money_lbl: Label = null
+var _defuse_round_lbl: Label = null
+var _defuse_banner: PanelContainer = null
+var _defuse_banner_lbl: Label = null
+var _defuse_hud_timer: float = 0.0
 var _enemy_fire_reveal: Dictionary = {}   # peer_id -> { "until": float, "pos": Vector3, "start": float }
 var _enemy_spotted_until: Dictionary = {} # peer_id -> float
 var _radar_los_timer: float = 0.0
@@ -177,6 +184,7 @@ func _ready() -> void:
 	scoreboard_panel.visible = false
 	pause_panel.visible = false
 	_refresh_match_header()
+	_setup_defuse_hud()
 
 
 func _bind_local_player(player: Node) -> void:
@@ -197,6 +205,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_update_tactical_radar_state(delta)
+	_update_defuse_hud(delta)
 	radar_canvas.queue_redraw()
 	if fps_lbl != null and fps_lbl.visible:
 		fps_lbl.text = _format_perf_text()
@@ -508,6 +517,158 @@ func _draw_ch_rect(rect: Rect2, col: Color, with_outline: bool, outline_col: Col
 		_crosshair_canvas.draw_rect(rect.grow(outline_px), outline_col, true)
 	_crosshair_canvas.draw_rect(rect, col, true)
 
+
+# ==============================================================================
+# M2-2A 爆破模式 HUD（经济余额 / 回合提示 / 回合结算横幅）
+# 仅 match_config.mode == "defuse" 时构建，TDM 与靶场零影响
+# ==============================================================================
+
+const DEFUSE_PHASE_FREEZE: int = 0
+const DEFUSE_PHASE_LIVE: int = 1
+const DEFUSE_PHASE_BOMB: int = 2
+const DEFUSE_PHASE_ROUND_END: int = 3
+const DEFUSE_PHASE_MATCH_END: int = 4
+
+
+func _setup_defuse_hud() -> void:
+	if not GameManager.is_defuse_mode():
+		return
+
+	# 经济数字：贴在左下角血甲栏上方
+	var vital_box := get_node_or_null("BottomLeft/VitalPanel/VBox") as VBoxContainer
+	if vital_box != null:
+		_defuse_money_lbl = Label.new()
+		_defuse_money_lbl.name = "DefuseMoney"
+		_defuse_money_lbl.text = "$800"
+		_defuse_money_lbl.add_theme_font_size_override("font_size", 22)
+		_defuse_money_lbl.add_theme_color_override("font_color", Color(0.45, 0.94, 0.62, 1.0))
+		vital_box.add_child(_defuse_money_lbl)
+		vital_box.move_child(_defuse_money_lbl, 0)
+
+	# 回合小字：顶部比分栏正下方
+	if top_center != null and _defuse_money_lbl != null:
+		_defuse_round_lbl = Label.new()
+		_defuse_round_lbl.name = "DefuseRound"
+		_defuse_round_lbl.text = ""
+		_defuse_round_lbl.anchor_left = 0.0
+		_defuse_round_lbl.anchor_right = 1.0
+		_defuse_round_lbl.offset_top = 54.0
+		_defuse_round_lbl.offset_bottom = 76.0
+		_defuse_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_defuse_round_lbl.add_theme_font_size_override("font_size", 14)
+		_defuse_round_lbl.add_theme_color_override("font_color", HUD_MUTED)
+		_defuse_round_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top_center.add_child(_defuse_round_lbl)
+
+	# 回合结算 / 终局横幅（居中中上部）
+	var holder := CenterContainer.new()
+	holder.name = "DefuseBannerRoot"
+	holder.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.offset_top = -150.0
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(holder)
+
+	_defuse_banner = PanelContainer.new()
+	_defuse_banner.name = "DefuseBanner"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.094, 0.169, 0.94)
+	sb.border_color = Color(0.22, 0.74, 0.97, 0.75)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(12)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.5)
+	sb.shadow_size = 20
+	sb.set_content_margin_all(18)
+	_defuse_banner.add_theme_stylebox_override("panel", sb)
+	_defuse_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(_defuse_banner)
+
+	_defuse_banner_lbl = Label.new()
+	_defuse_banner_lbl.name = "DefuseBannerLabel"
+	_defuse_banner_lbl.text = ""
+	_defuse_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_defuse_banner_lbl.add_theme_font_size_override("font_size", 24)
+	_defuse_banner_lbl.add_theme_color_override("font_color", HUD_TEXT)
+	_defuse_banner.add_child(_defuse_banner_lbl)
+	_defuse_banner.visible = false
+
+
+func _update_defuse_hud(delta: float) -> void:
+	if _defuse_money_lbl == null:
+		return
+	_defuse_hud_timer -= delta
+	if _defuse_hud_timer > 0.0:
+		return
+	_defuse_hud_timer = 0.1
+
+	var mgr: Node = GameManager.get_defuse_manager()
+	if mgr == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	_defuse_money_lbl.text = "$%d" % int(mgr.get_money(my_id))
+
+	var secs: int = maxi(0, int(ceilf(float(mgr.phase_time_left))))
+	var hint: String = "第 %d 回合 · %s · %02d:%02d" % [
+		int(mgr.round_number),
+		String(mgr.get_phase_string()),
+		int(secs / 60.0),
+		secs % 60,
+	]
+	if int(mgr.phase) == DEFUSE_PHASE_FREEZE:
+		hint += " · 按 [B] 买枪"
+	if _defuse_round_lbl != null:
+		_defuse_round_lbl.text = hint
+
+	_refresh_defuse_banner(int(mgr.phase), mgr)
+
+
+func _refresh_defuse_banner(phase: int, mgr: Node) -> void:
+	if _defuse_banner == null or _defuse_banner_lbl == null:
+		return
+	match phase:
+		DEFUSE_PHASE_ROUND_END:
+			var res: Dictionary = mgr.last_result
+			if res.is_empty():
+				_defuse_banner.visible = false
+				return
+			var winner: int = int(res.get("winner", NetworkManager.TEAM_BLUE))
+			_defuse_banner_lbl.text = "%s  胜利 · %s\n第 %d 回合 · 比分 %d : %d" % [
+				_defuse_team_name(winner),
+				_defuse_reason_text(String(res.get("reason", ""))),
+				int(res.get("round", 0)),
+				int(mgr.round_wins.get(NetworkManager.TEAM_BLUE, 0)),
+				int(mgr.round_wins.get(NetworkManager.TEAM_RED, 0)),
+			]
+			_defuse_banner.visible = true
+		DEFUSE_PHASE_MATCH_END:
+			var blue: int = int(mgr.round_wins.get(NetworkManager.TEAM_BLUE, 0))
+			var red: int = int(mgr.round_wins.get(NetworkManager.TEAM_RED, 0))
+			var champion: int = NetworkManager.TEAM_BLUE if blue >= red else NetworkManager.TEAM_RED
+			_defuse_banner_lbl.text = "%s  赢下整场比赛\n终局比分 %d : %d" % [
+				_defuse_team_name(champion),
+				blue,
+				red,
+			]
+			_defuse_banner.visible = true
+		_:
+			_defuse_banner.visible = false
+
+
+func _defuse_team_name(team: int) -> String:
+	return "蔚蓝小队" if int(team) == NetworkManager.TEAM_BLUE else "绯樱小队"
+
+
+func _defuse_reason_text(reason: String) -> String:
+	match reason:
+		"elimination":
+			return "全歼对手"
+		"time":
+			return "时间耗尽 · 防守成功"
+		"bomb_explode":
+			return "C4 引爆"
+		"defused":
+			return "成功拆弹"
+		_:
+			return reason
 
 func _refresh_match_header() -> void:
 	score_blue_lbl.text = "%02d" % int(GameManager.team_scores.get(NetworkManager.TEAM_BLUE, 0))

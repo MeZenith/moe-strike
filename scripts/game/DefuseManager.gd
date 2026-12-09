@@ -1,0 +1,664 @@
+extends Node
+## M2-2A 经典 5v5 爆破模式：回合制状态机 + 完整经济系统（服务端权威）
+##
+## 设计约束：
+## - 仅在 NetworkManager.match_config["mode"] == "defuse" 时由 GameManager 动态挂载为子节点，
+##   TDM（mode == "tdm"）与靶场训练场（is_training_range == true）完全不受影响。
+## - 所有状态推进只在 Host（服务端）执行，客户端通过 GameManager 的权威 RPC 收到结果。
+## - 经济与背包镜像（economy / loadouts）保存在本控制器里，玩家节点只负责表现，
+##   这样即使玩家节点还没生成（或已销毁）也能正确记账，便于无头测试。
+
+signal phase_changed(phase: int, payload: Dictionary)
+signal round_ended(info: Dictionary)
+signal match_ended(info: Dictionary)
+signal economy_changed(peer_id: int, money: int)
+signal loadout_changed(peer_id: int, loadout: Dictionary)
+signal bomb_updated(planted: bool, site: String, time_left: float)
+
+enum Phase { FREEZE, LIVE, BOMB_PLANTED, ROUND_END, MATCH_END }
+
+const MODE_ID: String = "defuse"
+
+## ---- 赛制常量 ----
+const WIN_ROUNDS: int = 7           # 先赢 7 回合直接获胜
+const HALF_TIME_ROUND: int = 6      # 打完第 6 回合攻守互换（含比分对调与经济重置）
+const FREEZE_TIME: float = 10.0     # 准备冻结期
+const LIVE_TIME: float = 115.0      # 战斗期
+const BOMB_TIME: float = 40.0       # C4 倒计时（M2-2B 接入实体）
+const ROUND_END_TIME: float = 4.5   # 回合结算
+const MATCH_END_TIME: float = 5.0   # 终局横幅停留
+const BUY_WINDOW: float = 20.0      # LIVE 期前 20 秒仍可买枪
+
+## ---- 经济常量 ----
+const START_MONEY: int = 800
+const MAX_MONEY: int = 16000
+const WIN_REWARD: int = 3250
+const LOSS_STREAK_REWARDS: Array[int] = [1400, 1900, 2400, 2900, 3400]
+const KILL_REWARD_DEFAULT: int = 300
+const KILL_REWARD_SNIPER: int = 150
+const KILL_REWARD_MELEE: int = 1500
+
+## 武器购买清单（价格与 WeaponDB 同源，这里单独列出便于 UI 与校验统一）
+const WEAPON_ITEMS: Dictionary = {
+	"ak47": {"price": 2700, "slot": "primary", "label": "AK-47"},
+	"m4a1": {"price": 2900, "slot": "primary", "label": "M4A1-S"},
+	"awp": {"price": 4750, "slot": "primary", "label": "AWP"},
+	"m200_huanying": {"price": 4750, "slot": "primary", "label": "M200 · 幻樱"},
+	"usps": {"price": 0, "slot": "secondary", "label": "USP-S"},
+	"deagle": {"price": 700, "slot": "secondary", "label": "沙漠之鹰"},
+}
+const ARMOR_ITEMS: Dictionary = {
+	"kevlar": {"price": 650, "label": "防弹衣", "helmet": false},
+	"kevlar_helmet": {"price": 1000, "label": "防弹衣 + 头盔", "helmet": true},
+}
+const UTIL_ITEMS: Dictionary = {
+	# team_only 用字面量 0（== NetworkManager.TEAM_BLUE · 蔚蓝小队/保卫者），const 里不能引用 autoload 成员
+	"defuse_kit": {"price": 400, "label": "拆弹器", "team_only": 0},
+}
+const GRENADE_ITEMS: Dictionary = {
+	"he_grenade": {"price": 300, "label": "高爆手雷"},
+	"smoke_grenade": {"price": 300, "label": "烟雾弹"},
+	"flashbang": {"price": 200, "label": "闪光弹"},
+	"molotov": {"price": 400, "label": "燃烧瓶"},
+}
+## 击杀赏金按武器分类（狙击枪更低、匕首 1500）
+const SNIPER_IDS: Array[String] = ["awp", "m200_huanying"]
+
+## ---- 运行时状态 ----
+var running: bool = false
+var phase: int = Phase.FREEZE
+var phase_time_left: float = FREEZE_TIME
+var round_number: int = 1
+var round_wins: Dictionary = {0: 0, 1: 0}
+var loss_streak: Dictionary = {0: 0, 1: 0}
+## peer_id -> {"money": int, "has_armor": bool, "has_helmet": bool, "has_defuse_kit": bool}
+var economy: Dictionary = {}
+## peer_id -> {"primary": String, "secondary": String, "melee": String, "grenades": Array, "c4": bool}
+var loadouts: Dictionary = {}
+var match_over: bool = false
+var half_swapped: bool = false
+var bomb_planted: bool = false
+var bomb_site: String = ""
+var live_elapsed: float = 0.0
+var last_result: Dictionary = {}
+## 用于测试与日志的独立推进量（不受引擎时间缩放影响）
+var _match_end_elapsed: float = 0.0
+var _spawn_index: Dictionary = {0: 0, 1: 0}
+
+
+func _ready() -> void:
+	name = "DefuseManager"
+
+
+## 计时由 GameManager._process 权威驱动（tick），本脚本不自带 _process，避免双倍计时
+
+
+# ==============================================================================
+# 对外只读查询
+# ==============================================================================
+
+func is_running() -> bool:
+	return running
+
+
+func get_phase_name(p: int = -1) -> String:
+	var cur: int = phase if p < 0 else p
+	match cur:
+		Phase.FREEZE:
+			return "准备冻结期"
+		Phase.LIVE:
+			return "战斗期"
+		Phase.BOMB_PLANTED:
+			return "C4 已安放"
+		Phase.ROUND_END:
+			return "回合结算"
+		Phase.MATCH_END:
+			return "对局结束"
+		_:
+			return "未知阶段"
+
+
+func get_phase_string() -> String:
+	return get_phase_name(phase)
+
+
+func get_money(peer_id: int) -> int:
+	return int(_ensure_economy(peer_id).get("money", 0))
+
+
+func get_loadout(peer_id: int) -> Dictionary:
+	return _ensure_loadout(peer_id).duplicate(true)
+
+
+func get_round_wins() -> Dictionary:
+	return round_wins.duplicate(true)
+
+
+func is_buy_window_open() -> bool:
+	if not running or match_over:
+		return false
+	if phase == Phase.FREEZE:
+		return true
+	if phase == Phase.LIVE:
+		return live_elapsed < BUY_WINDOW
+	return false
+
+
+func get_buy_window_left() -> float:
+	if not running or match_over:
+		return 0.0
+	if phase == Phase.FREEZE:
+		return phase_time_left + BUY_WINDOW
+	if phase == Phase.LIVE:
+		return maxf(0.0, BUY_WINDOW - live_elapsed)
+	return 0.0
+
+
+## 供 UI 渲染的完整购买清单：[{id, label, price, group, owned, affordable}]
+func get_buy_catalog(peer_id: int = 0) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var money: int = get_money(peer_id)
+	var lo: Dictionary = _ensure_loadout(peer_id)
+	var eco: Dictionary = _ensure_economy(peer_id)
+	for id in ["ak47", "m4a1", "awp", "m200_huanying"]:
+		var it: Dictionary = WEAPON_ITEMS[id]
+		out.append(_catalog_row(String(id), String(it.get("label", id)), int(it.get("price", 0)), "primary",
+			String(lo.get("primary", "")) == String(id), money))
+	for id in ["usps", "deagle"]:
+		var it: Dictionary = WEAPON_ITEMS[id]
+		out.append(_catalog_row(String(id), String(it.get("label", id)), int(it.get("price", 0)), "secondary",
+			String(lo.get("secondary", "")) == String(id), money))
+	for id in ["kevlar", "kevlar_helmet"]:
+		var it: Dictionary = ARMOR_ITEMS[id]
+		var owned: bool = bool(eco.get("has_helmet", false)) if bool(it.get("helmet", false)) else bool(eco.get("has_armor", false))
+		out.append(_catalog_row(String(id), String(it.get("label", id)), int(it.get("price", 0)), "armor",
+			owned, money))
+	for id in ["defuse_kit"]:
+		var it: Dictionary = UTIL_ITEMS[id]
+		out.append(_catalog_row(String(id), String(it.get("label", id)), int(it.get("price", 0)), "utility",
+			bool(eco.get("has_defuse_kit", false)), money))
+	for id in ["he_grenade", "smoke_grenade", "flashbang", "molotov"]:
+		var it: Dictionary = GRENADE_ITEMS[id]
+		out.append(_catalog_row(String(id), String(it.get("label", id)), int(it.get("price", 0)), "grenade",
+			(lo.get("grenades", []) as Array).has(String(id)), money))
+	return out
+
+
+func _catalog_row(id: String, label: String, price: int, group: String, owned: bool, money: int) -> Dictionary:
+	return {
+		"id": id,
+		"label": label,
+		"price": price,
+		"group": group,
+		"owned": owned,
+		"affordable": money >= price,
+	}
+
+
+# ==============================================================================
+# 对局生命周期（服务端）
+# ==============================================================================
+
+## 启动一整场爆破对局（GameManager.register_world 后调用）
+func start_match() -> void:
+	running = true
+	match_over = false
+	half_swapped = false
+	round_number = 1
+	round_wins = {NetworkManager.TEAM_BLUE: 0, NetworkManager.TEAM_RED: 0}
+	loss_streak = {NetworkManager.TEAM_BLUE: 0, NetworkManager.TEAM_RED: 0}
+	economy.clear()
+	loadouts.clear()
+	last_result = {}
+	_match_end_elapsed = 0.0
+	for pid in NetworkManager.players.keys():
+		_ensure_economy(int(pid))
+		_ensure_loadout(int(pid))
+	_sync_scores()
+	_begin_round()
+
+
+## 停止并清理（切场景 / 返回大厅）
+func stop_match() -> void:
+	running = false
+	match_over = false
+	phase = Phase.FREEZE
+	phase_time_left = FREEZE_TIME
+	bomb_planted = false
+	bomb_site = ""
+	economy.clear()
+	loadouts.clear()
+
+
+## 权威时钟推进（_process 调用；测试可直接手动调用）
+func tick(delta: float) -> void:
+	if not running:
+		return
+	phase_time_left = maxf(0.0, phase_time_left - delta)
+
+	match phase:
+		Phase.FREEZE:
+			if phase_time_left <= 0.0:
+				_enter_live()
+		Phase.LIVE:
+			live_elapsed += delta
+			if _check_elimination():
+				return
+			if phase_time_left <= 0.0:
+				# 时间耗尽且未下包 -> 保卫者（蓝方）防守胜
+				_end_round(NetworkManager.TEAM_BLUE, "time")
+		Phase.BOMB_PLANTED:
+			if _check_elimination():
+				return
+			if phase_time_left <= 0.0:
+				_end_round(NetworkManager.TEAM_RED, "bomb_explode")
+		Phase.ROUND_END:
+			if phase_time_left <= 0.0:
+				_advance_after_round()
+		Phase.MATCH_END:
+			_match_end_elapsed += delta
+			if _match_end_elapsed >= MATCH_END_TIME and not NetworkManager.is_headless_mode():
+				# 终局 5 秒后自动返回大厅（无头测试不触发，避免打断断言）
+				NetworkManager.leave_match_to_lobby()
+
+
+func _enter_live() -> void:
+	phase = Phase.LIVE
+	phase_time_left = LIVE_TIME
+	live_elapsed = 0.0
+	_broadcast_phase()
+
+
+func _begin_round() -> void:
+	phase = Phase.FREEZE
+	phase_time_left = FREEZE_TIME
+	live_elapsed = 0.0
+	bomb_planted = false
+	bomb_site = ""
+	last_result = {}
+	_spawn_index = {NetworkManager.TEAM_BLUE: 0, NetworkManager.TEAM_RED: 0}
+
+	# 清空上一回合遗留的地面武器，避免回合间无限堆积
+	GameManager.clear_dropped_weapons()
+
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		var info: Dictionary = NetworkManager.players[pid]
+		var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+		var eco: Dictionary = _ensure_economy(pid)
+		var lo: Dictionary = _ensure_loadout(pid)
+		info["alive"] = true
+		info["hp"] = 100
+		info["armor"] = 100 if bool(eco.get("has_armor", false)) else 0
+		info["weapon_id"] = String(lo.get("primary", "ak47")) if String(lo.get("primary", "")) != "" else String(lo.get("secondary", "usps"))
+		var idx: int = int(_spawn_index.get(team, 0))
+		_spawn_index[team] = idx + 1
+		var xform: Transform3D = GameManager.get_spawn_transform(team, idx)
+		GameManager.server_round_respawn(pid, xform, lo.duplicate(true))
+
+	NetworkManager.broadcast_player_list()
+	_broadcast_phase()
+
+
+## 回合结算：加分、发钱、广播
+func _end_round(winner: int, reason: String) -> void:
+	if phase == Phase.ROUND_END or phase == Phase.MATCH_END:
+		return
+	var safe_winner: int = clampi(winner, NetworkManager.TEAM_BLUE, NetworkManager.TEAM_RED)
+	var loser: int = NetworkManager.TEAM_RED if safe_winner == NetworkManager.TEAM_BLUE else NetworkManager.TEAM_BLUE
+
+	phase = Phase.ROUND_END
+	phase_time_left = ROUND_END_TIME
+	round_wins[safe_winner] = int(round_wins.get(safe_winner, 0)) + 1
+
+	var loser_streak: int = clampi(int(loss_streak.get(loser, 0)), 0, LOSS_STREAK_REWARDS.size() - 1)
+	var loser_reward: int = LOSS_STREAK_REWARDS[loser_streak]
+	loss_streak[loser] = mini(loser_streak + 1, LOSS_STREAK_REWARDS.size() - 1)
+	loss_streak[safe_winner] = 0
+
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		var info: Dictionary = NetworkManager.players[pid]
+		var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+		_add_money(pid, WIN_REWARD if team == safe_winner else loser_reward)
+
+	last_result = {
+		"winner": safe_winner,
+		"loser": loser,
+		"reason": reason,
+		"round": round_number,
+		"wins": round_wins.duplicate(true),
+		"loser_reward": loser_reward,
+		"winner_reward": WIN_REWARD,
+	}
+	_sync_scores()
+	_broadcast_phase()
+	round_ended.emit(last_result.duplicate(true))
+
+
+func _advance_after_round() -> void:
+	if int(round_wins.get(NetworkManager.TEAM_BLUE, 0)) >= WIN_ROUNDS \
+			or int(round_wins.get(NetworkManager.TEAM_RED, 0)) >= WIN_ROUNDS:
+		_enter_match_end()
+		return
+
+	if round_number >= HALF_TIME_ROUND and not half_swapped:
+		_half_time_swap()
+
+	round_number += 1
+	_begin_round()
+
+
+## 半场攻守互换：阵营互换 + 比分对调 + 经济重置 800 + 背包回到默认
+func _half_time_swap() -> void:
+	half_swapped = true
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		var info: Dictionary = NetworkManager.players[pid]
+		var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+		info["team"] = NetworkManager.TEAM_RED if team == NetworkManager.TEAM_BLUE else NetworkManager.TEAM_BLUE
+		economy[pid] = _fresh_economy()
+		loadouts[pid] = _default_loadout_for(pid, info)
+		loadout_changed.emit(pid, (loadouts[pid] as Dictionary).duplicate(true))
+		GameManager.push_defuse_loadout(pid, (loadouts[pid] as Dictionary).duplicate(true), int((economy[pid] as Dictionary).get("money", START_MONEY)))
+
+	# 比分对调：蓝红两队交换胜场（半场前建立的优势带到新阵营）
+	round_wins = {
+		NetworkManager.TEAM_BLUE: int(round_wins.get(NetworkManager.TEAM_RED, 0)),
+		NetworkManager.TEAM_RED: int(round_wins.get(NetworkManager.TEAM_BLUE, 0)),
+	}
+	loss_streak = {NetworkManager.TEAM_BLUE: 0, NetworkManager.TEAM_RED: 0}
+	NetworkManager.broadcast_player_list()
+	GameManager.refresh_team_visuals()
+	_sync_scores()
+
+
+func _enter_match_end() -> void:
+	phase = Phase.MATCH_END
+	phase_time_left = MATCH_END_TIME
+	match_over = true
+	_match_end_elapsed = 0.0
+	var winner: int = NetworkManager.TEAM_BLUE if int(round_wins.get(NetworkManager.TEAM_BLUE, 0)) >= WIN_ROUNDS else NetworkManager.TEAM_RED
+	var info := {
+		"winner": winner,
+		"wins": round_wins.duplicate(true),
+	}
+	_broadcast_phase()
+	match_ended.emit(info)
+
+
+## 检查全灭（返回 true 表示本帧已结束回合）
+func _check_elimination() -> bool:
+	if phase != Phase.LIVE and phase != Phase.BOMB_PLANTED:
+		return false
+	var counts: Dictionary = get_alive_counts()
+	if int(counts.get(NetworkManager.TEAM_RED, 0)) <= 0 and int(counts.get(NetworkManager.TEAM_BLUE, 0)) > 0:
+		_end_round(NetworkManager.TEAM_BLUE, "elimination")
+		return true
+	if int(counts.get(NetworkManager.TEAM_BLUE, 0)) <= 0 and int(counts.get(NetworkManager.TEAM_RED, 0)) > 0:
+		_end_round(NetworkManager.TEAM_RED, "elimination")
+		return true
+	return false
+
+
+func get_alive_counts() -> Dictionary:
+	var counts: Dictionary = {NetworkManager.TEAM_BLUE: 0, NetworkManager.TEAM_RED: 0}
+	for pid_var in NetworkManager.players.keys():
+		var info: Dictionary = NetworkManager.players[pid_var]
+		if not bool(info.get("alive", false)):
+			continue
+		var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+		counts[team] = int(counts.get(team, 0)) + 1
+	return counts
+
+
+## 击杀事件（GameManager 权威伤害结算里调用）：发击杀赏金
+func on_player_killed(_victim_id: int, attacker_id: int, weapon_id: String) -> void:
+	if not running or attacker_id == 0:
+		return
+	if not NetworkManager.players.has(attacker_id):
+		return
+	_add_money(attacker_id, get_kill_reward(weapon_id))
+
+
+func get_kill_reward(weapon_id: String) -> int:
+	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
+	if String(w.get("category", "")) == "melee":
+		return KILL_REWARD_MELEE
+	if SNIPER_IDS.has(weapon_id):
+		return KILL_REWARD_SNIPER
+	return KILL_REWARD_DEFAULT
+
+
+# ==============================================================================
+# C4 接口预留（M2-2B 接入实体）
+# ==============================================================================
+
+## 下包：进入 40 秒倒计时
+func on_bomb_planted(site: String = "B") -> void:
+	if not running or match_over:
+		return
+	if phase != Phase.LIVE:
+		return
+	bomb_planted = true
+	bomb_site = site
+	phase = Phase.BOMB_PLANTED
+	phase_time_left = BOMB_TIME
+	bomb_updated.emit(true, bomb_site, phase_time_left)
+	_broadcast_phase()
+
+
+## 拆包：保卫者成功拆弹，回合立刻判蓝方胜
+func on_bomb_defused() -> void:
+	if not running or match_over or not bomb_planted:
+		return
+	bomb_planted = false
+	bomb_updated.emit(false, bomb_site, 0.0)
+	_end_round(NetworkManager.TEAM_BLUE, "defused")
+
+
+# ==============================================================================
+# 购买系统（权威）
+# ==============================================================================
+
+## 权威购买入口：返回 {ok, reason, item_id, money, loadout}
+func request_buy_item(peer_id: int, item_id: String) -> Dictionary:
+	var result := {
+		"ok": false,
+		"reason": "",
+		"item_id": item_id,
+		"money": get_money(peer_id),
+		"loadout": get_loadout(peer_id),
+	}
+	if not running or match_over:
+		result["reason"] = "match_inactive"
+		return result
+	if not NetworkManager.players.has(peer_id):
+		result["reason"] = "unknown_player"
+		return result
+	var info: Dictionary = NetworkManager.players[peer_id]
+	if not bool(info.get("alive", false)):
+		result["reason"] = "dead"
+		return result
+	if not is_buy_window_open():
+		result["reason"] = "buy_closed"
+		return result
+
+	var eco: Dictionary = _ensure_economy(peer_id)
+	var lo: Dictionary = _ensure_loadout(peer_id)
+	var money: int = int(eco.get("money", 0))
+
+	if WEAPON_ITEMS.has(item_id):
+		var it: Dictionary = WEAPON_ITEMS[item_id]
+		var price: int = int(it.get("price", 0))
+		var slot: String = String(it.get("slot", "primary"))
+		if String(lo.get(slot, "")) == item_id:
+			result["reason"] = "owned"
+			return result
+		if money < price:
+			result["reason"] = "no_money"
+			return result
+		# 换枪前先把旧枪掉在脚下（匕首永不掉落）
+		_drop_slot_weapon(peer_id, slot)
+		lo[slot] = item_id
+		_spend(peer_id, price)
+	elif ARMOR_ITEMS.has(item_id):
+		var it2: Dictionary = ARMOR_ITEMS[item_id]
+		var want_helmet: bool = bool(it2.get("helmet", false))
+		if bool(eco.get("has_helmet", false)) or (bool(eco.get("has_armor", false)) and not want_helmet):
+			result["reason"] = "owned"
+			return result
+		if money < int(it2.get("price", 0)):
+			result["reason"] = "no_money"
+			return result
+		_spend(peer_id, int(it2.get("price", 0)))
+		eco["has_armor"] = true
+		eco["has_helmet"] = want_helmet or bool(eco.get("has_helmet", false))
+		info["armor"] = 100
+		NetworkManager.broadcast_player_list()
+	elif UTIL_ITEMS.has(item_id):
+		var it3: Dictionary = UTIL_ITEMS[item_id]
+		if int(info.get("team", 0)) != int(it3.get("team_only", 0)):
+			result["reason"] = "team_restricted"
+			return result
+		if bool(eco.get("has_defuse_kit", false)):
+			result["reason"] = "owned"
+			return result
+		if money < int(it3.get("price", 0)):
+			result["reason"] = "no_money"
+			return result
+		_spend(peer_id, int(it3.get("price", 0)))
+		eco["has_defuse_kit"] = true
+	elif GRENADE_ITEMS.has(item_id):
+		var it4: Dictionary = GRENADE_ITEMS[item_id]
+		var grenades: Array = lo.get("grenades", [])
+		if grenades.has(item_id):
+			result["reason"] = "owned"
+			return result
+		if money < int(it4.get("price", 0)):
+			result["reason"] = "no_money"
+			return result
+		_spend(peer_id, int(it4.get("price", 0)))
+		grenades.append(item_id)
+		lo["grenades"] = grenades
+	else:
+		result["reason"] = "unknown_item"
+		return result
+
+	loadouts[peer_id] = lo
+	GameManager.push_defuse_loadout(peer_id, lo.duplicate(true), int(eco.get("money", 0)))
+	loadout_changed.emit(peer_id, lo.duplicate(true))
+	result["ok"] = true
+	result["money"] = int(eco.get("money", 0))
+	result["loadout"] = lo.duplicate(true)
+	return result
+
+
+## 购买成功后把旧枪实体掉在脚下（保留原余弹，由玩家节点提供）
+func _drop_slot_weapon(peer_id: int, slot: String) -> void:
+	if slot != "primary" and slot != "secondary":
+		return
+	var node: Node = GameManager.player_nodes.get(peer_id)
+	if node == null or not is_instance_valid(node) or not node.has_method("get_slot_snapshot"):
+		return
+	var snap: Dictionary = node.get_slot_snapshot(slot)
+	if snap.is_empty():
+		return
+	var wid: String = String(snap.get("weapon_id", ""))
+	if wid.is_empty() or wid == "knife" or wid == "usps":
+		return
+	if not bool(WeaponDB.get_weapon(wid).get("droppable", false)):
+		return
+	var base: Vector3 = node.global_position if node is Node3D else Vector3.ZERO
+	GameManager.spawn_dropped_weapon(wid, slot, int(snap.get("mag", 0)), int(snap.get("reserve", 0)),
+		base + Vector3.UP * 0.6, Vector3(randf_range(-0.6, 0.6), 0.8, randf_range(-0.6, 0.6)), peer_id)
+
+
+# ==============================================================================
+# 经济账本
+# ==============================================================================
+
+func _fresh_economy() -> Dictionary:
+	return {"money": START_MONEY, "has_armor": false, "has_helmet": false, "has_defuse_kit": false}
+
+
+func _ensure_economy(peer_id: int) -> Dictionary:
+	if not economy.has(peer_id):
+		economy[peer_id] = _fresh_economy()
+	return economy[peer_id]
+
+
+func _ensure_loadout(peer_id: int) -> Dictionary:
+	if not loadouts.has(peer_id):
+		loadouts[peer_id] = _default_loadout_for(peer_id, NetworkManager.players.get(peer_id, {}))
+	return loadouts[peer_id]
+
+
+func _default_loadout_for(_peer_id: int, info: Dictionary) -> Dictionary:
+	var primary: String = String(info.get("weapon_id", "ak47"))
+	var w: Dictionary = WeaponDB.get_weapon(primary)
+	if w.is_empty() or String(w.get("equip_slot", "")) != "primary":
+		primary = "ak47"
+	return {"primary": primary, "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+
+
+func _add_money(peer_id: int, amount: int) -> void:
+	if amount == 0:
+		return
+	var eco: Dictionary = _ensure_economy(peer_id)
+	eco["money"] = clampi(int(eco.get("money", 0)) + amount, 0, MAX_MONEY)
+	economy_changed.emit(peer_id, int(eco["money"]))
+	_sync_peer_money(peer_id)
+
+
+func _spend(peer_id: int, amount: int) -> void:
+	var eco: Dictionary = _ensure_economy(peer_id)
+	eco["money"] = clampi(int(eco.get("money", 0)) - amount, 0, MAX_MONEY)
+	economy_changed.emit(peer_id, int(eco["money"]))
+	_sync_peer_money(peer_id)
+
+
+## 把余额变化同步给该玩家的客户端（联机时走 RPC，单机直接落到本地镜像）
+func _sync_peer_money(peer_id: int) -> void:
+	if running and _is_authority():
+		GameManager.push_defuse_economy(peer_id, get_money(peer_id))
+
+
+func _is_authority() -> bool:
+	return multiplayer.multiplayer_peer == null or multiplayer.is_server()
+
+
+func _sync_scores() -> void:
+	GameManager.sync_defuse_scores(round_wins, phase_time_left)
+
+
+func _broadcast_phase() -> void:
+	GameManager.push_defuse_phase(phase, round_number, phase_time_left, round_wins, get_phase_string())
+	phase_changed.emit(phase, {
+		"phase": phase,
+		"phase_name": get_phase_string(),
+		"round": round_number,
+		"time_left": phase_time_left,
+		"wins": round_wins.duplicate(true),
+	})
+
+
+# ==============================================================================
+# 客户端镜像（服务端 RPC 下发，买枪菜单 / HUD 读这里）
+# ==============================================================================
+
+## 收到服务端阶段广播：同步本地镜像与倒计时（客户端由 GameManager 驱动 tick 之外的时间）
+func apply_remote_phase(p: int, round_no: int, time_left: float, wins: Dictionary) -> void:
+	phase = p
+	round_number = round_no
+	phase_time_left = time_left
+	if not wins.is_empty():
+		round_wins = wins.duplicate(true)
+	running = true
+
+
+## 收到服务端余额同步
+func apply_remote_economy(peer_id: int, money: int) -> void:
+	var eco: Dictionary = _ensure_economy(peer_id)
+	eco["money"] = clampi(money, 0, MAX_MONEY)
+	economy_changed.emit(peer_id, int(eco["money"]))

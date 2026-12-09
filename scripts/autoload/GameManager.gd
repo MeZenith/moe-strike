@@ -1,4 +1,4 @@
-extends Node
+﻿extends Node
 ## 权威对局管理器（Autoload 单例）
 ##
 ## 职责：
@@ -35,6 +35,20 @@ var _spawn_counter: Dictionary = {0: 0, 1: 0}
 var _sync_timer: float = 0.0
 var _player_scene_cache: PackedScene = null
 
+# ==============================================================================
+# M2-2A 经典爆破模式（5v5 抢7）—— 仅 defuse 模式挂载，TDM / 靶场保持 null
+# ==============================================================================
+const DefuseManagerScript := preload("res://scripts/game/DefuseManager.gd")
+
+## 爆破回合制与经济控制器（GameManager 子节点；TDM 与靶场下永远为 null）
+var defuse: Node = null
+## 客户端本地镜像的爆破状态（HUD / 买枪菜单读这里，避免 RPC 抖动）
+var defuse_phase: int = -1
+var defuse_phase_name: String = ""
+var defuse_round: int = 0
+
+signal defuse_manager_ready(manager: Node)
+
 
 func _ready() -> void:
 	NetworkManager.player_list_changed.connect(_on_player_list_changed)
@@ -45,6 +59,11 @@ func _process(delta: float) -> void:
 	if world_root == null or multiplayer.multiplayer_peer == null:
 		return
 	if not multiplayer.is_server():
+		return
+
+	# M2-2A：爆破模式的回合计时 / 冻结 / 购买窗口全部由 DefuseManager 权威驱动
+	if defuse != null:
+		defuse.tick(delta)
 		return
 
 	# 服务端权威驱动对局倒计时，每秒同步一次给所有客户端
@@ -78,6 +97,7 @@ func register_world(world: Node3D) -> void:
 		client_sync_match_state.rpc(team_scores, round_time_left)
 
 	_reconcile_players_in_world()
+	_ensure_defuse()
 
 
 ## 卸载世界场景时解绑
@@ -85,6 +105,7 @@ func unregister_world() -> void:
 	world_root = null
 	player_nodes.clear()
 	DroppedWeaponScript.clear_all()
+	_teardown_defuse()
 
 
 func _on_returned_to_lobby() -> void:
@@ -490,7 +511,9 @@ func _apply_authoritative_damage(
 		attacker["kills"] = int(attacker.get("kills", 0)) + 1
 
 		var atk_team: int = int(attacker.get("team", NetworkManager.TEAM_BLUE))
-		team_scores[atk_team] = int(team_scores.get(atk_team, 0)) + 1
+		var defuse_live: bool = defuse != null
+		if not defuse_live:
+			team_scores[atk_team] = int(team_scores.get(atk_team, 0)) + 1
 
 		# 广播击杀播报（携带 weapon_id 供客户端 HUD 查 SkinDB 弹出三玖专属连杀/爆头图标）
 		client_on_kill_feed.rpc(
@@ -504,15 +527,20 @@ func _apply_authoritative_damage(
 			weapon_label,
 			is_headshot
 		)
-		client_sync_match_state.rpc(team_scores, round_time_left)
+		if not defuse_live:
+			client_sync_match_state.rpc(team_scores, round_time_left)
 		client_on_player_died.rpc(victim_id, attacker_id, is_headshot)
 		NetworkManager.broadcast_player_list()
 
 		# M2-1：阵亡掉落——在尸体上方 0.9m 抛出主武器（无主武器时掉非默认副武器沙鹰）
 		_drop_weapons_on_death(victim_id, hit_pos if hit_pos != Vector3.ZERO else from_pos)
 
-		# 启动 3 秒后权威重生计时器
-		_schedule_respawn(victim_id)
+		if defuse_live:
+			# M2-2A：爆破模式阵亡不自动复活，胜负与赏金交给 DefuseManager 判定
+			defuse.on_player_killed(victim_id, attacker_id, weapon_id)
+		else:
+			# 启动 3 秒后权威重生计时器
+			_schedule_respawn(victim_id)
 	else:
 		NetworkManager.broadcast_player_list()
 
@@ -525,7 +553,7 @@ func _apply_authoritative_damage(
 func spawn_dropped_weapon(wid: String, slot: String, mag: int, reserve: int,
 		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> Node3D:
 	var drop: Node3D = _create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
-	if multiplayer.is_server() and multiplayer.multiplayer_peer != null:
+	if _can_rpc():
 		client_spawn_dropped_weapon.rpc(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
 	return drop
 
@@ -707,3 +735,151 @@ func client_apply_knockback(impulse: Vector3) -> void:
 		var node: Node = player_nodes[my_id]
 		if node.has_method("apply_knockback"):
 			node.apply_knockback(impulse)
+
+## 是否真的存在联机对端（离线/单机模式下直接走本地调用，避免无对端 RPC 报错）
+func _can_rpc() -> bool:
+	if multiplayer.multiplayer_peer == null:
+		return false
+	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
+		return false
+	return multiplayer.is_server()
+
+# ==============================================================================
+# M2-2A：经典爆破模式（5v5 抢7）接线
+# 仅在 match_config.mode == "defuse" 时挂载 DefuseManager；TDM 与靶场完全不受影响
+# ==============================================================================
+
+## 当前对局是否为 5v5 爆破模式
+func is_defuse_mode() -> bool:
+	if NetworkManager.is_training_range:
+		return false
+	return String(NetworkManager.match_config.get("mode", "tdm")) == "defuse"
+
+
+func get_defuse_manager() -> Node:
+	return defuse
+
+
+## 世界注册后按模式决定是否挂载 DefuseManager
+func _ensure_defuse() -> void:
+	if not is_defuse_mode():
+		_teardown_defuse()
+		return
+	if defuse == null:
+		defuse = DefuseManagerScript.new()
+		defuse.name = "DefuseManager"
+		add_child(defuse)
+		defuse_manager_ready.emit(defuse)
+	defuse.start_match()
+
+
+func _teardown_defuse() -> void:
+	if defuse != null:
+		if is_instance_valid(defuse):
+			if defuse.has_method("stop_match"):
+				defuse.stop_match()
+			defuse.queue_free()
+	defuse = null
+	defuse_phase = -1
+	defuse_phase_name = ""
+	defuse_round = 0
+
+
+## 回合开始：把一个玩家无延迟复活到出生点，并覆盖背包 / 护甲
+func server_round_respawn(peer_id: int, spawn_xform: Transform3D, loadout: Dictionary) -> void:
+	if _can_rpc():
+		client_round_respawn.rpc(peer_id, spawn_xform, loadout)
+	else:
+		client_round_respawn(peer_id, spawn_xform, loadout)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_round_respawn(peer_id: int, spawn_xform: Transform3D, loadout: Dictionary) -> void:
+	if not player_nodes.has(peer_id) or not is_instance_valid(player_nodes[peer_id]):
+		return
+	var node: Node = player_nodes[peer_id]
+	if node.has_method("on_authoritative_round_start"):
+		node.on_authoritative_round_start(spawn_xform, loadout)
+	elif node.has_method("on_authoritative_respawn"):
+		node.on_authoritative_respawn(spawn_xform)
+
+
+## 购买成功后把最新背包与余额推给对应玩家
+func push_defuse_loadout(peer_id: int, loadout: Dictionary, money: int = -1) -> void:
+	if _can_rpc():
+		client_apply_defuse_loadout.rpc(peer_id, loadout, money)
+	else:
+		client_apply_defuse_loadout(peer_id, loadout, money)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_apply_defuse_loadout(peer_id: int, loadout: Dictionary, money: int = -1) -> void:
+	if defuse != null and defuse.has_method("apply_remote_economy") and money >= 0:
+		defuse.apply_remote_economy(peer_id, money)
+	if not player_nodes.has(peer_id) or not is_instance_valid(player_nodes[peer_id]):
+		return
+	var node: Node = player_nodes[peer_id]
+	if node.has_method("apply_defuse_loadout"):
+		node.apply_defuse_loadout(loadout)
+
+
+## 余额同步（击杀赏金 / 购买扣费 / 回合结算发钱）
+func push_defuse_economy(peer_id: int, money: int) -> void:
+	if _can_rpc():
+		client_sync_defuse_economy.rpc(peer_id, money)
+	else:
+		client_sync_defuse_economy(peer_id, money)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_sync_defuse_economy(peer_id: int, money: int) -> void:
+	if defuse != null and defuse.has_method("apply_remote_economy"):
+		defuse.apply_remote_economy(peer_id, money)
+
+
+## 爆破回合胜场（比分）同步进现有 HUD 记分板
+func sync_defuse_scores(round_wins: Dictionary, time_left: float) -> void:
+	if _can_rpc():
+		client_sync_defuse_scores.rpc(round_wins, time_left)
+	else:
+		client_sync_defuse_scores(round_wins, time_left)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_sync_defuse_scores(round_wins: Dictionary, time_left: float) -> void:
+	team_scores = round_wins.duplicate(true)
+	round_time_left = time_left
+	match_state_updated.emit()
+
+
+## 阶段广播（冻结 / 战斗 / 下包 / 结算 / 终局）
+func push_defuse_phase(phase: int, round_number: int, time_left: float, round_wins: Dictionary, phase_name: String) -> void:
+	if _can_rpc():
+		client_sync_defuse_phase.rpc(phase, round_number, time_left, round_wins, phase_name)
+	else:
+		client_sync_defuse_phase(phase, round_number, time_left, round_wins, phase_name)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_sync_defuse_phase(phase: int, round_number: int, time_left: float, round_wins: Dictionary, phase_name: String) -> void:
+	defuse_phase = phase
+	defuse_phase_name = phase_name
+	defuse_round = round_number
+	if defuse != null and defuse.has_method("apply_remote_phase"):
+		defuse.apply_remote_phase(phase, round_number, time_left, round_wins)
+	match_state_updated.emit()
+
+
+## 半场攻守互换后刷新所有角色的敌我材质与头顶标识
+func refresh_team_visuals() -> void:
+	for pid in player_nodes.keys():
+		var node: Node = player_nodes[pid]
+		if not is_instance_valid(node):
+			continue
+		if NetworkManager.players.has(pid):
+			node.team = int(NetworkManager.players[pid].get("team", NetworkManager.TEAM_BLUE))
+		if node.has_method("refresh_team_highlight"):
+			var local_team: int = NetworkManager.TEAM_BLUE
+			if node.has_method("_resolve_local_viewer_team"):
+				local_team = int(node._resolve_local_viewer_team())
+			node.refresh_team_highlight(local_team)

@@ -1,4 +1,4 @@
-extends Control
+﻿extends Control
 ## 概念图大厂质感 3D 实景主界面 UI 控制器（LobbyUI）
 ##
 ## 布局结构（严格复刻非对称大厂概念图）：
@@ -79,6 +79,8 @@ const WEAPON_CATEGORIES: Array[Dictionary] = [
 @onready var host_name_edit: LineEdit = %HostNameEdit
 @onready var host_port_edit: LineEdit = %HostPortEdit
 @onready var host_size_opt: OptionButton = %HostSizeOpt
+## M2-2A：对局模式选择（0=经典爆破 5v5 抢7，1=团队竞技 TDM），代码内插到抽屉字段最前
+var host_mode_opt: OptionButton = null
 @onready var host_bot_chk: CheckButton = %HostBotChk
 @onready var host_bot_diff_opt: OptionButton = %HostBotDiffOpt
 @onready var btn_host_blue: Button = %BtnHostBlue
@@ -116,6 +118,7 @@ func _ready() -> void:
 	_init_options()
 	_load_saved_profile()
 	_apply_concept_art_styles()
+	_setup_mode_selector()
 	_apply_night_academy_drawer_style()
 	_connect_signals()
 	_setup_inline_rename()
@@ -586,8 +589,10 @@ func _on_start_host() -> void:
 	var port: int = _parse_port(host_port_edit)
 	var pname: String = host_name_edit.text.strip_edges()
 	var team_sizes := [1, 5, 8]
+	# M2-2A：模式下拉框 —— 0=经典爆破 (5v5 抢7)，1=团队竞技 (TDM)
+	var picked_mode: String = "defuse" if (host_mode_opt != null and host_mode_opt.selected == 0) else "tdm"
 	NetworkManager.match_config = {
-		"mode": "tdm",
+		"mode": picked_mode,
 		"team_size": team_sizes[clampi(host_size_opt.selected, 0, 2)],
 		"enable_bots": host_bot_chk.button_pressed,
 		"bot_difficulty": host_bot_diff_opt.selected,
@@ -1284,6 +1289,36 @@ func _style_action_btn(btn: Button, normal_c: Color, hover_c: Color) -> void:
 ## 右侧「创建战局 / 加入服务器」抽屉：统一换装「暗夜学园战术玻璃」
 ## 与 Sprint C1 设置面板 100% 同源（深藏青半透明玻璃 + 天空蓝饰条 + 冷白文字）
 ## ==============================================================================
+## M2-2A：在「创建战局」抽屉最前面插入对局模式下拉框
+## 0 = 经典爆破 (5v5 抢7) -> match_config["mode"] = "defuse"
+## 1 = 团队竞技 (TDM)     -> match_config["mode"] = "tdm"
+func _setup_mode_selector() -> void:
+	if host_mode_opt != null and is_instance_valid(host_mode_opt):
+		return
+	var grid: GridContainer = null
+	if host_size_opt != null:
+		grid = host_size_opt.get_parent() as GridContainer
+	if grid == null:
+		return
+
+	var lbl := Label.new()
+	lbl.name = "LblMode"
+	lbl.text = "模式："
+	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_color_override("font_color", NIGHT_TEXT_COOL)
+	grid.add_child(lbl)
+	grid.move_child(lbl, 0)
+
+	host_mode_opt = OptionButton.new()
+	host_mode_opt.name = "HostModeOpt"
+	host_mode_opt.add_item("经典爆破 (5v5 抢7)", 0)
+	host_mode_opt.add_item("团队竞技 (TDM)", 1)
+	host_mode_opt.selected = 0
+	host_mode_opt.custom_minimum_size = Vector2(0, 26)
+	host_mode_opt.tooltip_text = "经典爆破：先赢 7 回合获胜，第 6 回合攻守互换；团队竞技：传统团队死斗"
+	grid.add_child(host_mode_opt)
+	grid.move_child(host_mode_opt, 1)
+
 func _apply_night_academy_drawer_style() -> void:
 	# 1. 抽屉主底板：深藏青玻璃 + 1px 天空蓝细边 + 10px 圆角 + 柔和深投影
 	var panel_sb := StyleBoxFlat.new()
@@ -1305,7 +1340,7 @@ func _apply_night_academy_drawer_style() -> void:
 			if lbl == null:
 				continue
 			if lbl.text.contains("de_dust2") or lbl.text.contains("粉红沙漠灰"):
-				lbl.text = "模式：团队竞技 (TDM)   ·   地图：星见学园 (Starview Academy)"
+				lbl.text = "模式：由下方下拉框选择   ·   地图：星见学园 (Starview Academy)"
 			if lbl.name == "Header":
 				lbl.add_theme_font_size_override("font_size", 20)
 				lbl.add_theme_color_override("font_color", NIGHT_TEXT)
@@ -1353,7 +1388,9 @@ func _apply_night_academy_drawer_style() -> void:
 	popup_hover_sb.bg_color = Color(0.14, 0.24, 0.38, 0.98)
 	popup_hover_sb.set_corner_radius_all(4)
 
-	for opt: OptionButton in [host_size_opt, host_bot_diff_opt]:
+	for opt: OptionButton in [host_mode_opt, host_size_opt, host_bot_diff_opt]:
+		if opt == null:
+			continue
 		opt.add_theme_stylebox_override("normal", field_sb)
 		opt.add_theme_stylebox_override("hover", field_focus_sb)
 		opt.add_theme_stylebox_override("pressed", field_focus_sb)

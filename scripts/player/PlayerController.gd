@@ -1,4 +1,4 @@
-extends CharacterBody3D
+﻿extends CharacterBody3D
 ## 玩家主控制器（PlayerController）
 ##
 ## 串联：
@@ -60,6 +60,15 @@ var ammo_reserve: Dictionary = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "
 # 空字符串表示该槽位没有武器（丢枪后变空，可被地面武器自动拾取填充）
 # grenades 为投掷物 id 列表（当前无投掷物定义时为空），c4 为布尔持有标记
 var owned_slots: Dictionary = {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+
+# ==============================================================================
+# M2-2A 爆破模式：准备冻结与战术军械库（仅 defuse 模式启用）
+# ==============================================================================
+const BuyMenuUIScript := preload("res://scripts/ui/BuyMenuUI.gd")
+const DEFUSE_PHASE_FREEZE: int = 0
+## 准备冻结期：锁死水平位移 / 跳跃 / 开火，仍可转头与买枪
+var round_frozen: bool = false
+var _buy_menu: CanvasLayer = null
 const DROP_FORWARD_DISTANCE := 0.8   # G 键丢枪：在相机前方 0.8m 生成掉落物
 const DROP_UPWARD_SPEED := 2.2       # 丢出瞬间的上扬初速（m/s）
 const PICKUP_RANGE := 1.45           # 自动拾取判定距离（m）
@@ -253,6 +262,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 
+	# M2-2A：B 键打开暗夜学园战术军械库（仅爆破模式；靶场 B 键继续归实景控台）
+	if event.is_action_pressed("buy_menu") and GameManager.is_defuse_mode():
+		_toggle_buy_menu()
+		get_viewport().set_input_as_handled()
+		return
+
 	# 鼠标视角控制（实时读取 SettingsManager 灵敏度与开镜倍率）
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var sens: float = SettingsManager.get_mouse_rad_per_px(scope_level) if SettingsManager != null else 0.0022
@@ -411,6 +426,14 @@ func _process_bot_server(delta: float) -> void:
 	if not is_alive:
 		velocity = Vector3.ZERO
 		return
+	# M2-2A：爆破准备冻结期，BOT 也原地待命（不开火不移动，等 LIVE 再冲）
+	if round_frozen:
+		velocity = Vector3(0.0, velocity.y, 0.0)
+		if _bot_ai != null and _bot_ai.has_method("step_bot"):
+			_bot_ai.step_bot(delta)
+		rotation.y = yaw
+		_update_vrm_anim(Vector3.ZERO, is_on_floor(), false, false)
+		return
 
 	var cmd: Dictionary = _bot_ai.step_bot(delta) if (_bot_ai != null and _bot_ai.has_method("step_bot")) else {}
 	var wish_dir: Vector3 = cmd.get("wish_dir", Vector3.ZERO)
@@ -455,6 +478,9 @@ func _process_local_player(delta: float) -> void:
 	kick_cooldown_left = maxf(0.0, kick_cooldown_left - delta)
 	_kick_active_timer = maxf(0.0, _kick_active_timer - delta)
 
+	# M2-2A：爆破准备冻结期状态（仅 defuse 模式生效）
+	_update_defuse_freeze()
+
 	# M2-1：靠近地面武器且对应槽位为空时自动拾取
 	_process_auto_pickup(delta)
 
@@ -487,9 +513,9 @@ func _process_local_player(delta: float) -> void:
 	_is_crouching = Input.is_action_pressed("crouch")
 	_update_crouch_geometry(delta)
 
-	# 读取 WASD 输入，转成世界水平期望方向
+	# 读取 WASD 输入，转成世界水平期望方向（爆破准备冻结期锁死位移，仍允许转头观察）
 	var input_vec := Vector2.ZERO
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen:
 		input_vec = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var wish_dir := (global_transform.basis * Vector3(input_vec.x, 0.0, input_vec.y))
 	wish_dir.y = 0.0
@@ -500,7 +526,7 @@ func _process_local_player(delta: float) -> void:
 		max_spd = float(w.get("scoped_speed", 3.81))
 
 	var is_walking: bool = Input.is_action_pressed("walk")
-	var jump_just_pressed: bool = (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and Input.is_action_just_pressed("jump")
+	var jump_just_pressed: bool = (not round_frozen) and (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and Input.is_action_just_pressed("jump")
 	var crouch_just_pressed: bool = _is_crouching and not _was_crouching_prev
 	var was_on_floor: bool = is_on_floor()
 
@@ -521,7 +547,7 @@ func _process_local_player(delta: float) -> void:
 
 	# 开火检测（支持自动连发与单发）
 	var want_fire: bool = false
-	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not round_frozen:
 		if bool(w.get("auto", false)):
 			want_fire = Input.is_action_pressed("fire")
 		else:
@@ -1586,6 +1612,125 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 
 
 ## 由 GameManager 权威通知 3 秒后重生
+# ==============================================================================
+# M2-2A 爆破模式：准备冻结 / 回合复活 / 战术军械库
+# 仅在 match_config.mode == "defuse" 时由 DefuseManager 阶段驱动，TDM 与靶场零影响
+# ==============================================================================
+
+## 冻结期开关（买入期锁死位移 / 跳跃 / 开火，仍可转头观察与按 B 买枪）
+func set_round_frozen(frozen: bool) -> void:
+	if round_frozen == frozen:
+		return
+	round_frozen = frozen
+	if frozen:
+		is_reloading = false
+		scope_level = 0
+		velocity = Vector3(0.0, velocity.y, 0.0)
+		_spray_count = 0
+
+
+## 每帧按爆破阶段推算是否属于准备冻结期（客户端也能立刻感知，不依赖 RPC 时序）
+func _update_defuse_freeze() -> void:
+	var frozen: bool = false
+	if GameManager.is_defuse_mode() and is_alive:
+		frozen = int(GameManager.defuse_phase) == DEFUSE_PHASE_FREEZE
+	if frozen != round_frozen:
+		set_round_frozen(frozen)
+
+
+## 爆破回合开始：无延迟复活到出生点并套用服务端权威背包
+func on_authoritative_round_start(spawn_xform: Transform3D, loadout: Dictionary) -> void:
+	on_authoritative_respawn(spawn_xform)
+	apply_defuse_loadout(loadout, true)
+
+
+## 套用一份权威背包（购买 / 换边 / 回合开始共用）
+func apply_defuse_loadout(loadout: Dictionary, force_full_ammo: bool = false) -> void:
+	if loadout == null or loadout.is_empty():
+		return
+	var next: Dictionary = owned_slots.duplicate(true)
+	next["primary"] = String(loadout.get("primary", next.get("primary", "")))
+	next["secondary"] = String(loadout.get("secondary", next.get("secondary", "")))
+	next["melee"] = String(loadout.get("melee", "knife"))
+	next["grenades"] = (loadout.get("grenades", []) as Array).duplicate()
+	next["c4"] = bool(loadout.get("c4", false))
+	owned_slots = next
+
+	# 新入手的武器补满弹匣与备弹（保留其他武器的既有余弹）
+	for slot_w in ["primary", "secondary"]:
+		var wid: String = String(owned_slots.get(slot_w, ""))
+		if wid.is_empty():
+			continue
+		if force_full_ammo or int(ammo_in_mag.get(wid, -1)) < 0:
+			var wcfg: Dictionary = WeaponDB.get_weapon(wid)
+			ammo_in_mag[wid] = int(wcfg.get("mag_size", 0))
+			ammo_reserve[wid] = int(wcfg.get("reserve_max", 0))
+
+	# 手上这把已不在背包 → 依次回落到 主武器 / 副武器 / 匕首
+	if not _owned_weapon_ids().has(current_weapon_id):
+		var fallback: String = ""
+		for slot_f in ["primary", "secondary", "melee"]:
+			var cand: String = String(owned_slots.get(slot_f, ""))
+			if not cand.is_empty():
+				fallback = cand
+				break
+		if not fallback.is_empty():
+			if is_local_player():
+				_equip_weapon(fallback, false)
+			else:
+				current_weapon_id = fallback
+	_emit_hud_state()
+
+
+## 当前背包里真正持有的武器 id 列表
+func _owned_weapon_ids() -> Array:
+	var out: Array = []
+	for slot in ["primary", "secondary", "melee"]:
+		var wid: String = String(owned_slots.get(slot, ""))
+		if not wid.is_empty():
+			out.append(wid)
+	return out
+
+
+## B 键：打开 / 关闭暗夜学园战术军械库
+func _toggle_buy_menu() -> void:
+	if not is_local_player() or not is_alive:
+		return
+	_ensure_buy_menu()
+	if _buy_menu == null or not is_instance_valid(_buy_menu):
+		return
+	if _buy_menu.is_open():
+		_buy_menu.close_menu()
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	else:
+		_buy_menu.refresh()
+		_buy_menu.open_menu()
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _ensure_buy_menu() -> void:
+	if _buy_menu != null and is_instance_valid(_buy_menu):
+		return
+	var mgr: Node = GameManager.get_defuse_manager()
+	if mgr == null:
+		return
+	_buy_menu = BuyMenuUIScript.new()
+	_buy_menu.name = "BuyMenuUI"
+	add_child(_buy_menu)
+	_buy_menu.closed.connect(_on_buy_menu_closed)
+	_buy_menu.setup(mgr, _local_peer_id())
+
+
+func _local_peer_id() -> int:
+	if multiplayer.multiplayer_peer != null:
+		return multiplayer.get_unique_id()
+	return 1
+
+
+func _on_buy_menu_closed() -> void:
+	if not _is_third_person:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	global_transform = spawn_xform
 	_net_target_pos = spawn_xform.origin
