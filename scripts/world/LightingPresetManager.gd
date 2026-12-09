@@ -16,6 +16,7 @@ extends RefCounted
 
 const ANIME_OUTLINE_SHADER_PATH := "res://assets/shaders/anime_edge_outline.gdshader"
 const ANIME_OUTLINE_NODE_NAME := "AnimeEdgeOutlineQuad"
+const STARVIEW_ANIME_SKY_SHADER_PATH := "res://scripts/world/starview/starview_anime_sky.gdshader"
 
 ## 4 套光影画风预设完整参数表（以星见学园室外日光为 1.0 基准；针对二次元双色阶去过曝与高饱和通透调校）
 const PRESETS: Dictionary = {
@@ -254,11 +255,18 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 			we.set_meta("_orig_fog_density", env_dup.fog_density)
 
 		var env: Environment = we.environment
+		if scene_kind == "starview" and env.sky != null and ResourceLoader.exists(STARVIEW_ANIME_SKY_SHADER_PATH):
+			if not (env.sky.sky_material is ShaderMaterial and (env.sky.sky_material as ShaderMaterial).shader != null and (env.sky.sky_material as ShaderMaterial).shader.resource_path == STARVIEW_ANIME_SKY_SHADER_PATH):
+				var sky_sm := ShaderMaterial.new()
+				sky_sm.shader = load(STARVIEW_ANIME_SKY_SHADER_PATH) as Shader
+				env.sky.sky_material = sky_sm
 		if env.sky != null and env.sky.sky_material is PanoramaSkyMaterial:
 			(env.sky.sky_material as PanoramaSkyMaterial).energy_multiplier = float(cfg["sky_energy"])
-		elif env.sky != null and env.sky.sky_material is ShaderMaterial and main_light != null:
+		elif env.sky != null and env.sky.sky_material is ShaderMaterial:
 			var sm_sky := env.sky.sky_material as ShaderMaterial
-			sm_sky.set_shader_parameter("sun_direction", main_light.global_transform.basis.z.normalized())
+			sm_sky.set_shader_parameter("sky_energy", float(cfg["sky_energy"]))
+			if main_light != null:
+				sm_sky.set_shader_parameter("sun_direction", main_light.global_transform.basis.z.normalized())
 
 		env.ambient_light_source = int(cfg["ambient_source"])
 		env.ambient_light_color = cfg["ambient_color"] as Color

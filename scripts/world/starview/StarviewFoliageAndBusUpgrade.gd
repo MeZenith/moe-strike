@@ -16,6 +16,9 @@ const BUS_GLB := "res://assets/maps/starview_academy/props/academy_bus_stylized.
 
 const TEX_SAKURA_PATH := "res://assets/maps/starview_academy/textures/stylized/foliage_sakura_cluster.png"
 const TEX_LEAF_PATH := "res://assets/maps/starview_academy/textures/stylized/foliage_leaf_cluster.png"
+const TEX_BARK_COLOR := "res://assets/maps/starview_academy/textures/stylized/sakura_bark_stylized_color.png"
+const TEX_BARK_NORMAL := "res://assets/maps/starview_academy/textures/stylized/sakura_bark_stylized_normal.png"
+const TOON_TRIPLANAR_SHADER := "res://scripts/world/starview/starview_toon_triplanar.gdshader"
 
 const StarviewMaterialsScript = preload("res://scripts/world/starview/StarviewMaterials.gd")
 
@@ -23,6 +26,8 @@ var _mat_bark: Material = null
 var _mat_sakura_foliage: Material = null
 var _mat_camphor_foliage: Material = null
 var _mat_bush_foliage: Material = null
+var _mat_soil: Material = null
+var _mat_planter_coping: Material = null
 
 
 func apply_upgrade(scene_root: Node3D, detail_root: Node3D) -> void:
@@ -41,14 +46,16 @@ func apply_upgrade(scene_root: Node3D, detail_root: Node3D) -> void:
 
 
 func _init_materials() -> void:
-	_mat_bark = StarviewMaterialsScript.make_toon_prop_mat(Color(0.45, 0.32, 0.29), 0.86, 0.0)
+	_mat_bark = _make_bark_mat()
+	_mat_soil = StarviewMaterialsScript.make_toon_prop_mat(Color(0.32, 0.25, 0.22), 0.92, 0.0)
+	_mat_planter_coping = StarviewMaterialsScript.make_toon_prop_mat(Color(0.88, 0.87, 0.84), 0.72, 0.0)
 	_mat_sakura_foliage = _make_foliage_mat(
 		TEX_SAKURA_PATH,
-		Color(1.0, 0.96, 0.98),
-		Color(0.85, 0.72, 0.90),
-		0.64,
-		Color(1.0, 0.86, 0.91),
-		0.32,
+		Color(1.0, 0.94, 0.96),
+		Color(0.84, 0.70, 0.89),
+		0.66,
+		Color(1.0, 0.84, 0.90),
+		0.36,
 		0.055,
 		2.6
 	)
@@ -72,6 +79,30 @@ func _init_materials() -> void:
 		0.025,
 		0.08
 	)
+
+
+func _make_bark_mat() -> Material:
+	if ResourceLoader.exists(TOON_TRIPLANAR_SHADER) and ResourceLoader.exists(TEX_BARK_COLOR):
+		var sh := load(TOON_TRIPLANAR_SHADER) as Shader
+		var tex_c := load(TEX_BARK_COLOR) as Texture2D
+		if sh != null and tex_c != null:
+			var sm := ShaderMaterial.new()
+			sm.shader = sh
+			sm.set_shader_parameter("albedo_texture", tex_c)
+			if ResourceLoader.exists(TEX_BARK_NORMAL):
+				sm.set_shader_parameter("normal_texture", load(TEX_BARK_NORMAL))
+			sm.set_shader_parameter("use_mesh_uv", true)
+			sm.set_shader_parameter("world_uv_scale", Vector2(1.0, 1.0))
+			sm.set_shader_parameter("tint_color", Color(1.0, 0.96, 0.94))
+			sm.set_shader_parameter("albedo_gain", 1.05)
+			sm.set_shader_parameter("texture_saturation", 0.95)
+			sm.set_shader_parameter("detail_contrast", 1.06)
+			sm.set_shader_parameter("detail_midpoint", 0.50)
+			sm.set_shader_parameter("normal_strength", 0.55)
+			sm.set_shader_parameter("roughness_min", 0.78)
+			sm.set_shader_parameter("roughness_max", 0.94)
+			return sm
+	return StarviewMaterialsScript.make_toon_prop_mat(Color(0.45, 0.32, 0.29), 0.86, 0.0)
 
 
 func _make_foliage_mat(
@@ -113,12 +144,43 @@ func _upgrade_existing_sakura_trees(campus_props: Node3D) -> int:
 	if packed_sakura == null:
 		return 0
 
+	var packed_bush := load(BUSH_GLB) as PackedScene if ResourceLoader.exists(BUSH_GLB) else null
 	var count := 0
 	for child in campus_props.get_children():
 		var old_model := child.get_node_or_null("SakuraTreeModel") as Node3D
 		if old_model == null:
 			continue
 		old_model.visible = false
+
+		# 美化花坛：隐藏纯平绿片 TreeGrass，改为深色泥土/苔藓圆坡 + 四角石材压顶 + 低矮精致小灌木
+		var old_grass := child.get_node_or_null("TreeGrass") as MeshInstance3D
+		if old_grass != null:
+			old_grass.visible = false
+		var planter := child.get_node_or_null("TreePlanter") as MeshInstance3D
+		if planter != null and _mat_planter_coping != null:
+			planter.material_override = _mat_planter_coping
+
+		var soil_mi := MeshInstance3D.new()
+		soil_mi.name = "PlanterSoilMound"
+		var smesh := CylinderMesh.new()
+		smesh.top_radius = 0.58
+		smesh.bottom_radius = 0.68
+		smesh.height = 0.10
+		soil_mi.mesh = smesh
+		soil_mi.position = Vector3(0.0, 0.37, 0.0)
+		soil_mi.material_override = _mat_soil
+		soil_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		child.add_child(soil_mi)
+
+		if packed_bush != null:
+			for b_off in [Vector3(0.42, 0.38, 0.42), Vector3(-0.44, 0.38, -0.38)]:
+				var sb := packed_bush.instantiate() as Node3D
+				sb.name = "PlanterAccentBush"
+				sb.position = b_off
+				sb.scale = Vector3(0.38, 0.34, 0.38)
+				sb.rotation_degrees = Vector3(0.0, float(count) * 47.0, 0.0)
+				_apply_tree_materials(sb, _mat_bark, _mat_bush_foliage, false)
+				child.add_child(sb)
 
 		var new_tree := packed_sakura.instantiate() as Node3D
 		new_tree.name = "StylizedSakuraModel"
@@ -253,6 +315,8 @@ func _upgrade_academy_bus(campus_props: Node3D) -> bool:
 		elif nm_low.contains("headlamp") or nm_low.contains("taillamp"):
 			mi.material_override = m_lamp
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif nm_low.contains("stepstone"):
+			mi.material_override = _mat_planter_coping
 		elif nm_low.contains("stepwood"):
 			mi.material_override = m_wood
 		elif nm_low.contains("stepmetal"):

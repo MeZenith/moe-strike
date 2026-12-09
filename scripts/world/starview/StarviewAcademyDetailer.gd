@@ -376,18 +376,22 @@ func _build_facade_architectural_details(scene_root: Node3D, root: Node3D) -> vo
 	_build_facade_bay_along_x(fac, "NorthCT_Right", -32.0, 1.0, 3.4, 18.2, [], 12.08, false, true, 0.02)
 	_build_facade_bay_along_x(fac, "NorthA_Right", -32.0, 1.0, 23.6, 34.4, [], 12.08, false, true, 2.82)
 	for dpx in [-34.6, -14.6, -8.1, 18.4, 24.0, 34.5]:
-		_build_downspout(fac, Vector3(dpx, 0.02 if dpx > -10.0 and dpx < 15.0 else 0.82, -31.92), 0.0, 1.0, 11.2)
+		var north_dp_y: float = 2.82 if dpx >= 15.5 else (0.02 if (dpx > -10.0 and dpx < 10.0) else 0.82)
+		var north_dp_h: float = 11.2 - north_dp_y
+		_build_downspout(fac, Vector3(dpx, north_dp_y, -31.92), 0.0, 1.0, north_dp_h)
 	for rx in [-28.0, -24.5, -5.0, 12.5, 27.5, 30.8]:
 		_build_ac_outdoor_unit(fac, Vector3(rx, 12.08, -32.65), 0.0, false)
 
 	# 4) A 樱花林荫大道两侧立面
 	_build_facade_bay_along_z(fac, "ALong_West", 23.48, 1.0, -16.8, 8.4, [], 9.58, false, true, 0.42)
 	for dpz in [-16.9, -4.2, 8.5]:
-		_build_downspout(fac, Vector3(23.56, 0.42, dpz), 1.0, 0.0, 8.95)
+		var aw_dp_y: float = 2.56 if dpz < -16.0 else (0.42 if dpz < 6.5 else -0.10)
+		_build_downspout(fac, Vector3(23.56, aw_dp_y, dpz), 1.0, 0.0, 9.37 - aw_dp_y)
 	_build_facade_bay_along_z(fac, "ALong_East_N", 35.0, -1.0, -31.0, -17.8, [], 11.58, false, true, 2.82)
 	_build_facade_bay_along_z(fac, "ALong_East_M", 35.0, -1.0, -16.8, 18.2, [], 11.58, false, true, 0.42)
 	for dpz in [-28.5, -16.5, -4.5, 7.5, 18.4]:
-		_build_downspout(fac, Vector3(34.92, 0.42 if dpz > -17.0 else 2.82, dpz), -1.0, 0.0, 10.6 if dpz > -17.0 else 8.4)
+		var ae_dp_y: float = 2.82 if dpz <= -17.5 else (2.40 if dpz < -15.0 else (0.42 if dpz < 6.5 else (0.15 if dpz < 10.5 else -0.58)))
+		_build_downspout(fac, Vector3(34.92, ae_dp_y, dpz), -1.0, 0.0, 11.2 - ae_dp_y)
 
 	# 5) B 露天篮球场南侧与西侧教学楼
 	_build_facade_bay_along_x(fac, "BSite_SouthWall", -13.0, -1.0, -23.1, -14.6, [], 8.78, false, true, 0.82)

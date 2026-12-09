@@ -126,6 +126,8 @@ func _restyle_building_facades(scene_root: Node3D, holder: Node3D) -> void:
 
 		for mute_name in ["BWindowTrim", "MidGateOrangeTag"]:
 			_set_node_mat(walls.get_node_or_null(mute_name), _std_mats["belt_blue"])
+		for gate_leaf_name in ["MidGateLeafLeft/Body", "MidGateLeafRight/Body"]:
+			_set_node_mat(walls.get_node_or_null(gate_leaf_name), _std_mats["belt_blue"])
 
 		for child in walls.get_children():
 			if child is MeshInstance3D:
@@ -160,19 +162,27 @@ func _restyle_building_facades(scene_root: Node3D, holder: Node3D) -> void:
 	accent_grp.name = "FacadeMaterialAccents"
 	holder.add_child(accent_grp)
 
-	# --- A. 洁净石材矮脚踢脚线 (0.42m) + 二楼浅学院蓝水平建筑腰线 ---
-	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, -12.8, -6.4, 0.02, 3.45)
-	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, -0.6, 8.9, 0.60, 3.45)
+	# --- A. 洁净石材矮脚踢脚线 (贴地深嵌防止漏缝) + 二楼浅学院蓝水平建筑腰线 ---
+	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, -12.8, -6.4, 0.00, 3.45)
+	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, -6.35, 8.9, 0.30, 3.45)
 	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, 9.1, 18.0, 0.60, 3.45)
-	_add_plinth_and_belt_z(accent_grp, 4.48, -1.0, -22.2, -0.6, 0.02, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 4.48, -1.0, -22.2, -0.6, 0.00, 3.55)
 	_add_plinth_and_belt_z(accent_grp, 4.42, -1.0, 14.9, 22.4, 0.60, 3.55)
-	_add_plinth_and_belt_x(accent_grp, -32.0, 1.0, -34.8, 34.4, 0.02, 3.55)
-	_add_plinth_and_belt_z(accent_grp, -8.50, 1.0, -31.8, -24.7, 0.02, 3.45)
-	_add_plinth_and_belt_x(accent_grp, -24.52, 1.0, -13.8, -8.7, 0.02, 3.45)
-	_add_plinth_and_belt_x(accent_grp, -13.00, -1.0, -13.6, -6.55, 0.02, 3.45)
-	_add_plinth_and_belt_z(accent_grp, 23.48, 1.0, -17.2, 8.8, 0.40, 3.55)
-	_add_plinth_and_belt_z(accent_grp, 35.0, -1.0, -17.2, 18.8, 0.40, 3.55)
+	_add_plinth_and_belt_x(accent_grp, -32.0, 1.0, -35.0, -14.0, 0.80, 3.55)
+	_add_plinth_and_belt_x(accent_grp, -32.0, 1.0, -8.5, 9.6, 0.00, 3.55)
+	_add_plinth_and_belt_x(accent_grp, -32.0, 1.0, 15.4, 35.0, 2.80, 3.55)
+	_add_plinth_and_belt_z(accent_grp, -8.50, 1.0, -31.8, -24.7, 0.00, 3.45)
+	_add_plinth_and_belt_x(accent_grp, -24.52, 1.0, -13.8, -8.7, 0.00, 3.45)
+	_add_plinth_and_belt_x(accent_grp, -13.00, -1.0, -23.4, -14.4, 0.80, 3.45)
+	# A 大道 & A 坑 & A 包点：分段精确匹配地面高程（Z=-32..-17.5 高 2.80，Z=-11.5..+6.5 高 0.40，Z=+10.5..+19.5 低至 -0.60）
+	_add_plinth_and_belt_z(accent_grp, 23.48, 1.0, -11.5, 6.5, 0.40, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 23.48, 1.0, 10.5, 19.5, -0.60, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 35.0, -1.0, -32.0, -17.5, 2.80, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 35.0, -1.0, -11.5, 6.5, 0.40, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 35.0, -1.0, 10.5, 19.5, -0.60, 3.55)
 	_add_plinth_and_belt_x(accent_grp, 33.5, -1.0, -15.4, 16.2, 2.40, 5.35)
+	# 全图外墙-地板接缝严密封底散水石台（彻底封死 X=34.80..35.00 等 20cm 露馅漏底缝！）
+	_seal_floor_wall_seams(accent_grp)
 
 	# --- B. 现代学园通高网格大玻璃幕墙 ---
 	_add_curtain_glass_z(accent_grp, 4.48, -1.0, -21.6, -18.2, 3.85, 5.82, 3, 2)
@@ -209,19 +219,67 @@ func _set_node_mat(n: Node, mat: Material) -> void:
 func _add_plinth_and_belt_z(parent: Node3D, wall_x: float, nx: float, z1: float, z2: float, base_y: float, belt_y: float) -> void:
 	var span: float = absf(z2 - z1)
 	var cz: float = (z1 + z2) * 0.5
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.025, base_y + 0.21, cz), Vector3(0.05, 0.42, span), _std_mats["curb_stone"])
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.04, base_y + 0.43, cz), Vector3(0.08, 0.04, span + 0.04), _std_mats["brick_cap"])
-	if belt_y > base_y + 1.0:
+	# 踢脚线深嵌底面 -0.18m（总高 0.58m -> 露出 0.40m），杜绝墙脚露馅缝
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.03, base_y + 0.11, cz), Vector3(0.06, 0.58, span), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.045, base_y + 0.41, cz), Vector3(0.09, 0.04, span + 0.04), _std_mats["brick_cap"])
+	if belt_y > base_y + 0.55:
 		_add_panel_box(parent, Vector3(wall_x + nx * 0.025, belt_y, cz), Vector3(0.05, 0.24, span), _std_mats["belt_blue"])
 
 
 func _add_plinth_and_belt_x(parent: Node3D, wall_z: float, nz: float, x1: float, x2: float, base_y: float, belt_y: float) -> void:
 	var span: float = absf(x2 - x1)
 	var cx: float = (x1 + x2) * 0.5
-	_add_panel_box(parent, Vector3(cx, base_y + 0.21, wall_z + nz * 0.025), Vector3(span, 0.42, 0.05), _std_mats["curb_stone"])
-	_add_panel_box(parent, Vector3(cx, base_y + 0.43, wall_z + nz * 0.04), Vector3(span + 0.04, 0.04, 0.08), _std_mats["brick_cap"])
-	if belt_y > base_y + 1.0:
+	_add_panel_box(parent, Vector3(cx, base_y + 0.11, wall_z + nz * 0.03), Vector3(span, 0.58, 0.06), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(cx, base_y + 0.41, wall_z + nz * 0.045), Vector3(span + 0.04, 0.04, 0.09), _std_mats["brick_cap"])
+	if belt_y > base_y + 0.55:
 		_add_panel_box(parent, Vector3(cx, belt_y, wall_z + nz * 0.025), Vector3(span, 0.24, 0.05), _std_mats["belt_blue"])
+
+
+## 全图外墙-地板接缝严密封底散水石台（根治 X=34.80..35.00 东墙与斜坡下沿 20cm 透底露馅）
+func _seal_floor_wall_seams(parent: Node3D) -> void:
+	# 1. A 线东侧全段 (X=34.72..35.06)：覆盖 A 包点(Y=2.80) / A斜坡(2.8->0.4) / A大道(0.40) / A坑斜坡(0.4->-0.6) / A坑(-0.60)
+	_add_panel_box(parent, Vector3(34.88, 2.52, -24.75), Vector3(0.36, 0.58, 14.70), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(34.88, 0.12, -2.50),  Vector3(0.36, 0.58, 18.20), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(34.88, -0.88, 15.00), Vector3(0.36, 0.58, 9.20),  _std_mats["curb_stone"])
+	# A 大道北斜坡与 A 坑斜坡沿墙石材散水压条（斜贴坡面向下嵌深 0.52m 彻底盖住三角悬空缝）
+	var ramp_a_n := MeshInstance3D.new()
+	var box_a_n := BoxMesh.new()
+	box_a_n.size = Vector3(0.36, 0.56, 6.55)
+	ramp_a_n.mesh = box_a_n
+	ramp_a_n.position = Vector3(34.88, 1.35, -14.50)
+	ramp_a_n.rotation_degrees = Vector3(21.8, 0.0, 0.0)
+	ramp_a_n.material_override = _std_mats["curb_stone"]
+	ramp_a_n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(ramp_a_n)
+
+	var ramp_a_s := MeshInstance3D.new()
+	var box_a_s := BoxMesh.new()
+	box_a_s.size = Vector3(0.36, 0.56, 4.20)
+	ramp_a_s.mesh = box_a_s
+	ramp_a_s.position = Vector3(34.88, -0.35, 8.50)
+	ramp_a_s.rotation_degrees = Vector3(14.04, 0.0, 0.0)
+	ramp_a_s.material_override = _std_mats["curb_stone"]
+	ramp_a_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(ramp_a_s)
+
+	# 2. A 大道西墙南段（A 坑 X=23.48 处斜坡与坑底接缝）
+	_add_panel_box(parent, Vector3(23.58, -0.88, 15.00), Vector3(0.28, 0.58, 9.20), _std_mats["curb_stone"])
+	var ramp_aw_s := MeshInstance3D.new()
+	var box_aw_s := BoxMesh.new()
+	box_aw_s.size = Vector3(0.28, 0.56, 4.20)
+	ramp_aw_s.mesh = box_aw_s
+	ramp_aw_s.position = Vector3(23.58, -0.35, 8.50)
+	ramp_aw_s.rotation_degrees = Vector3(14.04, 0.0, 0.0)
+	ramp_aw_s.material_override = _std_mats["curb_stone"]
+	ramp_aw_s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(ramp_aw_s)
+
+	# 3. 中路西侧墙脚（WestWingMid_East 在 MidLowerSlope 上方悬空段 Z=-6.35..-2.70）
+	_add_panel_box(parent, Vector3(-6.34, 0.36, -4.55), Vector3(0.24, 0.68, 3.80), _std_mats["curb_stone"])
+
+	# 4. 西外墙（X=-35.50..-35.42）贴边石质散水压条
+	_add_panel_box(parent, Vector3(-35.42, 0.52, -20.8), Vector3(0.22, 0.60, 22.8), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(-32.02, 0.72, 2.5),   Vector3(0.18, 0.60, 24.4), _std_mats["curb_stone"])
 
 
 func _add_curtain_glass_z(parent: Node3D, wall_x: float, nx: float, z1: float, z2: float, y1: float, y2: float, cols: int, rows: int) -> void:
