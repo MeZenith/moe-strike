@@ -139,28 +139,39 @@ func _build_fallback_mesh() -> void:
 			_add_body_mesh(0.045, Color(0.82, 0.78, 0.55), true, Vector3(0.0, 0.14, 0.0))
 
 
-## 燃烧弹瓶口二次元火焰 + 灼热火星拖尾（渲染态才建）
+## 燃烧弹瓶口软边火焰粒子 + 灼热火星拖尾（渲染态才建，绝无硬十字纸片）
 func _add_flame_trail() -> void:
-	var flame := MeshInstance3D.new()
-	flame.mesh = FxUtil.get_crossed_flame_mesh()
-	var flame_mat := FxUtil.make_shader_mat(FxUtil.SHADER_FIRE, {
-		"fx_mode": 1,
-		"alpha_fade": 0.96,
-		"seed_offset": 0.37,
-		"scroll_speed": 2.6,
-	})
-	if flame_mat != null:
-		flame.material_override = flame_mat
-	else:
-		flame.material_override = FxUtil.make_material(Color(1.0, 0.58, 0.16), 0.90, Color(1.0, 0.45, 0.08), true)
-	flame.scale = Vector3(0.14, 0.17, 0.14)
-	flame.position = Vector3(0.0, 0.115, 0.0)
-	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_body.add_child(flame)
+	var neck_flame := CPUParticles3D.new()
+	neck_flame.amount = 14
+	neck_flame.lifetime = 0.28
+	neck_flame.local_coords = false
+	neck_flame.position = Vector3(0.0, 0.125, 0.0)
+	neck_flame.direction = Vector3.UP
+	neck_flame.spread = 22.0
+	neck_flame.gravity = Vector3(0.0, 1.5, 0.0)
+	neck_flame.initial_velocity_min = 0.4
+	neck_flame.initial_velocity_max = 1.0
+	neck_flame.scale_amount_min = 0.14
+	neck_flame.scale_amount_max = 0.24
+	var fsc := Curve.new()
+	fsc.add_point(Vector2(0.0, 0.7))
+	fsc.add_point(Vector2(0.4, 1.1))
+	fsc.add_point(Vector2(1.0, 0.2))
+	neck_flame.scale_amount_curve = fsc
+	var fcr := Gradient.new()
+	fcr.colors = PackedColorArray([Color(1.0, 0.96, 0.72, 0.95), Color(1.0, 0.44, 0.06, 0.85), Color(0.65, 0.08, 0.02, 0.0)])
+	fcr.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	neck_flame.color_ramp = fcr
+	var fq := QuadMesh.new()
+	fq.size = Vector2(0.85, 1.05)
+	neck_flame.mesh = fq
+	neck_flame.material_override = FxUtil.get_flame_particle_mat()
+	_body.add_child(neck_flame)
+	neck_flame.emitting = true
 
 	_spark_trail = CPUParticles3D.new()
 	_spark_trail.amount = 20
-	_spark_trail.lifetime = 0.50
+	_spark_trail.lifetime = 0.48
 	_spark_trail.local_coords = false
 	_spark_trail.position = Vector3(0.0, 0.13, 0.0)
 	_spark_trail.direction = Vector3(0.0, 1.0, 0.0)
@@ -168,11 +179,11 @@ func _add_flame_trail() -> void:
 	_spark_trail.gravity = Vector3(0.0, -6.5, 0.0)
 	_spark_trail.initial_velocity_min = 0.8
 	_spark_trail.initial_velocity_max = 2.1
-	_spark_trail.scale_amount_min = 0.45
-	_spark_trail.scale_amount_max = 1.05
+	_spark_trail.scale_amount_min = 0.40
+	_spark_trail.scale_amount_max = 0.95
 	_spark_trail.particle_flag_align_y = true
 	_spark_trail.mesh = FxUtil.get_spark_streak_mesh()
-	var spark_mat := FxUtil.make_material(Color(1.0, 0.72, 0.24), 0.95, Color(1.0, 0.46, 0.08), true)
+	var spark_mat := FxUtil.make_material(Color(1.0, 0.76, 0.26), 0.95, Color(1.0, 0.48, 0.08), true)
 	spark_mat.emission_energy_multiplier = 3.2
 	_spark_trail.material_override = spark_mat
 	add_child(_spark_trail)
@@ -354,7 +365,7 @@ static func create_sizzle(parent: Node3D, pos: Vector3) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
 	FxUtil.spawn_audio_at_parent(parent, pos, FxUtil.wav_hiss(), -8.0, 9.0)
-	# 烟雾灭火瞬间喷出一柱白色水蒸气 + 迅速消散
+	# 烟雾灭火瞬间喷出一柱柔和白色水蒸气 + 迅速消散（使用软边云雾贴图，绝无硬球颗粒）
 	var steam_root := Node3D.new()
 	steam_root.name = "SizzleSteam"
 	parent.add_child(steam_root)
@@ -362,185 +373,195 @@ static func create_sizzle(parent: Node3D, pos: Vector3) -> void:
 
 	var steam := CPUParticles3D.new()
 	steam.one_shot = true
-	steam.explosiveness = 0.72
-	steam.amount = 24
-	steam.lifetime = 0.90
+	steam.explosiveness = 0.68
+	steam.amount = 22
+	steam.lifetime = 0.95
 	steam.local_coords = false
 	steam.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	steam.emission_sphere_radius = 1.35
 	steam.direction = Vector3.UP
-	steam.spread = 20.0
-	steam.gravity = Vector3(0.0, 0.9, 0.0)
-	steam.initial_velocity_min = 2.6
-	steam.initial_velocity_max = 4.8
-	steam.scale_amount_min = 0.35
-	steam.scale_amount_max = 0.75
+	steam.spread = 24.0
+	steam.gravity = Vector3(0.0, 1.1, 0.0)
+	steam.initial_velocity_min = 2.4
+	steam.initial_velocity_max = 4.6
+	steam.angular_velocity_min = -35.0
+	steam.angular_velocity_max = 35.0
+	steam.scale_amount_min = 0.75
+	steam.scale_amount_max = 1.45
 	var sc := Curve.new()
-	sc.add_point(Vector2(0.0, 0.45))
-	sc.add_point(Vector2(0.45, 1.25))
-	sc.add_point(Vector2(1.0, 1.65))
+	sc.add_point(Vector2(0.0, 0.55))
+	sc.add_point(Vector2(0.5, 1.25))
+	sc.add_point(Vector2(1.0, 1.75))
 	steam.scale_amount_curve = sc
 	var cr := Gradient.new()
-	cr.colors = PackedColorArray([Color(0.94, 0.98, 1.0, 0.0), Color(0.94, 0.98, 1.0, 0.58), Color(0.84, 0.94, 1.0, 0.0)])
-	cr.offsets = PackedFloat32Array([0.0, 0.22, 1.0])
+	cr.colors = PackedColorArray([Color(0.95, 0.98, 1.0, 0.0), Color(0.94, 0.98, 1.0, 0.52), Color(0.84, 0.94, 1.0, 0.0)])
+	cr.offsets = PackedFloat32Array([0.0, 0.20, 1.0])
 	steam.color_ramp = cr
-	var puff_mesh := SphereMesh.new()
-	puff_mesh.radius = 0.46
-	puff_mesh.height = 0.92
-	puff_mesh.radial_segments = 10
-	puff_mesh.rings = 5
-	steam.mesh = puff_mesh
-	var steam_mat := FxUtil.make_material(Color(1.0, 1.0, 1.0, 1.0), 1.0, Color(0.45, 0.66, 0.82), true)
-	steam_mat.vertex_color_use_as_albedo = true
-	steam_mat.emission_energy_multiplier = 0.6
-	steam.material_override = steam_mat
+	var sq := QuadMesh.new()
+	sq.size = Vector2(1.3, 1.3)
+	steam.mesh = sq
+	steam.material_override = FxUtil.get_soft_cloud_mat()
 	steam_root.add_child(steam)
 	steam.emitting = true
 
 	var tree := steam_root.get_tree()
 	if tree != null:
-		tree.create_timer(1.2).timeout.connect(steam_root.queue_free)
+		tree.create_timer(1.25).timeout.connect(steam_root.queue_free)
 
 
-# ---------------------------------------------------------------- 内嵌：烟雾团（体积感二次元着色器）
+# ---------------------------------------------------------------- 内嵌：烟雾团（单颗无缝体积球 + 外层软边云团粒子）
 class SmokeCloud extends Node3D:
 	var radius: float = 4.2
 	var duration: float = 15.0
 	var age: float = 0.0
-	var _mats: Array[ShaderMaterial] = []
-	var _fallback_mats: Array[StandardMaterial3D] = []
-	var _puffs: Array[MeshInstance3D] = []
-	var _base_scales: Array[Vector3] = []
-	var _base_wisps: CPUParticles3D = null
-	var _wisp_mat: StandardMaterial3D = null
+	var _core_dome: MeshInstance3D = null
+	var _core_mat: ShaderMaterial = null
+	var _fallback_mat: StandardMaterial3D = null
+	var _outer_mid_clouds: CPUParticles3D = null
+	var _outer_base_clouds: CPUParticles3D = null
+	var _outer_mat: StandardMaterial3D = null
+	var _base_scale: Vector3 = Vector3(1.0, 0.68, 1.0)
 
 	func build() -> void:
 		if DisplayServer.get_name() == "headless":
 			return
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 0x5A0B
+		# 1. 内层核心：仅 1 颗高细分光滑单球（绝无多球拼接折痕），中心 100% 实心遮挡
+		var dome_mesh := SphereMesh.new()
+		var core_r: float = radius * 0.88
+		dome_mesh.radius = core_r
+		dome_mesh.height = core_r * 2.0
+		dome_mesh.radial_segments = 44
+		dome_mesh.rings = 22
 
-		# 1. 中心高耸立体烟穹（严密遮挡中心区，杜绝缝隙漏人）
-		_spawn_smoke_lobe(Vector3(0.0, 1.32, 0.0), radius * 0.58, Vector3(1.04, 0.95, 1.04), rng.randf_range(0.0, 20.0), 22)
-
-		# 2. 中上层 7 团体积烟瓣（覆盖主体半径与 SMOKE_HEIGHT=3.2m）
-		for i in range(7):
-			var ang: float = TAU * float(i) / 7.0 + rng.randf_range(-0.14, 0.14)
-			var dist: float = radius * rng.randf_range(0.36, 0.52)
-			var offset := Vector3(cos(ang) * dist, rng.randf_range(0.95, 1.80), sin(ang) * dist)
-			var sz: float = radius * rng.randf_range(0.41, 0.48)
-			var lobe_scale := Vector3(rng.randf_range(0.96, 1.12), rng.randf_range(0.88, 1.08), rng.randf_range(0.96, 1.12))
-			_spawn_smoke_lobe(offset, sz, lobe_scale, rng.randf_range(0.0, 30.0) + float(i) * 1.9, 18)
-
-		# 3. 贴地外围 6 团烟裙（精准贴齐 radius 边界，形成扎实底部轮廓）
-		for i in range(6):
-			var ang2: float = TAU * float(i) / 6.0 + 0.25 + rng.randf_range(-0.12, 0.12)
-			var dist2: float = radius * rng.randf_range(0.58, 0.68)
-			var off2 := Vector3(cos(ang2) * dist2, rng.randf_range(0.42, 0.72), sin(ang2) * dist2)
-			var sz2: float = radius * rng.randf_range(0.29, 0.34)
-			var skirt_scale := Vector3(1.08, rng.randf_range(0.76, 0.92), 1.08)
-			_spawn_smoke_lobe(off2, sz2, skirt_scale, rng.randf_range(0.0, 30.0) + float(i) * 2.7, 16)
-
-		# 4. 底部一圈轻量外溢贴地烟雾粒子（增加空气流动层次）
-		_base_wisps = CPUParticles3D.new()
-		_base_wisps.amount = 18
-		_base_wisps.lifetime = 1.65
-		_base_wisps.local_coords = true
-		_base_wisps.position = Vector3(0.0, 0.18, 0.0)
-		_base_wisps.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
-		_base_wisps.emission_ring_axis = Vector3.UP
-		_base_wisps.emission_ring_radius = radius * 0.86
-		_base_wisps.emission_ring_inner_radius = radius * 0.68
-		_base_wisps.emission_ring_height = 0.24
-		_base_wisps.direction = Vector3(0.0, 0.25, 0.0)
-		_base_wisps.spread = 85.0
-		_base_wisps.gravity = Vector3(0.0, 0.18, 0.0)
-		_base_wisps.initial_velocity_min = 0.15
-		_base_wisps.initial_velocity_max = 0.45
-		_base_wisps.scale_amount_min = 0.45
-		_base_wisps.scale_amount_max = 0.90
-		var wisp_mesh := SphereMesh.new()
-		wisp_mesh.radius = 0.45
-		wisp_mesh.height = 0.65
-		wisp_mesh.radial_segments = 10
-		wisp_mesh.rings = 5
-		_base_wisps.mesh = wisp_mesh
-		_wisp_mat = FxUtil.make_material(Color(0.80, 0.92, 0.98, 0.24), 0.24, Color(0.38, 0.64, 0.84), true)
-		_base_wisps.material_override = _wisp_mat
-		add_child(_base_wisps)
-		_base_wisps.emitting = true
-
-	func _spawn_smoke_lobe(offset: Vector3, sz: float, lobe_scale: Vector3, seed_val: float, segs: int) -> void:
-		var smat := FxUtil.make_shader_mat(FxUtil.SHADER_SMOKE, {
-			"seed_offset": seed_val,
-			"disp_amp": 0.19,
-			"disp_speed": 0.90,
+		_core_dome = MeshInstance3D.new()
+		_core_dome.mesh = dome_mesh
+		_core_dome.position = Vector3(0.0, 0.72, 0.0)
+		_core_dome.scale = _base_scale
+		_core_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_core_mat = FxUtil.make_shader_mat(FxUtil.SHADER_SMOKE, {
+			"seed_offset": 1.37,
+			"disp_amp": 0.36,
+			"disp_speed": 0.60,
 			"expand_scale": 0.15,
 			"dissolve_amount": 0.0,
 		})
-		var mi: MeshInstance3D = null
-		if smat != null:
-			_mats.append(smat)
-			mi = FxUtil.sphere(self, sz, offset, smat, segs)
+		if _core_mat != null:
+			_core_dome.material_override = _core_mat
 		else:
-			var fmat := FxUtil.make_material(Color(0.82, 0.91, 0.98), 0.85, Color(0.44, 0.64, 0.80), true)
-			_fallback_mats.append(fmat)
-			mi = FxUtil.sphere(self, sz, offset, fmat, segs)
-		mi.scale = lobe_scale
-		_puffs.append(mi)
-		_base_scales.append(lobe_scale)
+			_fallback_mat = FxUtil.make_material(Color(0.68, 0.80, 0.92), 0.96, Color(0.32, 0.50, 0.68), true)
+			_core_dome.material_override = _fallback_mat
+		add_child(_core_dome)
+
+		# 2. 外层蓬松云团粒子（共 34 颗大尺寸软边 Billboard 云朵，完全打散包裹球形边界）
+		_outer_mat = FxUtil.get_soft_cloud_mat()
+		var cloud_quad := QuadMesh.new()
+		cloud_quad.size = Vector2(3.3, 3.3)
+
+		var sc_curve := Curve.new()
+		sc_curve.add_point(Vector2(0.0, 0.55))
+		sc_curve.add_point(Vector2(0.25, 1.15))
+		sc_curve.add_point(Vector2(0.75, 1.25))
+		sc_curve.add_point(Vector2(1.0, 0.75))
+
+		var cloud_ramp := Gradient.new()
+		cloud_ramp.colors = PackedColorArray([
+			Color(0.74, 0.88, 0.98, 0.0),
+			Color(0.66, 0.82, 0.94, 0.78),
+			Color(0.45, 0.62, 0.78, 0.68),
+			Color(0.32, 0.46, 0.64, 0.0),
+		])
+		cloud_ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.72, 1.0])
+
+		_outer_mid_clouds = _make_cloud_ring_emitter(
+			20, 2.2, radius * 0.86, radius * 0.46, 1.9,
+			Vector3(0.0, 1.70, 0.0), cloud_quad, sc_curve, cloud_ramp, 0.90, 1.38
+		)
+		add_child(_outer_mid_clouds)
+		_outer_mid_clouds.emitting = true
+
+		_outer_base_clouds = _make_cloud_ring_emitter(
+			14, 2.0, radius * 0.94, radius * 0.66, 0.55,
+			Vector3(0.0, 0.50, 0.0), cloud_quad, sc_curve, cloud_ramp, 0.85, 1.28
+		)
+		add_child(_outer_base_clouds)
+		_outer_base_clouds.emitting = true
+
+	func _make_cloud_ring_emitter(
+		cnt: int, life: float, outer_r: float, inner_r: float, ring_h: float,
+		pos: Vector3, qmesh: QuadMesh, sc: Curve, ramp: Gradient, smin: float, smax: float
+	) -> CPUParticles3D:
+		var p := CPUParticles3D.new()
+		p.amount = cnt
+		p.lifetime = life
+		p.preprocess = 0.35
+		p.local_coords = true
+		p.position = pos
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+		p.emission_ring_axis = Vector3.UP
+		p.emission_ring_radius = outer_r
+		p.emission_ring_inner_radius = inner_r
+		p.emission_ring_height = ring_h
+		p.direction = Vector3(0.0, 0.35, 0.0)
+		p.spread = 85.0
+		p.gravity = Vector3(0.0, 0.08, 0.0)
+		p.initial_velocity_min = 0.12
+		p.initial_velocity_max = 0.38
+		p.angular_velocity_min = -20.0
+		p.angular_velocity_max = 20.0
+		p.angle_min = -180.0
+		p.angle_max = 180.0
+		p.scale_amount_min = smin
+		p.scale_amount_max = smax
+		p.scale_amount_curve = sc
+		p.color_ramp = ramp
+		p.mesh = qmesh
+		p.material_override = _outer_mat
+		return p
 
 	func _process(delta: float) -> void:
 		age += delta
 		var expand: float = 1.0
 		var dissolve: float = 0.0
 		if age < 0.6:
-			# 0.6s 弹性膨胀展开（带轻度过冲回弹，手感类似 Valorant 爆烟）
 			var t: float = clampf(age / 0.6, 0.0, 1.0)
 			var inv: float = t - 1.0
-			var c3: float = 2.2
-			expand = clampf(1.0 + (c3 + 1.0) * inv * inv * inv + c3 * inv * inv, 0.15, 1.08)
+			var c3: float = 2.0
+			expand = clampf(1.0 + (c3 + 1.0) * inv * inv * inv + c3 * inv * inv, 0.15, 1.06)
 		elif age < duration - 1.5:
 			expand = 1.0
 			dissolve = 0.0
 		else:
 			var d_t: float = clampf(1.0 - (duration - age) / 1.5, 0.0, 1.0)
 			dissolve = d_t
-			expand = lerpf(1.0, 0.86, d_t)
-			if _base_wisps != null and is_instance_valid(_base_wisps):
-				_base_wisps.emitting = false
+			expand = lerpf(1.0, 0.88, d_t)
+			if _outer_mid_clouds != null and is_instance_valid(_outer_mid_clouds):
+				_outer_mid_clouds.emitting = false
+			if _outer_base_clouds != null and is_instance_valid(_outer_base_clouds):
+				_outer_base_clouds.emitting = false
 
-		for smat in _mats:
-			smat.set_shader_parameter("expand_scale", expand)
-			smat.set_shader_parameter("dissolve_amount", dissolve)
-		for fmat in _fallback_mats:
-			fmat.albedo_color.a = (1.0 - dissolve) * 0.72
-		if _wisp_mat != null:
-			_wisp_mat.albedo_color.a = (1.0 - dissolve) * 0.24
+		if _core_mat != null:
+			_core_mat.set_shader_parameter("expand_scale", expand)
+			_core_mat.set_shader_parameter("dissolve_amount", dissolve)
+		elif _fallback_mat != null:
+			_fallback_mat.albedo_color.a = (1.0 - dissolve) * 0.88
 
-		for i in range(_puffs.size()):
-			if not is_instance_valid(_puffs[i]):
-				continue
-			var puff: MeshInstance3D = _puffs[i]
-			puff.rotation.y += delta * (0.10 + 0.025 * float(i % 4))
-			if i < _base_scales.size():
-				var br: float = 1.0 + sin(age * 0.85 + float(i) * 1.9) * 0.025
-				var base_s: Vector3 = _base_scales[i]
-				puff.scale = Vector3(base_s.x * br, base_s.y, base_s.z * br)
+		if _core_dome != null and is_instance_valid(_core_dome):
+			_core_dome.rotation.y += delta * 0.10
+
 		if age >= duration:
 			queue_free()
 
 
-# ---------------------------------------------------------------- 内嵌：火海（流动液面边界 + 交叉二次元火舌）
+# ---------------------------------------------------------------- 内嵌：火海（多层 Billboard 软边火团 + 灼烧裂纹地贴）
 class FireField extends Node3D:
 	var radius: float = 3.4
 	var duration: float = 7.0
 	var age: float = 0.0
-	var _shader_mats: Array[ShaderMaterial] = []
-	var _fallback_mats: Array[StandardMaterial3D] = []
-	var _tongues: Array[MeshInstance3D] = []
+	var _disc_smat: ShaderMaterial = null
+	var _disc_fallback: StandardMaterial3D = null
 	var _disc: MeshInstance3D = null
 	var _light: OmniLight3D = null
+	var _flames: CPUParticles3D = null
 	var _embers: CPUParticles3D = null
 	var _heat_smoke: CPUParticles3D = null
 	var _extinguished: bool = false
@@ -548,139 +569,174 @@ class FireField extends Node3D:
 	func build() -> void:
 		if DisplayServer.get_name() == "headless":
 			return
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 0xF12E
 		var ground_pos: Vector3 = FxUtil.snap_ground_pos(self, global_position)
 		var local_y_offset: float = ground_pos.y - global_position.y
 
-		# 1. 地面圆形流动燃烧液面贴片（精确 1:1 映射 radius=3.4m 边界轮廓）
+		# 1. 地面灼烧焦油液面贴片（精确 1:1 映射 radius=3.4m 范围）
 		_disc = MeshInstance3D.new()
 		var qm := QuadMesh.new()
 		qm.size = Vector2(radius * 2.0, radius * 2.0)
 		_disc.mesh = qm
 		_disc.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
-		_disc.position = Vector3(0.0, local_y_offset + 0.035, 0.0)
+		_disc.position = Vector3(0.0, local_y_offset + 0.032, 0.0)
 		_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var disc_smat := FxUtil.make_shader_mat(FxUtil.SHADER_FIRE, {
+		_disc_smat = FxUtil.make_shader_mat(FxUtil.SHADER_FIRE, {
 			"fx_mode": 0,
 			"alpha_fade": 1.0,
-			"seed_offset": 0.13,
-			"scroll_speed": 1.6,
+			"seed_offset": 0.31,
+			"scroll_speed": 1.45,
 		})
-		if disc_smat != null:
-			_shader_mats.append(disc_smat)
-			_disc.material_override = disc_smat
+		if _disc_smat != null:
+			_disc.material_override = _disc_smat
 		else:
-			var disc_mat := FxUtil.make_material(Color(0.52, 0.09, 0.05), 0.35, Color(0.92, 0.18, 0.05), true)
-			_fallback_mats.append(disc_mat)
-			_disc.material_override = disc_mat
+			_disc_fallback = FxUtil.make_material(Color(0.32, 0.07, 0.04), 0.72, Color(0.85, 0.22, 0.04), true)
+			_disc.material_override = _disc_fallback
 		add_child(_disc)
 
-		# 2. 14 簇交叉双面锐利火舌（均匀分布于核心/内环/外环）
-		var flame_mesh := FxUtil.get_crossed_flame_mesh()
-		for i in range(14):
-			var dist: float = 0.0
-			var ang: float = TAU * rng.randf()
-			if i == 0:
-				dist = 0.15
-			elif i <= 5:
-				ang = TAU * float(i - 1) / 5.0 + rng.randf_range(-0.22, 0.22)
-				dist = radius * rng.randf_range(0.30, 0.48)
-			else:
-				ang = TAU * float(i - 6) / 8.0 + rng.randf_range(-0.18, 0.18)
-				dist = radius * rng.randf_range(0.62, 0.85)
-			var off := Vector3(cos(ang) * dist, local_y_offset + 0.02, sin(ang) * dist)
-			var tongue := MeshInstance3D.new()
-			tongue.mesh = flame_mesh
-			tongue.position = off
-			tongue.rotation.y = rng.randf_range(0.0, TAU)
-			tongue.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# 2. 底层熊熊火海粒子（60 颗软边火团 Billboard + BLEND_MODE_ADD 自然融合，绝无十字纸片缝）
+		_flames = CPUParticles3D.new()
+		_flames.amount = 64
+		_flames.lifetime = 0.78
+		_flames.preprocess = 0.25
+		_flames.local_coords = false
+		_flames.position = Vector3(0.0, local_y_offset + 0.46, 0.0)
+		_flames.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+		_flames.emission_ring_axis = Vector3.UP
+		_flames.emission_ring_radius = radius * 0.92
+		_flames.emission_ring_inner_radius = 0.0
+		_flames.emission_ring_height = 0.08
+		_flames.direction = Vector3.UP
+		_flames.spread = 15.0
+		_flames.gravity = Vector3(0.0, 1.3, 0.0)
+		_flames.initial_velocity_min = 1.4
+		_flames.initial_velocity_max = 2.8
+		_flames.tangential_accel_min = -1.4
+		_flames.tangential_accel_max = 1.4
+		_flames.angle_min = -16.0
+		_flames.angle_max = 16.0
+		_flames.angular_velocity_min = -28.0
+		_flames.angular_velocity_max = 28.0
+		_flames.scale_amount_min = 0.85
+		_flames.scale_amount_max = 1.40
 
-			var t_smat := FxUtil.make_shader_mat(FxUtil.SHADER_FIRE, {
-				"fx_mode": 1,
-				"alpha_fade": 1.0,
-				"seed_offset": rng.randf_range(0.0, 12.0),
-				"scroll_speed": rng.randf_range(1.65, 2.45),
-			})
-			if t_smat != null:
-				_shader_mats.append(t_smat)
-				tongue.material_override = t_smat
-			else:
-				var fmat := FxUtil.make_material(Color(1.0, 0.54, 0.12), 0.35, Color(1.0, 0.36, 0.06), true)
-				_fallback_mats.append(fmat)
-				tongue.material_override = fmat
+		var flame_sc := Curve.new()
+		flame_sc.add_point(Vector2(0.0, 0.45))
+		flame_sc.add_point(Vector2(0.26, 1.15))
+		flame_sc.add_point(Vector2(0.68, 0.82))
+		flame_sc.add_point(Vector2(1.0, 0.20))
+		_flames.scale_amount_curve = flame_sc
 
-			var w_s: float = rng.randf_range(1.25, 1.80)
-			var h_s: float = rng.randf_range(1.10, 1.65) if i <= 5 else rng.randf_range(0.85, 1.30)
-			tongue.set_meta("base_w", w_s)
-			tongue.set_meta("base_h", h_s)
-			tongue.set_meta("phase", rng.randf_range(0.0, TAU))
-			tongue.set_meta("speed", rng.randf_range(4.5, 8.0))
-			tongue.scale = Vector3(w_s, h_s, w_s)
-			add_child(tongue)
-			_tongues.append(tongue)
+		var flame_ramp := Gradient.new()
+		flame_ramp.colors = PackedColorArray([
+			Color(1.0, 0.97, 0.78, 0.95),
+			Color(1.0, 0.44, 0.06, 0.92),
+			Color(0.88, 0.14, 0.04, 0.65),
+			Color(0.45, 0.04, 0.02, 0.0),
+		])
+		flame_ramp.offsets = PackedFloat32Array([0.0, 0.34, 0.74, 1.0])
+		_flames.color_ramp = flame_ramp
 
-		# 3. 随火焰轻微闪烁的暖橙点光源
+		var flame_quad := QuadMesh.new()
+		flame_quad.size = Vector2(1.25, 1.48)
+		_flames.mesh = flame_quad
+		_flames.material_override = FxUtil.get_flame_particle_mat()
+		add_child(_flames)
+		_flames.emitting = true
+
+		# 3. 中层火星余烬（40 颗高亮金黄火花向上飞溅）
+		_embers = CPUParticles3D.new()
+		_embers.amount = 40
+		_embers.lifetime = 1.15
+		_embers.local_coords = false
+		_embers.position = Vector3(0.0, local_y_offset + 0.18, 0.0)
+		_embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+		_embers.emission_ring_axis = Vector3.UP
+		_embers.emission_ring_radius = radius * 0.88
+		_embers.emission_ring_inner_radius = 0.0
+		_embers.emission_ring_height = 0.14
+		_embers.direction = Vector3.UP
+		_embers.spread = 24.0
+		_embers.gravity = Vector3(0.0, 2.0, 0.0)
+		_embers.initial_velocity_min = 1.4
+		_embers.initial_velocity_max = 3.4
+		_embers.scale_amount_min = 0.38
+		_embers.scale_amount_max = 0.90
+		_embers.particle_flag_align_y = true
+		_embers.mesh = FxUtil.get_spark_streak_mesh()
+		var ember_ramp := Gradient.new()
+		ember_ramp.colors = PackedColorArray([
+			Color(1.0, 0.95, 0.65, 1.0),
+			Color(1.0, 0.56, 0.10, 0.90),
+			Color(0.90, 0.22, 0.04, 0.0),
+		])
+		ember_ramp.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+		_embers.color_ramp = ember_ramp
+		var ember_mat := FxUtil.make_material(Color(1.0, 1.0, 1.0), 1.0, Color(1.0, 0.45, 0.08), true)
+		ember_mat.vertex_color_use_as_albedo = true
+		ember_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		ember_mat.emission_energy_multiplier = 2.8
+		_embers.material_override = ember_mat
+		add_child(_embers)
+		_embers.emitting = true
+
+		# 4. 顶层热黑烟（16 颗平滑径向云雾贴图 Billboard，绝无硬边多边形灰圆片）
+		_heat_smoke = CPUParticles3D.new()
+		_heat_smoke.amount = 16
+		_heat_smoke.lifetime = 1.65
+		_heat_smoke.local_coords = false
+		_heat_smoke.position = Vector3(0.0, local_y_offset + 0.95, 0.0)
+		_heat_smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+		_heat_smoke.emission_ring_axis = Vector3.UP
+		_heat_smoke.emission_ring_radius = radius * 0.72
+		_heat_smoke.emission_ring_inner_radius = 0.0
+		_heat_smoke.emission_ring_height = 0.35
+		_heat_smoke.direction = Vector3.UP
+		_heat_smoke.spread = 20.0
+		_heat_smoke.gravity = Vector3(0.0, 0.65, 0.0)
+		_heat_smoke.initial_velocity_min = 0.8
+		_heat_smoke.initial_velocity_max = 1.5
+		_heat_smoke.angular_velocity_min = -22.0
+		_heat_smoke.angular_velocity_max = 22.0
+		_heat_smoke.angle_min = -180.0
+		_heat_smoke.angle_max = 180.0
+		_heat_smoke.scale_amount_min = 0.95
+		_heat_smoke.scale_amount_max = 1.65
+		var hs_sc := Curve.new()
+		hs_sc.add_point(Vector2(0.0, 0.55))
+		hs_sc.add_point(Vector2(0.5, 1.15))
+		hs_sc.add_point(Vector2(1.0, 1.55))
+		_heat_smoke.scale_amount_curve = hs_sc
+		var hs_ramp := Gradient.new()
+		hs_ramp.colors = PackedColorArray([
+			Color(0.12, 0.11, 0.13, 0.0),
+			Color(0.12, 0.11, 0.13, 0.34),
+			Color(0.10, 0.10, 0.12, 0.24),
+			Color(0.08, 0.08, 0.10, 0.0),
+		])
+		hs_ramp.offsets = PackedFloat32Array([0.0, 0.22, 0.68, 1.0])
+		_heat_smoke.color_ramp = hs_ramp
+		var hs_quad := QuadMesh.new()
+		hs_quad.size = Vector2(1.75, 1.75)
+		_heat_smoke.mesh = hs_quad
+		_heat_smoke.material_override = FxUtil.get_soft_cloud_mat()
+		add_child(_heat_smoke)
+		_heat_smoke.emitting = true
+
+		# 5. 随火焰明暗微微闪烁的暖橙点光源
 		_light = OmniLight3D.new()
-		_light.light_color = Color(1.0, 0.50, 0.16)
+		_light.light_color = Color(1.0, 0.48, 0.14)
 		_light.light_energy = 2.6
 		_light.omni_range = radius * 2.5
 		_light.position = Vector3(0.0, local_y_offset + 0.95, 0.0)
 		add_child(_light)
 
-		# 4. 持续上升的亮橙火星余烬
-		_embers = CPUParticles3D.new()
-		_embers.amount = 32
-		_embers.lifetime = 1.15
-		_embers.local_coords = false
-		_embers.position = Vector3(0.0, local_y_offset + 0.15, 0.0)
-		_embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-		_embers.emission_sphere_radius = radius * 0.80
-		_embers.direction = Vector3.UP
-		_embers.spread = 24.0
-		_embers.gravity = Vector3(0.0, 1.9, 0.0)
-		_embers.initial_velocity_min = 1.1
-		_embers.initial_velocity_max = 3.0
-		_embers.scale_amount_min = 0.40
-		_embers.scale_amount_max = 0.95
-		_embers.particle_flag_align_y = true
-		_embers.mesh = FxUtil.get_spark_streak_mesh()
-		var ember_mat := FxUtil.make_material(Color(1.0, 0.68, 0.20), 0.95, Color(1.0, 0.36, 0.05), true)
-		ember_mat.emission_energy_multiplier = 3.0
-		_embers.material_override = ember_mat
-		add_child(_embers)
-		_embers.emitting = true
-
-		# 5. 顶部上升淡黑热烟（远距离隔着矮掩体也能清晰识别火区位置）
-		_heat_smoke = CPUParticles3D.new()
-		_heat_smoke.amount = 12
-		_heat_smoke.lifetime = 1.6
-		_heat_smoke.local_coords = false
-		_heat_smoke.position = Vector3(0.0, local_y_offset + 0.85, 0.0)
-		_heat_smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-		_heat_smoke.emission_sphere_radius = radius * 0.55
-		_heat_smoke.direction = Vector3.UP
-		_heat_smoke.spread = 18.0
-		_heat_smoke.gravity = Vector3(0.0, 0.6, 0.0)
-		_heat_smoke.initial_velocity_min = 0.7
-		_heat_smoke.initial_velocity_max = 1.4
-		_heat_smoke.scale_amount_min = 0.45
-		_heat_smoke.scale_amount_max = 0.95
-		var hs_mesh := SphereMesh.new()
-		hs_mesh.radius = 0.36
-		hs_mesh.height = 0.72
-		hs_mesh.radial_segments = 8
-		hs_mesh.rings = 4
-		_heat_smoke.mesh = hs_mesh
-		_heat_smoke.material_override = FxUtil.make_material(Color(0.14, 0.13, 0.14, 0.24), 0.24, Color.BLACK, true)
-		add_child(_heat_smoke)
-		_heat_smoke.emitting = true
-
 	func extinguish() -> void:
 		if _extinguished:
 			return
 		_extinguished = true
-		duration = minf(duration, age + 0.25)
+		duration = minf(duration, age + 0.30)
+		if _flames != null and is_instance_valid(_flames):
+			_flames.emitting = false
 		if _embers != null and is_instance_valid(_embers):
 			_embers.emitting = false
 		if _heat_smoke != null and is_instance_valid(_heat_smoke):
@@ -691,29 +747,25 @@ class FireField extends Node3D:
 
 	func _process(delta: float) -> void:
 		age += delta
-		if not _extinguished:
-			for tongue in _tongues:
-				if not is_instance_valid(tongue):
-					continue
-				var phase: float = float(tongue.get_meta("phase", 0.0))
-				var speed: float = float(tongue.get_meta("speed", 6.0))
-				var bw: float = float(tongue.get_meta("base_w", 1.0))
-				var bh: float = float(tongue.get_meta("base_h", 1.0))
-				var pulse: float = 0.90 + sin(age * speed + phase) * 0.14
-				tongue.scale = Vector3(bw * (0.94 + sin(age * speed * 0.7 + phase) * 0.08), bh * pulse, bw)
-			if _light != null and is_instance_valid(_light):
-				_light.light_energy = 2.5 + sin(age * 11.0) * 0.50 + sin(age * 23.0) * 0.16
+		if not _extinguished and _light != null and is_instance_valid(_light):
+			_light.light_energy = 2.5 + sin(age * 11.0) * 0.50 + sin(age * 23.0) * 0.16
 		var a: float = 1.0
 		if age < 0.18:
 			a = age / 0.18
 		elif age > duration - 0.6:
 			a = maxf(0.0, (duration - age) / 0.6)
+			if _flames != null and is_instance_valid(_flames):
+				_flames.emitting = false
+			if _embers != null and is_instance_valid(_embers):
+				_embers.emitting = false
+			if _heat_smoke != null and is_instance_valid(_heat_smoke):
+				_heat_smoke.emitting = false
 		if _extinguished and _light != null and is_instance_valid(_light):
 			_light.light_energy = lerpf(_light.light_energy, 0.0, clampf(delta * 10.0, 0.0, 1.0))
-		for smat in _shader_mats:
-			smat.set_shader_parameter("alpha_fade", a)
-		for fmat in _fallback_mats:
-			fmat.albedo_color.a = a * 0.35
+		if _disc_smat != null:
+			_disc_smat.set_shader_parameter("alpha_fade", a)
+		elif _disc_fallback != null:
+			_disc_fallback.albedo_color.a = a * 0.72
 		if age >= duration:
 			queue_free()
 
@@ -1112,8 +1164,11 @@ class FxUtil:
 	const SHADER_FLASH: String = "res://assets/shaders/vfx_grenade_flash.gdshader"
 
 	static var _shader_cache: Dictionary = {}
-	static var _crossed_flame_mesh: ArrayMesh = null
 	static var _spark_streak_mesh: BoxMesh = null
+	static var _flame_puff_tex: ImageTexture = null
+	static var _soft_cloud_tex: ImageTexture = null
+	static var _flame_particle_mat: StandardMaterial3D = null
+	static var _soft_cloud_mat: StandardMaterial3D = null
 
 	static func make_shader_mat(path: String, params: Dictionary = {}) -> ShaderMaterial:
 		var sh: Shader = _shader_cache.get(path) as Shader
@@ -1129,31 +1184,92 @@ class FxUtil:
 			smat.set_shader_parameter(String(k), params[k])
 		return smat
 
-	## 生成交叉双面火焰片网格（0..1m 高，底部在 Y=0，UV.y=1 在底部 / UV.y=0 在顶部）
-	static func get_crossed_flame_mesh() -> ArrayMesh:
-		if _crossed_flame_mesh != null:
-			return _crossed_flame_mesh
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var hw: float = 0.5
-		var planes: Array = [
-			[Vector3(-hw, 0.0, 0.0), Vector3(hw, 0.0, 0.0), Vector3(hw, 1.0, 0.0), Vector3(-hw, 1.0, 0.0)],
-			[Vector3(0.0, 0.0, -hw), Vector3(0.0, 0.0, hw), Vector3(0.0, 1.0, hw), Vector3(0.0, 1.0, -hw)],
-		]
-		for pl in planes:
-			var p0: Vector3 = pl[0]
-			var p1: Vector3 = pl[1]
-			var p2: Vector3 = pl[2]
-			var p3: Vector3 = pl[3]
-			st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
-			st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p1)
-			st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
-			st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p0)
-			st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p2)
-			st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p3)
-		st.generate_normals()
-		_crossed_flame_mesh = st.commit()
-		return _crossed_flame_mesh
+	## 生成高对比软边火团贴图（96×96 RGBA8，四边全向平滑归零，绝无底边直线切痕）
+	static func get_flame_puff_tex() -> ImageTexture:
+		if _flame_puff_tex != null:
+			return _flame_puff_tex
+		var sz: int = 96
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		var half: float = float(sz - 1) * 0.5
+		for y in range(sz):
+			var ny: float = (float(y) - half) / half  # -1 顶 -> +1 底
+			# 底部稍宽、顶部聚拢收尖的火焰包络，并确保贴图四边外缘 100% 归零
+			var width_mod: float = lerpf(0.46, 0.96, clampf((ny + 1.0) * 0.5, 0.0, 1.0))
+			var border_y: float = 1.0 - smoothstep(0.64, 0.95, absf(ny))
+			for x in range(sz):
+				var nx: float = (float(x) - half) / half
+				var sx: float = nx / maxf(0.24, width_mod)
+				var sy: float = ny * 1.12
+				var r: float = sqrt(sx * sx + sy * sy)
+				if r >= 0.96:
+					img.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
+					continue
+				var ang: float = atan2(sy, sx)
+				var plume: float = 0.86 + 0.14 * sin(ang * 3.0 + r * 4.5) + 0.08 * cos(ang * 5.0 - r * 3.0)
+				var core: float = exp(-r * r * 4.4)
+				var edge: float = 1.0 - smoothstep(0.28, 0.90, r / maxf(0.55, plume))
+				var border_x: float = 1.0 - smoothstep(0.72, 0.96, absf(nx))
+				var alpha: float = clampf((core * 0.72 + edge * 0.55) * border_y * border_x, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+		_flame_puff_tex = ImageTexture.create_from_image(img)
+		return _flame_puff_tex
+
+	## 生成边缘完全平滑渐隐的软边蓬松云雾贴图（96×96 RGBA8，杜绝多边形硬边与方框切边）
+	static func get_soft_cloud_tex() -> ImageTexture:
+		if _soft_cloud_tex != null:
+			return _soft_cloud_tex
+		var sz: int = 96
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		var half: float = float(sz - 1) * 0.5
+		for y in range(sz):
+			var ny: float = (float(y) - half) / half
+			for x in range(sz):
+				var nx: float = (float(x) - half) / half
+				var r: float = sqrt(nx * nx + ny * ny)
+				if r >= 0.92:
+					img.set_pixel(x, y, Color(0.0, 0.0, 0.0, 0.0))
+					continue
+				var ang: float = atan2(ny, nx)
+				var billow: float = 1.0 + 0.14 * sin(ang * 4.0 + 0.7) + 0.09 * cos(ang * 3.0 - r * 3.2)
+				var rr: float = r / billow
+				var radial: float = exp(-rr * rr * 3.8) * (1.0 - smoothstep(0.36, 0.88, rr))
+				var hard_cut: float = 1.0 - smoothstep(0.72, 0.92, r)
+				var alpha: float = clampf(radial * hard_cut, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, alpha))
+		_soft_cloud_tex = ImageTexture.create_from_image(img)
+		return _soft_cloud_tex
+
+	## 共享火海加法发光 Billboard 粒子材质（开启 billboard_keep_scale 确保缩放曲线生效）
+	static func get_flame_particle_mat() -> StandardMaterial3D:
+		if _flame_particle_mat == null:
+			_flame_particle_mat = StandardMaterial3D.new()
+			_flame_particle_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_flame_particle_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_flame_particle_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			_flame_particle_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			_flame_particle_mat.billboard_keep_scale = true
+			_flame_particle_mat.vertex_color_use_as_albedo = true
+			_flame_particle_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_flame_particle_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			_flame_particle_mat.disable_receive_shadows = true
+			_flame_particle_mat.albedo_texture = get_flame_puff_tex()
+		return _flame_particle_mat
+
+	## 共享软边云雾/热烟/水蒸气 Billboard 粒子材质
+	static func get_soft_cloud_mat() -> StandardMaterial3D:
+		if _soft_cloud_mat == null:
+			_soft_cloud_mat = StandardMaterial3D.new()
+			_soft_cloud_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			_soft_cloud_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_soft_cloud_mat.blend_mode = BaseMaterial3D.BLEND_MODE_MIX
+			_soft_cloud_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+			_soft_cloud_mat.billboard_keep_scale = true
+			_soft_cloud_mat.vertex_color_use_as_albedo = true
+			_soft_cloud_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			_soft_cloud_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			_soft_cloud_mat.disable_receive_shadows = true
+			_soft_cloud_mat.albedo_texture = get_soft_cloud_tex()
+		return _soft_cloud_mat
 
 	## 细长火星拖尾网格（配合 particle_flag_align_y 沿速度方向拉丝）
 	static func get_spark_streak_mesh() -> BoxMesh:

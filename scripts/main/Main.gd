@@ -59,11 +59,12 @@ const FP_ASSET_DIRS: Array[String] = [
 	"res://assets/weapons/original/grenades",
 ]
 
-## M2-3.6：目录扫描之外的散装第一人称模型（手枪 / 匕首本体）
+## M2-3.6：目录扫描之外的散装第一人称模型（手枪 / 匕首 / C4 本体）
 const FP_SINGLE_MODELS: Array[String] = [
 	"res://assets/weapons/original/usps.glb",
 	"res://assets/weapons/original/deagle.glb",
 	"res://assets/weapons/original/knife_sakura.glb",
+	"res://assets/weapons/original/c4.glb",
 ]
 
 
@@ -305,6 +306,77 @@ func _prewarm_gpu_upload() -> void:
 				node_inst.queue_free()
 		batch.clear()
 		await _await_frame()
+
+	# 同步预热 4 个投掷物专属 Shader（含各 fx_mode 变体）与粒子软边发光/混合材质，根治首次丢雷卡顿
+	var vfx_nodes: Array[Node3D] = []
+	var tiny_sphere := SphereMesh.new()
+	tiny_sphere.radius = 0.02
+	tiny_sphere.height = 0.04
+	var tiny_quad := QuadMesh.new()
+	tiny_quad.size = Vector2(0.04, 0.04)
+
+	var shader_variants: Array = [
+		["res://assets/shaders/vfx_grenade_smoke.gdshader", tiny_sphere, {}],
+		["res://assets/shaders/vfx_grenade_fire.gdshader", tiny_quad, {"fx_mode": 0}],
+		["res://assets/shaders/vfx_grenade_blast.gdshader", tiny_sphere, {"fx_mode": 0}],
+		["res://assets/shaders/vfx_grenade_blast.gdshader", tiny_quad, {"fx_mode": 1}],
+		["res://assets/shaders/vfx_grenade_blast.gdshader", tiny_sphere, {"fx_mode": 2}],
+		["res://assets/shaders/vfx_grenade_blast.gdshader", tiny_quad, {"fx_mode": 3}],
+		["res://assets/shaders/vfx_grenade_flash.gdshader", tiny_quad, {"fx_mode": 0}],
+		["res://assets/shaders/vfx_grenade_flash.gdshader", tiny_quad, {"fx_mode": 1}],
+	]
+	for spec in shader_variants:
+		var sh_path: String = String(spec[0])
+		if not ResourceLoader.exists(sh_path):
+			continue
+		var sh: Shader = ResourceLoader.load(sh_path) as Shader
+		if sh == null:
+			continue
+		var smat := ShaderMaterial.new()
+		smat.shader = sh
+		var params: Dictionary = spec[2]
+		for pk in params.keys():
+			smat.set_shader_parameter(String(pk), params[pk])
+		var mi := MeshInstance3D.new()
+		mi.mesh = spec[1]
+		mi.material_override = smat
+		mi.position = Vector3(0.0, -500.0, 0.0)
+		_prewarm_stage.add_child(mi)
+		vfx_nodes.append(mi)
+
+	# 同步预热火海加法粒子、软边云雾粒子与拉丝火星粒子材质（触发 Vulkan 管线编译）
+	var spark_prewarm_mat := GrenadeProjectile.FxUtil.make_material(Color(1.0, 1.0, 1.0), 1.0, Color(1.0, 0.48, 0.10), true)
+	spark_prewarm_mat.vertex_color_use_as_albedo = true
+	spark_prewarm_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	var p_specs: Array = [
+		[tiny_quad, GrenadeProjectile.FxUtil.get_flame_particle_mat(), false],
+		[tiny_quad, GrenadeProjectile.FxUtil.get_soft_cloud_mat(), false],
+		[GrenadeProjectile.FxUtil.get_spark_streak_mesh(), spark_prewarm_mat, true],
+	]
+	for p_spec in p_specs:
+		var p_mat: Material = p_spec[1] as Material
+		if p_mat == null:
+			continue
+		var cp := CPUParticles3D.new()
+		cp.amount = 2
+		cp.lifetime = 0.2
+		cp.particle_flag_align_y = bool(p_spec[2])
+		cp.mesh = p_spec[0] as Mesh
+		cp.material_override = p_mat
+		cp.position = Vector3(0.0, -500.0, 0.0)
+		_prewarm_stage.add_child(cp)
+		cp.emitting = true
+		vfx_nodes.append(cp)
+
+	if not vfx_nodes.is_empty():
+		await _await_frame()
+		await _await_frame()
+		for vn in vfx_nodes:
+			if is_instance_valid(vn):
+				vn.queue_free()
+		vfx_nodes.clear()
+		await _await_frame()
+
 	if _prewarm_stage != null and is_instance_valid(_prewarm_stage) and _prewarm_stage.get_child_count() == 0:
 		_prewarm_stage.queue_free()
 		_prewarm_stage = null
