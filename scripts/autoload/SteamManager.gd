@@ -18,6 +18,11 @@ signal steam_status_changed(ready: bool)
 signal lobby_list_updated(rooms: Array)
 ## 进入某个 Steam 大厅（is_host 为 true 表示自己是房主，meta 内含 "_local" 本地期望配置）
 signal lobby_joined(lobby_id: int, is_host: bool, meta: Dictionary)
+
+## 小队候场状态刷新：成员列表变化 / 进出小队 / 房主改配置时发出。
+## members 每项含 steam_id: int、name: String、is_host: bool。
+## 注意：party_updated 只是「大厅界面刷新」，绝不代表进局；进局只认 lobby_joined。
+signal party_updated(members: Array, is_host: bool)
 ## 匹配过程的人类可读状态（UI 直接显示）
 signal matchmaking_status(msg: String)
 
@@ -36,9 +41,17 @@ const KEY_HUMANS: String = "humans"
 const KEY_MAX_HUMANS: String = "max_humans"
 const KEY_HOST_ID: String = "host_steam_id"
 const KEY_STATE: String = "state"
+## 房主是否已经开打：Steam 侧存字符串 '1'（已进局，可公开空降）/ '0'（大厅候场）。
+## 注意 read_lobby_meta() 返回的字典里这个字段统一转成 bool，别混用字符串比较。
+const KEY_MATCH_STARTED: String = "match_started"
 
+## 大厅组队候场：好友可进队，但任何人都不许空降进 3D 地图
+const STATE_PARTY: String = "party"
 const STATE_OPEN: String = "open"
 const STATE_FULL: String = "full"
+
+const MATCH_FLAG_YES: String = "1"
+const MATCH_FLAG_NO: String = "0"
 
 const DEFAULT_MAP: String = "starview"
 const DEFAULT_MAX_HUMANS: int = 10
@@ -62,6 +75,9 @@ var app_id: int = DEFAULT_APP_ID
 var current_lobby_id: int = 0
 var current_lobby_is_host: bool = false
 var current_lobby_meta: Dictionary = {}
+## 当前所在 Lobby 是否已经开打：false = 大厅组队候场（party），true = 已进局（open/full）。
+## 只有 true 时 lobby_joined 才会发出，也只有 true 的房间会出现在公开房间列表里。
+var current_lobby_in_match: bool = false
 
 var _steam: Object = null
 
@@ -202,6 +218,7 @@ func _connect_steam_signals() -> void:
 	_connect_one("lobby_match_list", Callable(self, "_on_lobby_match_list"))
 	_connect_one("join_requested", Callable(self, "_on_join_requested"))
 	_connect_one("lobby_data_update", Callable(self, "_on_lobby_data_update"))
+	_connect_one("lobby_chat_update", Callable(self, "_on_lobby_chat_update"))
 
 
 func _connect_one(signal_name: String, cb: Callable) -> void:
@@ -270,6 +287,9 @@ func read_lobby_meta(lobby_id: int) -> Dictionary:
 		max_humans = DEFAULT_MAX_HUMANS
 	var humans := _to_int(data.get(KEY_HUMANS, 0), 0)
 	var mode := String(data.get(KEY_MODE, ""))
+	var state := String(data.get(KEY_STATE, STATE_OPEN))
+	# 旧版本（M2-6A 首版）房间不写 match_started，那些房当时都是已开局房，按「已开打」兼容
+	var match_started := _to_int(data.get(KEY_MATCH_STARTED, 1), 1) == 1
 
 	return {
 		"id": lobby_id,
@@ -282,7 +302,10 @@ func read_lobby_meta(lobby_id: int) -> Dictionary:
 		KEY_HUMANS: humans,
 		KEY_MAX_HUMANS: max_humans,
 		KEY_HOST_ID: _to_int(data.get(KEY_HOST_ID, 0), 0),
-		KEY_STATE: String(data.get(KEY_STATE, STATE_OPEN)),
+		KEY_STATE: state,
+		KEY_MATCH_STARTED: match_started,
+		"in_match": match_started,
+		"is_party": state == STATE_PARTY or not match_started,
 		"is_self": lobby_id == current_lobby_id and current_lobby_id != 0,
 	}
 
@@ -302,10 +325,14 @@ static func mode_to_label(mode: String) -> String:
 			return text if not text.is_empty() else "未知模式"
 
 
-## 房间是否可加入：state != full 且 humans < max_humans
+## 房间是否可加入：必须「已开局（match_started）」+「state == open」+「humans < max_humans」。
+## 只排除了还在大厅组队的 party 房 —— 别人还在候场，空降进去没有对局可打。
 static func is_room_open(room: Dictionary) -> bool:
 	var state := String(room.get(KEY_STATE, STATE_OPEN)).to_lower()
-	if state == STATE_FULL:
+	if state != STATE_OPEN:
+		# full / party / 其他未知状态一律不可加入
+		return false
+	if not bool(room.get(KEY_MATCH_STARTED, true)):
 		return false
 	var max_humans := _to_int(room.get(KEY_MAX_HUMANS, DEFAULT_MAX_HUMANS), DEFAULT_MAX_HUMANS)
 	if max_humans <= 0:
@@ -366,7 +393,10 @@ static func _to_int(value: Variant, fallback: int) -> int:
 
 ## 创建公开 Steam Lobby 并写满元数据；opts 为本地期望配置（阵营/人数等），
 ## 会在 lobby_joined 里通过 meta["_local"] 回传，NetworkManager 据此建房。
-func create_public_lobby(mode: String, room_name: String = "", max_humans: int = DEFAULT_MAX_HUMANS, opts: Dictionary = {}) -> void:
+## in_match = false 时创建的是「大厅组队候场小队」：state=party、match_started=0，
+## 建好后只拉起好友邀请浮窗 + 发 party_updated，绝不发 lobby_joined（不进 3D 地图）。
+func create_public_lobby(mode: String, room_name: String = "", max_humans: int = DEFAULT_MAX_HUMANS,
+		opts: Dictionary = {}, in_match: bool = true) -> void:
 	if not steam_ready or _steam == null:
 		matchmaking_status.emit("未检测到 Steam，无法创建公开房间")
 		return
@@ -382,6 +412,7 @@ func create_public_lobby(mode: String, room_name: String = "", max_humans: int =
 		KEY_MODE: mode,
 		KEY_ROOM_NAME: room_name,
 		KEY_MAX_HUMANS: max_humans,
+		"in_match": in_match,
 	}
 
 	_creating_lobby = true
@@ -393,9 +424,10 @@ func create_public_lobby(mode: String, room_name: String = "", max_humans: int =
 		_steam.call("leaveLobby", current_lobby_id)
 		current_lobby_id = 0
 		current_lobby_is_host = false
+		current_lobby_in_match = false
 		_announced_lobby_id = 0
 
-	matchmaking_status.emit("正在创建公开房间…")
+	matchmaking_status.emit("正在创建公开房间…" if in_match else "正在创建小队房，随后拉起好友邀请…")
 	_steam.call("createLobby", LOBBY_TYPE_PUBLIC, max_humans)
 
 
@@ -410,6 +442,7 @@ func _arm_create_guard(token: int) -> void:
 			return
 		_creating_lobby = false
 		_create_pending.clear()
+		_pending_invite = false
 		matchmaking_status.emit("创建公开房间超时，请重试或改用 ENet 直连")
 	)
 
@@ -418,7 +451,7 @@ func _on_lobby_created(connect_result: int, lobby_id: int) -> void:
 	if not _creating_lobby:
 		# 非本模块发起的建厅回调：仅当它就是我们当前大厅时补一次元数据
 		if lobby_id == current_lobby_id and current_lobby_is_host:
-			_write_lobby_meta(lobby_id, _last_mode, "", DEFAULT_MAX_HUMANS, 1)
+			_write_lobby_meta(lobby_id, _last_mode, "", DEFAULT_MAX_HUMANS, 1, current_lobby_in_match)
 		return
 
 	_creating_lobby = false
@@ -431,22 +464,30 @@ func _on_lobby_created(connect_result: int, lobby_id: int) -> void:
 	var mode := String(_create_pending.get(KEY_MODE, _last_mode))
 	var room_name := String(_create_pending.get(KEY_ROOM_NAME, ""))
 	var max_humans := int(_create_pending.get(KEY_MAX_HUMANS, DEFAULT_MAX_HUMANS))
+	var in_match := bool(_create_pending.get("in_match", true))
 	_create_pending.clear()
 
 	current_lobby_id = lobby_id
 	current_lobby_is_host = true
+	current_lobby_in_match = in_match
 	_announced_lobby_id = lobby_id
 
 	_steam.call("setLobbyJoinable", lobby_id, true)
 	_steam.call("setLobbyMemberLimit", lobby_id, max_humans)
-	_write_lobby_meta(lobby_id, mode, room_name, max_humans, 1)
+	_write_lobby_meta(lobby_id, mode, room_name, max_humans, 1, in_match)
 
 	current_lobby_meta = read_lobby_meta(lobby_id)
-	_announce_lobby(lobby_id, true)
 
+	if in_match:
+		_announce_lobby(lobby_id, true)
+		return
+
+	# ---- 大厅组队候场：只发 party_updated + 拉起邀请浮窗，绝不发 lobby_joined ----
+	matchmaking_status.emit("小队已创建，已拉起好友邀请浮窗（好友进队后在大厅候场）")
+	_emit_party_updated()
 	if _pending_invite:
 		_pending_invite = false
-		invite_steam_friends()
+		_steam.call("activateGameOverlayInviteDialog", lobby_id)
 
 
 ## 加入指定公开 Lobby；真正的建连由 lobby_joined -> NetworkManager 完成
@@ -464,8 +505,11 @@ func join_public_lobby(lobby_id: int, opts: Dictionary = {}) -> void:
 	_create_pending.clear()
 
 	if current_lobby_id == lobby_id:
-		# 已经在这间房里：直接复用，不重复 joinLobby
-		_announce_lobby(lobby_id, current_lobby_is_host)
+		# 已经在这间房里：直接复用，不重复 joinLobby（候场小队只刷面板，不进局）
+		if current_lobby_in_match:
+			_announce_lobby(lobby_id, current_lobby_is_host)
+		else:
+			_emit_party_updated()
 		return
 
 	matchmaking_status.emit("正在加入公开房间 %s…" % str(lobby_id))
@@ -488,7 +532,73 @@ func _on_lobby_joined(lobby: int, _permissions: int, _locked: bool, response: in
 	var owner_id := int(_steam.call("getLobbyOwner", lobby))
 	current_lobby_is_host = steam_id != 0 and owner_id == steam_id
 
-	_announce_lobby(lobby, current_lobby_is_host)
+	var meta := read_lobby_meta(lobby)
+	var data_ready := not String(meta.get(KEY_GAME, "")).is_empty()
+
+	# 已经是正式对局（数据已同步且 match_started=1）：正常进局
+	if data_ready and bool(meta.get(KEY_MATCH_STARTED, false)):
+		_announce_lobby(lobby, current_lobby_is_host)
+		return
+
+	# 其余情况一律先留在大厅：
+	#   a) 数据还没同步（刚 joinLobby，getAllLobbyData 为空）—— 不能猜，必须等数据；
+	#   b) 明确是「组队候场」小队 —— 好友进队只等房主开局，绝不进 3D 地图。
+	current_lobby_in_match = false
+	current_lobby_meta = meta
+	_steam.call("requestLobbyData", lobby)
+	matchmaking_status.emit("已进入好友小队，等待房主开始对局…" if data_ready else "正在同步房间信息…")
+	_emit_party_updated()
+	_arm_lobby_follow_check(lobby)
+
+
+## 兜底：个别情况下 lobby_data_update 不会对已缓存的房数据再发一次，
+## 这里 1.5s 后补查一次；已开局就跟随进局，仍是候场就保持不动。
+func _arm_lobby_follow_check(lobby: int) -> void:
+	if not is_inside_tree():
+		return
+	var timer := get_tree().create_timer(1.5)
+	timer.timeout.connect(func() -> void:
+		if current_lobby_id != lobby or current_lobby_is_host or current_lobby_in_match:
+			return
+		if _steam == null or not steam_ready:
+			return
+		var meta := read_lobby_meta(lobby)
+		if bool(meta.get(KEY_MATCH_STARTED, false)):
+			matchmaking_status.emit("房主已开始对局，正在跟进…")
+			_announce_lobby(lobby, false)
+		else:
+			current_lobby_meta = meta
+			_emit_party_updated()
+	)
+
+
+## 刷新小队面板（成员列表 + 是否房主）。任何「人数/状态变化」都走这里，
+## 它只影响大厅界面，不发 lobby_joined。
+func _emit_party_updated() -> void:
+	party_updated.emit(get_party_members(), current_lobby_is_host)
+
+
+## 读取当前 Lobby 的成员列表（含 SteamID / 昵称 / 是否房主）
+func get_party_members() -> Array:
+	var out: Array = []
+	if not steam_ready or _steam == null or current_lobby_id == 0:
+		return out
+	if not bool(_steam.call("isLobby", current_lobby_id)):
+		return out
+
+	var owner_id := int(_steam.call("getLobbyOwner", current_lobby_id))
+	var count := int(_steam.call("getNumLobbyMembers", current_lobby_id))
+	for i in range(maxi(count, 0)):
+		var member_id := int(_steam.call("getLobbyMemberByIndex", current_lobby_id, i))
+		var member_name := String(_steam.call("getFriendPersonaName", member_id))
+		if member_name.strip_edges().is_empty():
+			member_name = "玩家%s" % str(member_id).substr(0, 5)
+		out.append({
+			"steam_id": member_id,
+			"name": member_name,
+			"is_host": member_id == owner_id,
+		})
+	return out
 
 
 func _announce_lobby(lobby_id: int, is_host: bool) -> void:
@@ -498,6 +608,7 @@ func _announce_lobby(lobby_id: int, is_host: bool) -> void:
 	current_lobby_meta["mode_label"] = mode_to_label(String(current_lobby_meta[KEY_MODE]))
 
 	_announced_lobby_id = lobby_id
+	current_lobby_in_match = true
 	matchmaking_status.emit("已进入公开房间" if is_host else "已加入公开房间")
 	lobby_joined.emit(lobby_id, is_host, current_lobby_meta)
 
@@ -518,14 +629,24 @@ func update_lobby_humans(humans: int = -1) -> void:
 	if max_humans <= 0:
 		max_humans = DEFAULT_MAX_HUMANS
 
+	# 大厅候场（party）期间人数变化不能把房间状态改成 open —— 否则公开列表会把
+	# 「还没开打的小队」当成可空降对局。只有已开局（in_match）才按人数切 open/full。
+	var state_text := STATE_PARTY
+	if current_lobby_in_match:
+		state_text = STATE_OPEN if count < max_humans else STATE_FULL
+
 	_steam.call("setLobbyData", current_lobby_id, KEY_HUMANS, str(count))
-	_steam.call("setLobbyData", current_lobby_id, KEY_STATE, STATE_OPEN if count < max_humans else STATE_FULL)
+	_steam.call("setLobbyData", current_lobby_id, KEY_STATE, state_text)
+	_steam.call("setLobbyData", current_lobby_id, KEY_MATCH_STARTED,
+			MATCH_FLAG_YES if current_lobby_in_match else MATCH_FLAG_NO)
 
 	current_lobby_meta[KEY_HUMANS] = count
-	current_lobby_meta[KEY_STATE] = STATE_OPEN if count < max_humans else STATE_FULL
+	current_lobby_meta[KEY_STATE] = state_text
+	current_lobby_meta[KEY_MATCH_STARTED] = current_lobby_in_match
 
 
-func _write_lobby_meta(lobby_id: int, mode: String, room_name: String, max_humans: int, humans: int) -> void:
+func _write_lobby_meta(lobby_id: int, mode: String, room_name: String, max_humans: int, humans: int,
+		in_match: bool = true) -> void:
 	if _steam == null:
 		return
 	var name_text := room_name.strip_edges()
@@ -534,6 +655,12 @@ func _write_lobby_meta(lobby_id: int, mode: String, room_name: String, max_human
 	max_humans = clampi(max_humans, 2, 20)
 	humans = maxi(humans, 0)
 
+	# 大厅组队候场（party）时 state 固定 party、match_started=0：
+	# 这样即便被公开列表搜到，is_room_open() 也会判定「不可空降」，好友只进小队不进地图。
+	var state_text := STATE_PARTY
+	if in_match:
+		state_text = STATE_OPEN if humans < max_humans else STATE_FULL
+
 	_steam.call("setLobbyData", lobby_id, KEY_GAME, GAME_TAG)
 	_steam.call("setLobbyData", lobby_id, KEY_MODE, mode)
 	_steam.call("setLobbyData", lobby_id, KEY_MAP, DEFAULT_MAP)
@@ -541,13 +668,38 @@ func _write_lobby_meta(lobby_id: int, mode: String, room_name: String, max_human
 	_steam.call("setLobbyData", lobby_id, KEY_HUMANS, str(humans))
 	_steam.call("setLobbyData", lobby_id, KEY_MAX_HUMANS, str(max_humans))
 	_steam.call("setLobbyData", lobby_id, KEY_HOST_ID, str(steam_id))
-	_steam.call("setLobbyData", lobby_id, KEY_STATE, STATE_OPEN if humans < max_humans else STATE_FULL)
+	_steam.call("setLobbyData", lobby_id, KEY_STATE, state_text)
+	_steam.call("setLobbyData", lobby_id, KEY_MATCH_STARTED, MATCH_FLAG_YES if in_match else MATCH_FLAG_NO)
 
 
-func _on_lobby_data_update(_success: int, lobby_id: int, _member_id: int) -> void:
+func _on_lobby_data_update(_success: int, lobby_id: int, member_id: int) -> void:
 	if lobby_id == 0 or lobby_id != current_lobby_id:
 		return
 	current_lobby_meta = read_lobby_meta(lobby_id)
+
+	# 非房主还在大厅候场：房主一点「开始匹配」就把 match_started 置 1，
+	# 小队成员在这里自动跟进进局（否则会一直卡在大厅等）。
+	if not current_lobby_is_host and not current_lobby_in_match:
+		if bool(current_lobby_meta.get(KEY_MATCH_STARTED, false)):
+			matchmaking_status.emit("已同步房主开局状态，正在进入对局…")
+			_announce_lobby(lobby_id, false)
+			return
+
+	# 小队成员进出 / 房主改配置：刷新小队面板（不发 lobby_joined）
+	_emit_party_updated()
+	# 只对「别人」的变化回写人数，避免自己写元数据 -> 回调 -> 再写的自激循环
+	if current_lobby_is_host and member_id != 0 and member_id != steam_id:
+		update_lobby_humans()
+
+
+## 小队成员进出（Steam.lobby_chat_update）：刷新候场面板 + 房主同步真人人数
+func _on_lobby_chat_update(lobby_id: int, _changed_id: int, _making_change_id: int, _chat_state: int) -> void:
+	if lobby_id == 0 or lobby_id != current_lobby_id:
+		return
+	current_lobby_meta = read_lobby_meta(lobby_id)
+	_emit_party_updated()
+	if current_lobby_is_host:
+		update_lobby_humans()
 
 
 ## ==============================================================================
@@ -555,6 +707,7 @@ func _on_lobby_data_update(_success: int, lobby_id: int, _member_id: int) -> voi
 ## ==============================================================================
 
 ## 快速匹配：
+## 0. 若本机是「大厅小队房主」（party、还没开打）：直接把小队升级成正式对局，队友自动跟进
 ## 1. 广播搜寻状态 -> 拉同模式公开房
 ## 2. 选「真人最多且未满」的房直接空降
 ## 3. 列表为空 / 全满 / 超时 -> 自建公开房，0 秒进局开打（5v5 + BOT），新房留在公开池里
@@ -569,6 +722,19 @@ func quick_match(mode: String, opts: Dictionary = {}) -> void:
 		matchmaking_status.emit("未检测到 Steam（当前使用 ENet 模式）")
 		return
 
+	# 已经在好友小队里当房主：把这间小队房原地升级成正式对局（公开可空降），
+	# 队友通过 lobby_data_update 收到 match_started=1 后自动进局。
+	if current_lobby_id != 0 and current_lobby_is_host and not current_lobby_in_match:
+		promote_party_lobby_to_match(mode)
+		return
+
+	# 已在别人（或自己）的正式对局里：不再重复搜房，避免自己把自己拉进新房
+	if current_lobby_id != 0 and current_lobby_in_match:
+		matchmaking_status.emit("已在公开对局中")
+		if current_lobby_is_host:
+			update_lobby_humans()
+		return
+
 	_quick_match_active = true
 	_quick_match_generation += 1
 	var generation := _quick_match_generation
@@ -576,6 +742,37 @@ func quick_match(mode: String, opts: Dictionary = {}) -> void:
 	matchmaking_status.emit("正在搜寻 %s 公开对局…" % mode_to_label(mode))
 	_arm_quick_match_timeout(generation)
 	request_public_lobbies(mode)
+
+
+## 把「小队候场房」原地升级为正式公开对局（房主调用）。
+## 先广播 lobby_joined（房主此时才真正建房/开打），再写 match_started=1 让队友跟进，
+## 顺序不能反：队友一看到 1 就会去连房主，房主的 peer 必须先活着。
+func promote_party_lobby_to_match(mode: String = "") -> void:
+	if not steam_ready or _steam == null:
+		return
+	if current_lobby_id == 0 or not current_lobby_is_host:
+		matchmaking_status.emit("不在自己的小队房中，无法升级对局")
+		return
+
+	mode = mode if not mode.is_empty() else _last_mode
+	_last_mode = mode
+	_local_opts[KEY_MODE] = mode
+	current_lobby_meta[KEY_MODE] = mode
+	current_lobby_meta["mode_label"] = mode_to_label(mode)
+
+	var humans := int(_steam.call("getNumLobbyMembers", current_lobby_id))
+	humans = maxi(humans, 1)
+	_steam.call("setLobbyMemberLimit", current_lobby_id, DEFAULT_MAX_HUMANS)
+
+	current_lobby_in_match = true
+	_announce_lobby(current_lobby_id, true)
+
+	# 广播之后再落库：队友据此从大厅候场自动跟进进局
+	_write_lobby_meta(current_lobby_id, mode, String(current_lobby_meta.get(KEY_ROOM_NAME, "")),
+			DEFAULT_MAX_HUMANS, humans, true)
+	current_lobby_meta = read_lobby_meta(current_lobby_id)
+	current_lobby_meta["_local"] = _local_opts.duplicate(true)
+	matchmaking_status.emit("小队已升级为公开对局，正在开打…")
 
 
 func _continue_quick_match(rooms: Array) -> void:
@@ -621,7 +818,8 @@ func cancel_quick_match() -> void:
 ## Steam 好友邀请 / 好友空降
 ## ==============================================================================
 
-## 拉起 Steam 好友邀请浮窗；若当前不在 Lobby 中，先建一间公开房再拉起邀请
+## 拉起 Steam 好友邀请浮窗；若当前不在 Lobby 中，先建一间「大厅组队候场」小队房再拉起邀请。
+## 关键：这里只组队不进局 —— 建好房后只发 party_updated + 邀请浮窗，绝不发 lobby_joined。
 func invite_steam_friends(mode: String = "") -> void:
 	if not steam_ready or _steam == null:
 		matchmaking_status.emit("未检测到 Steam，无法邀请好友")
@@ -632,29 +830,34 @@ func invite_steam_friends(mode: String = "") -> void:
 	if current_lobby_id != 0 and bool(_steam.call("isLobby", current_lobby_id)):
 		_steam.call("activateGameOverlayInviteDialog", current_lobby_id)
 		matchmaking_status.emit("已拉起 Steam 好友邀请浮窗")
+		_emit_party_updated()
 		return
 
-	# 还没房间：先起一间公开房（同时也是 Steam 主机），created 回调里再拉起邀请浮窗
+	# 还没房间：先起一间候场小队房（in_match=false，state=party），created 回调里再拉起邀请浮窗
 	_pending_invite = true
 	matchmaking_status.emit("正在创建小队房，随后拉起好友邀请…")
-	create_public_lobby(active_mode, "", DEFAULT_MAX_HUMANS, _local_opts)
+	create_public_lobby(active_mode, "", DEFAULT_MAX_HUMANS, _local_opts, false)
 
 
-## 好友在 Steam 覆盖层点「加入游戏」时触发：直接空降本机进好友的房间
+## 好友在 Steam 覆盖层点「加入游戏」时触发：加入好友的 Lobby。
+## 是对局就空降进局，是候场小队就只进小队等房主开打（由 _on_lobby_joined 分流）。
 func _on_join_requested(lobby_id: int, friend_steam_id: int) -> void:
 	if lobby_id == 0:
 		return
 	if current_lobby_id == lobby_id and current_lobby_id != 0:
-		_announce_lobby(lobby_id, current_lobby_is_host)
+		if current_lobby_in_match:
+			_announce_lobby(lobby_id, current_lobby_is_host)
+		else:
+			_emit_party_updated()
 		return
 
 	var who := str(friend_steam_id)
 	var friend_name := String(_steam.call("getFriendPersonaName", friend_steam_id))
-	if not friend_name.is_empty():
+	if not friend_name.strip_edges().is_empty():
 		who = friend_name
 
 	_local_opts = {}
-	matchmaking_status.emit("好友 %s 邀请你加入对局，正在空降…" % who)
+	matchmaking_status.emit("好友 %s 邀请你加入，正在进入…" % who)
 	join_public_lobby(lobby_id, {})
 
 
@@ -666,5 +869,6 @@ func leave_current_lobby() -> void:
 		_steam.call("leaveLobby", current_lobby_id)
 	current_lobby_id = 0
 	current_lobby_is_host = false
+	current_lobby_in_match = false
 	current_lobby_meta.clear()
 	_announced_lobby_id = 0

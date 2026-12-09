@@ -144,6 +144,17 @@ var match_progress_lbl: Label = null
 ## 匹配/建房进行中：按钮锁死防连点
 var _matchmaking_busy: bool = false
 
+# === M2-6A-fix：好友小队「候场区」——组队只在大厅等人，点开始匹配才进局 ===
+## 小队候场卡片（未组队时整块隐藏，进局后隐藏）
+var party_panel: PanelContainer = null
+var party_list_box: VBoxContainer = null
+var party_hint_lbl: Label = null
+## 房间列表滚动区（小队卡片出现时压缩高度，避免浮层内容超出 600px）
+var room_scroll: ScrollContainer = null
+## 当前小队成员（每项 steam_id / name / is_host）与是否本机当房主
+var _party_members: Array = []
+var _party_is_host: bool = false
+
 
 func _ready() -> void:
 	_init_options()
@@ -1875,6 +1886,9 @@ func _build_steam_lobby_panel() -> void:
 	steam_status_lbl.custom_minimum_size = Vector2(0, 30)
 	vbox.add_child(steam_status_lbl)
 
+	# ---------- ⓪ 好友小队候场区（点「邀请好友」后出现；只组队，不进局） ----------
+	_build_party_section(vbox)
+
 	# ---------- ① 快速匹配 ----------
 	vbox.add_child(_make_ui_label("① 快速匹配（真人空降顶替 BOT，开局即满编）", 13, SKY_CYAN))
 
@@ -1943,6 +1957,7 @@ func _build_steam_lobby_panel() -> void:
 	scroll.custom_minimum_size = Vector2(0, 168)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vbox.add_child(scroll)
+	room_scroll = scroll
 
 	room_list_box = VBoxContainer.new()
 	room_list_box.name = "RoomListBox"
@@ -1979,6 +1994,44 @@ func _build_steam_lobby_panel() -> void:
 	btn_enet_join.pressed.connect(func() -> void: _toggle_drawer(drawer_join, "weapon"))
 	enet_row.add_child(btn_enet_join)
 	vbox.add_child(enet_row)
+
+
+## 好友小队候场区：默认隐藏，SteamManager.party_updated 一到就展开。
+## 这里只是「大厅等好友」的展示与状态提示，不负责进局（进局只由 lobby_joined 触发）。
+func _build_party_section(parent: VBoxContainer) -> void:
+	if party_panel != null and is_instance_valid(party_panel):
+		return
+
+	var panel := PanelContainer.new()
+	panel.name = "PartyPanel"
+	panel.visible = false
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.11, 0.20, 0.82)
+	sb.border_color = Color(0.28, 0.52, 0.72, 0.55)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(8)
+	panel.add_theme_stylebox_override("panel", sb)
+	parent.add_child(panel)
+	party_panel = panel
+
+	var box := VBoxContainer.new()
+	box.name = "PartyBox"
+	box.add_theme_constant_override("separation", 4)
+	panel.add_child(box)
+
+	var head := _make_ui_label("⓪ 好友小队 · 候场中（未进局）", 12, SKY_CYAN)
+	box.add_child(head)
+
+	party_list_box = VBoxContainer.new()
+	party_list_box.name = "PartyListBox"
+	party_list_box.add_theme_constant_override("separation", 2)
+	box.add_child(party_list_box)
+
+	party_hint_lbl = _make_ui_label("", 11, NIGHT_TEXT_MUTED)
+	party_hint_lbl.name = "PartyHintLabel"
+	party_hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(party_hint_lbl)
 
 
 ## 统一造 Label（暗夜学园冷白 / 次白 / 灰蓝三档）
@@ -2020,6 +2073,7 @@ func _connect_steam_signals() -> void:
 	_steam_connect("lobby_list_updated", Callable(self, "_on_lobby_list_updated"))
 	_steam_connect("lobby_joined", Callable(self, "_on_steam_lobby_joined"))
 	_steam_connect("matchmaking_status", Callable(self, "_on_matchmaking_status"))
+	_steam_connect("party_updated", Callable(self, "_on_party_updated"))
 
 
 func _steam_connect(signal_name: String, cb: Callable) -> void:
@@ -2051,6 +2105,57 @@ func _on_steam_status_changed(_ready: bool) -> void:
 	_refresh_steam_status_bar()
 
 
+## 小队成员变化：只刷新大厅里的候场卡片，绝不启动 3D 对局
+func _on_party_updated(members: Array, is_host: bool) -> void:
+	_party_members = members.duplicate()
+	_party_is_host = is_host
+	_refresh_party_panel()
+	_refresh_matchmaking_buttons()
+
+
+## 重绘小队候场卡片（成员列表 / 房主标记 / 提示文案 / 房间列表高度压缩）
+func _refresh_party_panel() -> void:
+	if party_panel != null and is_instance_valid(party_panel):
+		party_panel.visible = not _party_members.is_empty()
+	# 候场卡片出现时压缩房间列表高度，保证浮层不被撑出 600px
+	if room_scroll != null and is_instance_valid(room_scroll):
+		room_scroll.custom_minimum_size = Vector2(0, 106 if not _party_members.is_empty() else 168)
+
+	if party_list_box != null and is_instance_valid(party_list_box):
+		for child in party_list_box.get_children():
+			party_list_box.remove_child(child)
+			child.queue_free()
+		for member in _party_members:
+			if typeof(member) != TYPE_DICTIONARY:
+				continue
+			var m: Dictionary = member
+			var is_member_host := bool(m.get("is_host", false))
+			var nick := String(m.get("name", "玩家"))
+			var line := "%s %s%s" % ["👑" if is_member_host else "·", nick, "（房主）" if is_member_host else ""]
+			party_list_box.add_child(_make_ui_label(line, 12, NIGHT_TEXT if is_member_host else NIGHT_TEXT_COOL))
+
+	if party_hint_lbl != null and is_instance_valid(party_hint_lbl):
+		if _party_members.is_empty():
+			party_hint_lbl.text = ""
+		elif _party_is_host:
+			party_hint_lbl.text = "小队已就绪（%d 人）· 点「开始匹配」带队友开打，对局会留在公开池里等真人空降" % _party_members.size()
+		else:
+			party_hint_lbl.text = "已进入好友小队（%d 人）· 等房主点开始对局，你会自动跟进，不会提前进图" % _party_members.size()
+
+
+## 清空小队展示态（进局 / 退出时调用，只动 UI，不动 Steam Lobby）
+func _clear_party_state() -> void:
+	_party_members.clear()
+	_party_is_host = false
+	_refresh_party_panel()
+	_refresh_matchmaking_buttons()
+
+
+## 是否正作为「非房主」在好友小队里候场：此时不能自己开匹配
+func _is_party_guest_waiting() -> bool:
+	return not _party_members.is_empty() and not _party_is_host
+
+
 ## 当前选中的匹配模式（0=爆破 / 1=团竞）
 func _selected_match_mode() -> String:
 	if match_mode_opt == null or not is_instance_valid(match_mode_opt):
@@ -2070,10 +2175,15 @@ func _build_local_match_opts(mode: String) -> Dictionary:
 	}
 
 
-## 「开始匹配」：Steam 就绪走一键匹配；否则提示并回退本地 5v5 + BOT 秒开局
+## 「开始匹配」：Steam 就绪走一键匹配；否则提示并回退本地 5v5 + BOT 秒开局。
+## 已在好友小队当房主时，SteamManager 会把小队房原地升级成公开对局（队友自动跟进）。
 func _on_start_quick_match() -> void:
 	if _matchmaking_busy:
 		_show_toast("正在匹配中，请稍候…")
+		return
+
+	if _is_party_guest_waiting():
+		_show_toast("你正在好友小队里候场，等房主开始对局就会自动跟进")
 		return
 
 	var mode := _selected_match_mode()
@@ -2216,6 +2326,8 @@ func _on_join_room_pressed(lobby_id: int) -> void:
 ## NetworkManager 已按 lobby 元数据完成建房 / 建连，这里只负责收面板与提示
 func _on_steam_lobby_joined(lobby_id: int, is_host: bool, meta: Dictionary) -> void:
 	_matchmaking_busy = false
+	# 真进局了：候场卡片收起，避免把「小队候场」误读成还在大厅
+	_clear_party_state()
 	_refresh_matchmaking_buttons()
 	_close_steam_lobby_panel()
 	if is_host:
@@ -2236,11 +2348,21 @@ func _on_matchmaking_status(msg: String) -> void:
 	_refresh_matchmaking_buttons()
 
 
-## 匹配/建房期间锁住按钮，防连点重复建厅
+## 匹配/建房期间锁住按钮，防连点重复建厅；小队候场时区分房主/跟队成员
 func _refresh_matchmaking_buttons() -> void:
 	if btn_quick_match != null and is_instance_valid(btn_quick_match):
-		btn_quick_match.disabled = _matchmaking_busy
-		btn_quick_match.text = "⋯ 匹配中" if _matchmaking_busy else "⚡ 开始匹配"
+		if _is_party_guest_waiting():
+			btn_quick_match.disabled = true
+			btn_quick_match.text = "⌛ 等待房主开始对局…"
+		elif _matchmaking_busy:
+			btn_quick_match.disabled = true
+			btn_quick_match.text = "⋯ 匹配中"
+		elif not _party_members.is_empty() and _party_is_host:
+			btn_quick_match.disabled = false
+			btn_quick_match.text = "⚡ 开始对局（%d 人小队）" % _party_members.size()
+		else:
+			btn_quick_match.disabled = false
+			btn_quick_match.text = "⚡ 开始匹配"
 	if btn_refresh_rooms != null and is_instance_valid(btn_refresh_rooms):
 		btn_refresh_rooms.disabled = _matchmaking_busy
 	if btn_invite_friends != null and is_instance_valid(btn_invite_friends):
