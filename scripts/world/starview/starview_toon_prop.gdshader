@@ -30,11 +30,11 @@ uniform vec3 emission_color : source_color = vec3(0.0, 0.0, 0.0);
 uniform float emission_energy : hint_range(0.0, 4.0) = 0.0;
 
 // --- 与主墙体完全对齐的动漫双色阶光影参数 ---
-uniform vec3 toon_lit_tint : source_color = vec3(1.08, 1.02, 0.90);
-uniform vec3 toon_shadow_tint : source_color = vec3(0.70, 0.76, 0.96);
+uniform vec3 toon_lit_tint : source_color = vec3(1.10, 1.04, 0.92);
+uniform vec3 toon_shadow_tint : source_color = vec3(0.58, 0.70, 0.94);
 uniform float toon_shadow_edge : hint_range(-0.2, 0.35) = 0.02;
-uniform float toon_softness : hint_range(0.04, 0.35) = 0.12;
-uniform float toon_shadow_lift : hint_range(0.10, 0.80) = 0.56;
+uniform float toon_softness : hint_range(0.04, 0.35) = 0.10;
+uniform float toon_shadow_lift : hint_range(0.10, 0.80) = 0.42;
 
 
 void fragment() {
@@ -64,10 +64,12 @@ void light() {
 	float diffuse_band = smoothstep(toon_shadow_edge - toon_softness, toon_shadow_edge + toon_softness, ndotl);
 
 	if (LIGHT_IS_DIRECTIONAL) {
-		float shadow_band = smoothstep(0.28, 0.62, ATTENUATION);
+		float shadow_band = smoothstep(0.32, 0.58, ATTENUATION);
 		float lit_factor = diffuse_band * shadow_band;
+		float terminator = smoothstep(0.06, 0.42, lit_factor) * (1.0 - smoothstep(0.45, 0.90, lit_factor));
 
 		vec3 ramp_color = mix(toon_shadow_tint * toon_shadow_lift, toon_lit_tint, lit_factor);
+		ramp_color += vec3(0.24, 0.12, -0.02) * terminator * 0.45;
 		vec3 contrib = ALBEDO * LIGHT_COLOR * ramp_color / PI;
 		DIFFUSE_LIGHT += contrib / (vec3(1.0) + contrib * 0.14);
 

@@ -22,37 +22,37 @@ const PRESETS: Dictionary = {
 	# 1. 新海诚 · 夏日午后（阳光治愈版）：48°高仰角暖金斜阳 + 通透浅薰衣草蓝影 + 轻空气透视 + 高阈值微泛光
 	"shinkai": {
 		"label": "新海诚 · 夏日午后",
-		"sky_energy": 1.10,
+		"sky_energy": 1.12,
 		"ambient_source": Environment.AMBIENT_SOURCE_SKY,
-		"ambient_color": Color(0.76, 0.86, 1.0, 1.0),
-		"ambient_sky_contrib": 0.80,
-		"ambient_energy": 0.56,
+		"ambient_color": Color(0.70, 0.82, 0.98, 1.0),
+		"ambient_sky_contrib": 0.78,
+		"ambient_energy": 0.40,
 		"tonemap_mode": Environment.TONE_MAPPER_AGX,
-		"tonemap_exposure": 1.02,
+		"tonemap_exposure": 1.03,
 		"tonemap_white": 5.0,
 		"adj_brightness": 1.02,
-		"adj_contrast": 1.05,
-		"adj_saturation": 1.12,
-		# 关闭半分辨率 SSAO 防墙角灰块；仅开放 1~3 级高阈值微泛光，禁用 4~6 级低分辨率模糊块
-		"ssao_enabled": false,
-		"ssao_radius": 0.25,
-		"ssao_intensity": 0.0,
-		"ssao_power": 1.5,
-		"ssao_detail": 0.5,
+		"adj_contrast": 1.08,
+		"adj_saturation": 1.14,
+		# 启用轻柔墙角/道具接触阴影 SSAO，让长椅花盆建筑物稳稳踩在地上；仅开放 1~3 级精细泛光
+		"ssao_enabled": true,
+		"ssao_radius": 0.65,
+		"ssao_intensity": 0.85,
+		"ssao_power": 1.55,
+		"ssao_detail": 0.35,
 		"glow_enabled": true,
 		"glow_intensity": 0.24,
 		"glow_bloom": 0.05,
 		"glow_blend_mode": Environment.GLOW_BLEND_MODE_SCREEN,
-		"glow_hdr_threshold": 1.12,
+		"glow_hdr_threshold": 1.10,
 		"fog_enabled": true,
-		"fog_color": Color(0.84, 0.91, 1.0, 1.0),
-		"fog_sun_scatter": 0.30,
-		"fog_density": 0.0010,
+		"fog_color": Color(0.82, 0.90, 1.0, 1.0),
+		"fog_sun_scatter": 0.32,
+		"fog_density": 0.00075,
 		"sun_rot": Vector3(-48.0, 30.0, 0.0),
-		"sun_color": Color(1.0, 0.90, 0.74, 1.0),
-		"sun_energy": 2.18,
-		"shadow_blur": 0.68,
-		"shadow_opacity": 0.86,
+		"sun_color": Color(1.0, 0.92, 0.78, 1.0),
+		"sun_energy": 2.32,
+		"shadow_blur": 0.42,
+		"shadow_opacity": 0.92,
 		"fill_rot": Vector3(-28.0, -142.0, 0.0),
 		"fill_color": Color(0.58, 0.74, 1.0, 1.0),
 		# 室外战场禁用反方向补光以免冲淡明暗交界；大厅/靶场仍保留各自温和轮廓与补光
@@ -274,7 +274,7 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 		env.adjustment_contrast = float(cfg["adj_contrast"])
 		env.adjustment_saturation = float(cfg["adj_saturation"])
 
-		env.ssao_enabled = bool(cfg["ssao_enabled"])
+		env.ssao_enabled = bool(cfg["ssao_enabled"]) and scene_kind != "range"
 		env.ssao_radius = float(cfg["ssao_radius"])
 		env.ssao_intensity = float(cfg["ssao_intensity"])
 		env.ssao_power = float(cfg["ssao_power"])

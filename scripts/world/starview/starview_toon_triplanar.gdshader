@@ -41,12 +41,12 @@ uniform float specular_value : hint_range(0.0, 1.0) = 0.42;
 uniform vec2 world_uv_scale = vec2(0.35, 0.35);
 uniform bool use_mesh_uv = false;
 
-// --- 动漫双色阶参数（受光暖奶油 / 背光清透浅蓝紫）---
-uniform vec3 toon_lit_tint : source_color = vec3(1.08, 1.02, 0.90);
-uniform vec3 toon_shadow_tint : source_color = vec3(0.70, 0.76, 0.96);
+// --- 动漫双色阶参数（清透暖阳受光 / 沉稳冷青蓝阴影 / 交界暖光渗透）---
+uniform vec3 toon_lit_tint : source_color = vec3(1.10, 1.04, 0.92);
+uniform vec3 toon_shadow_tint : source_color = vec3(0.58, 0.70, 0.94);
 uniform float toon_shadow_edge : hint_range(-0.2, 0.35) = 0.02;
-uniform float toon_softness : hint_range(0.04, 0.35) = 0.12;
-uniform float toon_shadow_lift : hint_range(0.10, 0.80) = 0.56;
+uniform float toon_softness : hint_range(0.04, 0.35) = 0.10;
+uniform float toon_shadow_lift : hint_range(0.10, 0.80) = 0.42;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_norm;
@@ -209,12 +209,13 @@ void light() {
 	float diffuse_band = smoothstep(toon_shadow_edge - toon_softness, toon_shadow_edge + toon_softness, ndotl);
 
 	if (LIGHT_IS_DIRECTIONAL) {
-		// 收紧阴影过渡带，保持吉卜力/原神式的干净投影边界（避免灰糊模糊边）
-		float shadow_band = smoothstep(0.28, 0.62, ATTENUATION);
+		// 收紧阴影过渡带并加入新海诚标志性阳光交界线暖光渗透
+		float shadow_band = smoothstep(0.32, 0.58, ATTENUATION);
 		float lit_factor = diffuse_band * shadow_band;
+		float terminator = smoothstep(0.06, 0.42, lit_factor) * (1.0 - smoothstep(0.45, 0.90, lit_factor));
 
-		// 受光面保持清爽暖奶油色，阴影面切入通透天蓝/淡紫冷影（含温和冷影托底，永不发黑）
 		vec3 ramp_color = mix(toon_shadow_tint * toon_shadow_lift, toon_lit_tint, lit_factor);
+		ramp_color += vec3(0.24, 0.12, -0.02) * terminator * 0.45;
 		// 严格除以 PI 对齐 Forward+ 能量基准，再轻度柔压极端高亮防止多光源叠加漂白地面
 		vec3 contrib = ALBEDO * LIGHT_COLOR * ramp_color / PI;
 		DIFFUSE_LIGHT += contrib / (vec3(1.0) + contrib * 0.14);

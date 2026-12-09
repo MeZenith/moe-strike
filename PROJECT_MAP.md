@@ -64,9 +64,9 @@ res://
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
 │   │       ├── minimap_starview.png    # 512×512 正交俯拍战术小地图底图（深蓝灰墙体 + 浅灰道路 + 醒目 A/B 战区标注）
-│   │       ├── materials/              # 42 个独立可编辑 .tres 材质（统一接入 starview_toon_triplanar / starview_toon_prop 双色阶二次元着色器 + 手绘去噪暖红文化砖/日系暖木格栅/海岸石砖/日式瓦片）
-│   │       ├── textures/               # shinkai_sky_pano.jpg + stylized/ (手绘感砖墙/木格栅/地砖/石墩/屋瓦及原神风樱花/樟树插片簇纹理) + shinkai/ + pbr/
-│   │       ├── props/                  # Blender 5.2 校园道具 GLB（含法线球化 sakura_tree_stylized / camphor_tree_stylized / bush_stylized 与 1:1 J3 对齐洁净倒角校车 academy_bus_stylized 等）
+│   │       ├── materials/              # 42 个独立可编辑 .tres 材质（统一接入 starview_toon_triplanar / starview_toon_prop 双色阶二次元着色器 + 现代清水混凝土预制板/蓝灰楼层腰线/人行石板砖/日式瓦片）
+│   │       ├── textures/               # shinkai_sky_pano.jpg + stylized/ (现代建筑清水混凝土板/石板路面/灰蓝砖格/屋瓦及原神风樱花/樟树插片簇纹理) + shinkai/ + pbr/
+│   │       ├── props/                  # Blender 5.2 校园道具 GLB（含法线球化 sakura_tree_stylized / camphor_tree_stylized / bush_stylized 与 1:1 J3 对齐圆润日系考斯特校车及木长椅踏板 academy_bus_stylized 等）
 │   │       └── posters/                # 学园海报与三姐妹竖版高清海报（含 poster_taonai.jpg / poster_qinglan.jpg，配合凌雪在升旗中庭与全图展示）
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/

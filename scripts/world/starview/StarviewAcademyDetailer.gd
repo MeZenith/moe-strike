@@ -363,17 +363,12 @@ func _build_facade_architectural_details(scene_root: Node3D, root: Node3D) -> vo
 	# 中路西墙 4 根竖向白色 PVC 落水管
 	for dpz in [-12.75, -0.55, 8.78, 17.92]:
 		_build_downspout(fac, Vector3(-6.34, 0.60 if dpz > -1.0 else 0.02, dpz), 1.0, 0.0, 7.65 if dpz > -1.0 else 8.60)
-	# 中路西墙高挂空调外机（Y = 2.62m，稳挂一楼红砖墙裙之上且远高于 1.80m 玩家头顶，不挡窗不碰头）
-	for acz in [1.2, 5.6, 11.4, 15.8]:
-		_build_ac_outdoor_unit(fac, Vector3(-6.22, 2.62, acz), 90.0, true)
 
 	# 2) 中路东侧偏楼与过街楼外墙（面朝 -X，墙面 X = 4.42）
 	_build_facade_bay_along_z(fac, "MidEast_Conn", 4.42, -1.0, 10.5, 14.5, [], 7.58, false, true, 4.0)
 	_build_facade_bay_along_z(fac, "MidEast_Div", 4.42, -1.0, 15.2, 22.0, [], 7.98, false, true, 1.02)
 	_build_downspout(fac, Vector3(4.34, 1.00, 14.96), -1.0, 0.0, 6.85)
 	_build_downspout(fac, Vector3(4.34, 2.35, 22.25), -1.0, 0.0, 5.50)
-	_build_ac_outdoor_unit(fac, Vector3(4.22, 2.75, 17.6), -90.0, true)
-	_build_ac_outdoor_unit(fac, Vector3(4.22, 2.75, 20.2), -90.0, true)
 
 	# 3) 蓝方升旗中庭 + A 包点 + B 体育馆北侧主教学楼（NorthSchoolFacade，面朝 +Z，Z = -32.0，顶 Y = 12.08）
 	_build_facade_bay_along_x(fac, "NorthB_Left", -32.0, 1.0, -34.8, -14.8, [], 12.08, false, true, 0.80)
@@ -389,20 +384,14 @@ func _build_facade_architectural_details(scene_root: Node3D, root: Node3D) -> vo
 	_build_facade_bay_along_z(fac, "ALong_West", 23.48, 1.0, -16.8, 8.4, [], 9.58, false, true, 0.42)
 	for dpz in [-16.9, -4.2, 8.5]:
 		_build_downspout(fac, Vector3(23.56, 0.42, dpz), 1.0, 0.0, 8.95)
-	for acz in [-13.2, -9.8, -0.8, 4.6]:
-		_build_ac_outdoor_unit(fac, Vector3(23.68, 2.68, acz), 90.0, true)
 	_build_facade_bay_along_z(fac, "ALong_East_N", 35.0, -1.0, -31.0, -17.8, [], 11.58, false, true, 2.82)
 	_build_facade_bay_along_z(fac, "ALong_East_M", 35.0, -1.0, -16.8, 18.2, [], 11.58, false, true, 0.42)
 	for dpz in [-28.5, -16.5, -4.5, 7.5, 18.4]:
 		_build_downspout(fac, Vector3(34.92, 0.42 if dpz > -17.0 else 2.82, dpz), -1.0, 0.0, 10.6 if dpz > -17.0 else 8.4)
-	for acz in [-14.0, -7.2, 6.2, 11.8]:
-		_build_ac_outdoor_unit(fac, Vector3(34.80, 2.68, acz), -90.0, true)
 
 	# 5) B 露天篮球场南侧与西侧教学楼
 	_build_facade_bay_along_x(fac, "BSite_SouthWall", -13.0, -1.0, -23.1, -14.6, [], 8.78, false, true, 0.82)
 	_build_downspout(fac, Vector3(-14.65, 0.82, -13.08), 0.0, -1.0, 7.85)
-	_build_ac_outdoor_unit(fac, Vector3(-16.2, 5.85, -13.20), 180.0, true)
-	_build_ac_outdoor_unit(fac, Vector3(-20.8, 5.85, -13.20), 180.0, true)
 	_build_facade_bay_along_z(fac, "BSite_WestWall", -35.5, 1.0, -31.0, -10.4, [], 11.18, false, true, 0.82)
 	for dpz in [-30.6, -20.5, -10.8]:
 		_build_downspout(fac, Vector3(-35.42, 0.82, dpz), 1.0, 0.0, 10.2)

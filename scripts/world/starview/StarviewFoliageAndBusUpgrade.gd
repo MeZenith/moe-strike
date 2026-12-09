@@ -225,12 +225,13 @@ func _upgrade_academy_bus(campus_props: Node3D) -> bool:
 	var new_bus := packed_bus.instantiate() as Node3D
 	new_bus.name = "AcademyBusStylizedModel"
 
-	var m_cream := StarviewMaterialsScript.make_toon_prop_mat(Color(0.95, 0.92, 0.84), 0.42, 0.05)
-	var m_blue := StarviewMaterialsScript.make_toon_prop_mat(Color(0.28, 0.56, 0.78), 0.38, 0.10)
-	var m_trim := StarviewMaterialsScript.make_toon_prop_mat(Color(0.84, 0.50, 0.30), 0.48, 0.08)
-	var m_navy := StarviewMaterialsScript.make_toon_prop_mat(Color(0.18, 0.24, 0.35), 0.46, 0.25)
-	var m_tire := StarviewMaterialsScript.make_toon_prop_mat(Color(0.18, 0.20, 0.25), 0.78, 0.0)
-	var m_lamp := StarviewMaterialsScript.make_toon_prop_mat(Color(1.0, 0.95, 0.78), 0.22, 0.0, Color(1.0, 0.92, 0.68), 1.1)
+	var m_cream := StarviewMaterialsScript.make_toon_prop_mat(Color(0.95, 0.94, 0.90), 0.36, 0.04)
+	var m_blue := StarviewMaterialsScript.make_toon_prop_mat(Color(0.24, 0.50, 0.78), 0.36, 0.08)
+	var m_stripe := StarviewMaterialsScript.make_toon_prop_mat(Color(0.46, 0.72, 0.92), 0.38, 0.06)
+	var m_wood := StarviewMaterialsScript.make_toon_prop_mat(Color(0.76, 0.56, 0.36), 0.70, 0.0)
+	var m_navy := StarviewMaterialsScript.make_toon_prop_mat(Color(0.18, 0.24, 0.34), 0.46, 0.22)
+	var m_tire := StarviewMaterialsScript.make_toon_prop_mat(Color(0.18, 0.20, 0.24), 0.76, 0.0)
+	var m_lamp := StarviewMaterialsScript.make_toon_prop_mat(Color(1.0, 0.95, 0.80), 0.22, 0.0, Color(1.0, 0.92, 0.68), 1.1)
 
 	var m_glass := StandardMaterial3D.new()
 	m_glass.albedo_color = Color(0.32, 0.62, 0.86)
@@ -246,12 +247,16 @@ func _upgrade_academy_bus(campus_props: Node3D) -> bool:
 		if mi == null or mi.mesh == null:
 			continue
 		var nm_low := mi.name.to_lower()
-		if nm_low.contains("glass") or nm_low.contains("windshield"):
+		if nm_low.contains("glass") or nm_low.contains("windshieldglass"):
 			mi.material_override = m_glass
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		elif nm_low.contains("headlamp"):
+		elif nm_low.contains("headlamp") or nm_low.contains("taillamp"):
 			mi.material_override = m_lamp
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		elif nm_low.contains("stepwood"):
+			mi.material_override = m_wood
+		elif nm_low.contains("stepmetal"):
+			mi.material_override = m_navy
 		elif nm_low.contains("hub"):
 			mi.material_override = m_cream
 		elif nm_low.contains("wheel"):
@@ -260,8 +265,8 @@ func _upgrade_academy_bus(campus_props: Node3D) -> bool:
 			mi.material_override = m_cream
 		elif nm_low.contains("lower"):
 			mi.material_override = m_blue
-		elif nm_low.contains("belt") or nm_low.contains("taillamp"):
-			mi.material_override = m_trim
+		elif nm_low.contains("stripe"):
+			mi.material_override = m_stripe
 		else:
 			mi.material_override = m_navy
 

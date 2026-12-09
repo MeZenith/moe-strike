@@ -11,8 +11,8 @@ extends RefCounted
 ## 4. P1 氛围精修：替换 B 点球场旧方块篮球架为硬表面亚克力篮板球架；在 B 洞自行车棚西墙错落停放 6 辆减面日系通学单车
 
 const MAT_WALL_WHITE := "res://assets/maps/starview_academy/materials/mat_wall_white.tres"
-const MAT_BRICK := "res://assets/maps/starview_academy/materials/mat_wall_campus_brick.tres"
-const MAT_WOOD_LOUVERS := "res://assets/maps/starview_academy/materials/mat_wall_wood_louvers.tres"
+const MAT_STONE_TRIM := "res://assets/maps/starview_academy/materials/mat_stone_planter.tres"
+const PROP_BUSH := "res://assets/maps/starview_academy/props/bush_stylized.glb"
 
 const PROP_CRATE_ACADEMY := "res://assets/maps/starview_academy/props/crate_academy_bevel.glb"
 const PROP_CRATE_WOOD := "res://assets/maps/starview_academy/props/crate_wood_bevel.glb"
@@ -64,16 +64,19 @@ func apply_upgrade(scene_root: Node3D, detail_root: Node3D) -> void:
 func _load_materials() -> void:
 	if ResourceLoader.exists(MAT_WALL_WHITE):
 		_mat_white = load(MAT_WALL_WHITE) as Material
-	if ResourceLoader.exists(MAT_BRICK):
-		_mat_brick = load(MAT_BRICK) as Material
-	if ResourceLoader.exists(MAT_WOOD_LOUVERS):
-		_mat_louvers = load(MAT_WOOD_LOUVERS) as Material
+	if ResourceLoader.exists(MAT_STONE_TRIM):
+		_mat_brick = load(MAT_STONE_TRIM) as Material
+	_mat_louvers = _mat_white
 
-	_std_mats["frame_navy"] = _mk_mat(Color(0.21, 0.28, 0.39), 0.44, 0.35)
-	_std_mats["sill_white"] = _mk_mat(Color(0.94, 0.92, 0.88), 0.72, 0.0)
-	_std_mats["hood_navy"] = _mk_mat(Color(0.19, 0.26, 0.37), 0.46, 0.38)
-	_std_mats["brick_cap"] = _mk_mat(Color(0.90, 0.88, 0.83), 0.76, 0.0)
-	_std_mats["louver_trim"] = _mk_mat(Color(0.21, 0.27, 0.36), 0.48, 0.34)
+	_std_mats["frame_navy"] = _mk_mat(Color(0.24, 0.31, 0.42), 0.44, 0.32)
+	_std_mats["sill_white"] = _mk_mat(Color(0.95, 0.94, 0.90), 0.72, 0.0)
+	_std_mats["hood_navy"] = _mk_mat(Color(0.26, 0.34, 0.46), 0.46, 0.30)
+	_std_mats["brick_cap"] = _mk_mat(Color(0.84, 0.86, 0.89), 0.74, 0.0)
+	_std_mats["louver_trim"] = _mk_mat(Color(0.24, 0.31, 0.42), 0.48, 0.30)
+	_std_mats["belt_blue"] = _mk_mat(Color(0.42, 0.56, 0.72), 0.62, 0.08)
+	_std_mats["curb_stone"] = _mk_mat(Color(0.86, 0.86, 0.85), 0.78, 0.0)
+	_std_mats["drain_grate"] = _mk_mat(Color(0.28, 0.32, 0.38), 0.68, 0.25)
+	_std_mats["wood_bench"] = _mk_mat(Color(0.76, 0.58, 0.40), 0.70, 0.0)
 
 	# 教室室内纵深背板（深柔蓝灰调，营造玻璃后真实室内空间感）
 	_std_mats["room_back"] = StarviewMaterials.make_toon_prop_mat(
@@ -103,127 +106,99 @@ func _mk_mat(col: Color, rough: float, metal: float) -> Material:
 
 
 # ============================================================================
-# 1. 重构建筑外立面材质层次（暖白主墙 + 暖红文化砖墙裙/入口 + 日系暖木格栅）
+# 1. 现代动漫学园外立面重塑（清水白墙 × 浅青蓝建筑腰线 × 石材踢脚线 × 落地大窗帘幕墙）
+#    彻底拆掉红砖墙裙、模糊棕木板贴片与亮橙护栏噪点
 # ============================================================================
 func _restyle_building_facades(scene_root: Node3D, holder: Node3D) -> void:
 	var walls := scene_root.get_node_or_null("MapGeometry/WallsAndArchitecture") as Node3D
 	var corridor := scene_root.get_node_or_null("MapGeometry/SecondFloorGlassCorridor") as Node3D
 	var bzone := scene_root.get_node_or_null("MapGeometry/BZoneCampusDetails") as Node3D
+	var under := scene_root.get_node_or_null("MapGeometry/UnderpassNetwork") as Node3D
 
-	# A. 原有建筑体块按角色精准换材（0 额外几何面数！）
 	if walls != null:
-		# 1) 暖红文化砖：A 门入口双柱、B 线转角楼基座、中路东偏楼一楼、B 洞东转角
-		for brick_name in [
+		for clear_name in [
 			"ADoorPillarN", "ADoorPillarS",
-			"WestWingNorth_Low", "EastMidDivider_Low",
-			"EastWingOverUnderpass_Low",
+			"WestWingNorth_Low", "EastMidDivider_Low", "EastWingOverUnderpass_Low",
+			"EastConnectorUpper", "BWallSegN", "BWallSegCenter", "BWallWindowTop",
+			"BWallDoorLintel", "WestWingExitUpper",
 		]:
-			_set_node_mat(walls.get_node_or_null(brick_name), _mat_brick)
+			_set_node_mat(walls.get_node_or_null(clear_name), _mat_white)
 
-		# 2) 日系竖向暖木格栅：中路视觉焦点过街楼 + B 球场东隔墙（体育馆立面）+ B 洞二层过街楼
-		for louver_name in [
-			"EastConnectorUpper",
-			"BWallSegN", "BWallSegCenter", "BWallWindowTop", "BWallDoorLintel",
-			"WestWingExitUpper",
-		]:
-			_set_node_mat(walls.get_node_or_null(louver_name), _mat_louvers)
+		for mute_name in ["BWindowTrim", "MidGateOrangeTag"]:
+			_set_node_mat(walls.get_node_or_null(mute_name), _std_mats["belt_blue"])
 
-		# 3) 隐藏落入 B 体育馆/北楼暖木格栅区内的旧黑粗竖肋 FacadeRib，避免竖条插穿精致木格栅；
-		#    同时将主体二三层外墙全部确保为干净暖白手绘墙
 		for child in walls.get_children():
 			if child is MeshInstance3D:
 				var mi := child as MeshInstance3D
 				var nm: String = mi.name
 				if nm == "FacadeRib" or nm.begins_with("@MeshInstance3D@"):
 					var p: Vector3 = mi.global_position
-					# 仅隐藏落在暖木格栅幕墙覆盖区间内的外围黑竖肋（纯视觉无碰撞）
-					var in_b_north: bool = (absf(p.z - (-33.5)) < 2.2 and p.x > -30.5 and p.x < -19.0)
-					var in_ct_north: bool = (absf(p.z - (-33.5)) < 2.2 and p.x > -6.5 and p.x < 5.0)
-					var in_a_north: bool = (absf(p.z - (-33.5)) < 2.2 and p.x > 23.5 and p.x < 31.5)
-					var in_b_west: bool = (absf(p.x - (-37.0)) < 2.2 and p.z > -25.2 and p.z < -16.2)
-					if in_b_north or in_ct_north or in_a_north or in_b_west:
+					var in_ct_north: bool = (absf(p.z - (-32.0)) < 2.2 or absf(p.z - (-33.5)) < 2.2)
+					if in_ct_north or (absf(p.x - (-37.0)) < 2.2 and p.z > -25.2 and p.z < -16.2):
 						mi.visible = false
-				elif (nm.ends_with("_High") or nm.ends_with("_Upper")) and nm != "EastConnectorUpper" and nm != "WestWingExitUpper":
+				elif nm.ends_with("_High") or nm.ends_with("_Upper") or nm.ends_with("_Low"):
 					if _mat_white != null:
 						mi.material_override = _mat_white
 
-	# B 洞入口门柱换为暖红文化砖，强化 B 入口学院地标感
 	if bzone != null:
-		for b_brick in ["BTunnelGateWallW", "BTunnelGateWallE", "BTunnelGatePillarEUp"]:
-			_set_node_mat(bzone.get_node_or_null(b_brick), _mat_brick)
+		for b_name in ["BTunnelGateWallW", "BTunnelGateWallE", "BTunnelGatePillarEUp"]:
+			_set_node_mat(bzone.get_node_or_null(b_name), _mat_white)
+		_set_node_mat(bzone.get_node_or_null("BTunnelGateBeam"), _std_mats["curb_stone"])
+		for b_trim in ["BTunnelGateCyanBar", "BTunnelGateOrangeBar", "BSiteEaveOrangeStripN", "BSiteEaveOrangeStripW", "BSiteClosetCap"]:
+			_set_node_mat(bzone.get_node_or_null(b_trim), _std_mats["belt_blue"])
 
-	# 二楼玻璃连廊一楼北段与南段侧立面换为温暖高级的日系竖向暖木格栅（与二楼暖木地板绝配！）
 	if corridor != null:
-		for corr_louver in ["AShortUnderSolidNorth", "AShortBridgeUnderBase", "AShortUnderSolidSouth"]:
-			_set_node_mat(corridor.get_node_or_null(corr_louver), _mat_louvers)
+		for corr_part in ["AShortUnderSolidNorth", "AShortBridgeUnderBase", "AShortUnderSolidSouth"]:
+			_set_node_mat(corridor.get_node_or_null(corr_part), _mat_white)
 
-	# B. 精准加装「一楼半高暖红文化砖墙裙 + 石材压顶线」与「局部暖木格栅重点幕墙带」
-	#    （纯视觉零碰撞，全部关闭阴影，彻底消除千楼一面与大白板感！）
+	if under != null:
+		_set_node_mat(under.get_node_or_null("MidShaftRailE"), _std_mats["curb_stone"])
+		_set_node_mat(under.get_node_or_null("MidShaftRailS"), _std_mats["curb_stone"])
+		_set_node_mat(under.get_node_or_null("MidShaftAccent"), _std_mats["belt_blue"])
+
 	var accent_grp := Node3D.new()
 	accent_grp.name = "FacadeMaterialAccents"
 	holder.add_child(accent_grp)
 
-	# --- 1) 暖红文化砖半高墙裙（高 1.48m，微凸 3cm + 白色石材压顶条）---
-	# 中路西翼一楼文化砖墙裙（避开警卫室窗 Z=-3.15..-0.95 与凌雪海报 Z=-5.3..-3.7）
-	_add_brick_wainscot_z(accent_grp, -6.42, 1.0, -12.8, -6.4, 0.02, 1.50)
-	_add_brick_wainscot_z(accent_grp, -6.42, 1.0, -0.6, 8.9, 0.60, 1.48)
-	_add_brick_wainscot_z(accent_grp, -6.42, 1.0, 9.1, 18.0, 0.60, 1.48)
-	# 蓝方升旗中庭北墙一楼文化砖墙裙（避开三姐妹海报下方自然衬托，从底托起！）
-	_add_brick_wainscot_x(accent_grp, -32.0, 1.0, -8.4, 9.2, 0.02, 1.12)
-	# A 樱花大道西侧 & 东侧一楼文化砖墙裙（与樱花树、学园小巴绝配！）
-	_add_brick_wainscot_z(accent_grp, 23.48, 1.0, -17.2, 8.8, 0.40, 1.52)
-	_add_brick_wainscot_z(accent_grp, 35.0, -1.0, -17.2, 18.8, 0.40, 1.52)
-	# 红方出生点南墙文化砖墙裙
-	_add_brick_wainscot_x(accent_grp, 33.5, -1.0, -15.4, 16.2, 2.40, 1.50)
-	# 蓝方升旗广场侧翼大白墙死角补齐：WestWingNorth 东/南墙 + WestWingMid_North 朝北面文化砖墙裙
-	_add_brick_wainscot_z(accent_grp, -8.50, 1.0, -31.8, -24.7, 0.02, 1.50)
-	_add_brick_wainscot_x(accent_grp, -24.52, 1.0, -13.8, -8.7, 0.02, 1.50)
-	_add_brick_wainscot_x(accent_grp, -13.00, -1.0, -13.6, -6.55, 0.02, 1.50)
+	# --- A. 洁净石材矮脚踢脚线 (0.42m) + 二楼浅学院蓝水平建筑腰线 ---
+	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, -12.8, -6.4, 0.02, 3.45)
+	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, -0.6, 8.9, 0.60, 3.45)
+	_add_plinth_and_belt_z(accent_grp, -6.42, 1.0, 9.1, 18.0, 0.60, 3.45)
+	_add_plinth_and_belt_z(accent_grp, 4.48, -1.0, -22.2, -0.6, 0.02, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 4.42, -1.0, 14.9, 22.4, 0.60, 3.55)
+	_add_plinth_and_belt_x(accent_grp, -32.0, 1.0, -34.8, 34.4, 0.02, 3.55)
+	_add_plinth_and_belt_z(accent_grp, -8.50, 1.0, -31.8, -24.7, 0.02, 3.45)
+	_add_plinth_and_belt_x(accent_grp, -24.52, 1.0, -13.8, -8.7, 0.02, 3.45)
+	_add_plinth_and_belt_x(accent_grp, -13.00, -1.0, -13.6, -6.55, 0.02, 3.45)
+	_add_plinth_and_belt_z(accent_grp, 23.48, 1.0, -17.2, 8.8, 0.40, 3.55)
+	_add_plinth_and_belt_z(accent_grp, 35.0, -1.0, -17.2, 18.8, 0.40, 3.55)
+	_add_plinth_and_belt_x(accent_grp, 33.5, -1.0, -15.4, 16.2, 2.40, 5.35)
 
-	# --- 2) 日系竖向暖木格栅重点建筑幕墙区（带深藏青精致边框，形成疏密有致的现代名校节奏！）---
-	# [焦点 1] 中路西翼教学楼中段竖向木格栅装饰幕墙（Z = 3.2..7.6, Y = 3.55..8.15，在广场一眼吸睛！）
-	_add_louver_panel_z(accent_grp, -6.42, 1.0, 3.2, 7.6, 3.55, 8.10)
-	# [焦点 2] 中路东偏楼二楼南侧木格栅幕墙（Z = 18.2..22.1, Y = 3.65..7.70，紧邻过街楼形成连贯木语汇）
-	_add_louver_panel_z(accent_grp, 4.42, -1.0, 18.2, 22.1, 3.65, 7.70)
-	# [焦点 3] 蓝方升旗中庭北主楼中央竖向暖木格栅背景墙（围合挂钟与三姐妹海报，X = -5.6..+4.2, Y = 3.65..11.6）
-	_add_louver_panel_x(accent_grp, -32.0, 1.0, -5.6, 4.2, 3.65, 11.65)
-	# [焦点 4] B 点体育馆大面积日系暖木格栅外墙（彻底变身现代校园体育馆！）
-	#          - B 球场北立面中段主体育馆木格栅（X = -29.5..-19.8, Y = 4.9..11.6）
-	_add_louver_panel_x(accent_grp, -32.0, 1.0, -29.6, -19.8, 4.90, 11.65)
-	#          - B 球场南立面 L 挑檐上方暖木格栅（X = -23.1..-14.6, Y = 3.65..8.45）
-	_add_louver_panel_x(accent_grp, -13.0, -1.0, -23.1, -14.6, 3.65, 8.45)
-	#          - B 球场西立面体育馆木格栅竖带（Z = -24.5..-17.0, Y = 4.9..10.8）
-	_add_louver_panel_z(accent_grp, -35.5, 1.0, -24.5, -17.0, 4.90, 10.80)
-	# [焦点 5] A 樱花大道西侧教学楼竖向暖木格栅留白区（Z = -7.6..-3.0, Y = 3.60..9.20，紧衬樱花树与小巴！）
-	_add_louver_panel_z(accent_grp, 23.48, 1.0, -7.6, -3.0, 3.60, 9.20)
-	# [焦点 6] A 包点北主楼挂钟右侧木格栅区（X = 24.4..30.6, Y = 3.80..11.65）
-	_add_louver_panel_x(accent_grp, -32.0, 1.0, 24.4, 30.6, 3.80, 11.65)
-	# [焦点 7] 消除中路与二楼连廊大白墙死角（纯视觉暖木格栅装饰带 + 校园海报框，零碰撞零挡路！）
-	#          - 蓝方广场西侧翼 WestWingNorth 南墙暖木格栅竖带（Z=-24.52 朝 +Z，避开底层砖裙）
-	_add_louver_panel_x(accent_grp, -24.52, 1.0, -13.1, -9.3, 3.30, 7.60)
-	#          - 校门北侧 WestWingMid_North 朝北立面右侧暖木格栅竖带（Z=-13.0 朝 -Z）
-	_add_louver_panel_x(accent_grp, -13.00, -1.0, -9.2, -6.9, 3.40, 7.50)
-	#          - 二楼玻璃连廊北段外白墙（CorridorWallW_N: X=4.48 朝 -X，Z=-21.9..-18.3）暖木格栅装饰带
-	_add_louver_panel_z(accent_grp, 4.48, -1.0, -21.8, -18.4, 3.88, 5.76)
-	#          - 二楼玻璃连廊南段 8m 长外白墙（CorridorWallW_S: X=4.48 朝 -X，Z=-8.5..-0.8）分段暖木格栅带
-	_add_louver_panel_z(accent_grp, 4.48, -1.0, -8.3, -4.9, 3.88, 5.76)
-	_add_louver_panel_z(accent_grp, 4.48, -1.0, -4.1, -1.0, 3.88, 5.76)
-	#          - 二楼玻璃连廊内侧东墙（EastWingMidCore: X=9.82 朝 -X）两段暖木格栅装饰带（避开壁灯与海报）
-	_add_louver_panel_z(accent_grp, 9.82, -1.0, -16.8, -14.0, 3.85, 5.78)
-	_add_louver_panel_z(accent_grp, 9.82, -1.0, -5.4, -2.6, 3.85, 5.78)
-	#          - 二楼楼梯迎面背墙（EastWingStairBackWall: Z=8.42 朝 -Z）暖木格栅主背景
-	_add_louver_panel_x(accent_grp, 8.42, -1.0, 5.1, 9.1, 3.35, 7.10)
+	# --- B. 现代学园通高网格大玻璃幕墙 ---
+	_add_curtain_glass_z(accent_grp, 4.48, -1.0, -21.6, -18.2, 3.85, 5.82, 3, 2)
+	_add_curtain_glass_z(accent_grp, 4.48, -1.0, -8.3, -1.1, 3.85, 5.82, 5, 2)
+	_add_curtain_glass_z(accent_grp, 4.48, -1.0, -8.3, -1.1, 0.70, 3.45, 5, 2)
+	_add_curtain_glass_z(accent_grp, -6.42, 1.0, 3.2, 7.6, 3.65, 8.05, 4, 3)
+	_add_curtain_glass_z(accent_grp, 23.48, 1.0, -7.8, -2.8, 0.95, 3.35, 4, 2)
+	_add_curtain_glass_z(accent_grp, 23.48, 1.0, -7.8, -2.8, 3.80, 8.95, 4, 3)
+	# [焦点 4] A 樱花大道东侧教学楼楼梯间通高玻璃（放在 Z=+4.2..+9.6 彻底避让 Z=1.5 处的宣传海报！）
+	_add_curtain_glass_z(accent_grp, 35.0, -1.0, 4.2, 9.6, 0.95, 3.35, 4, 2)
+	_add_curtain_glass_z(accent_grp, 35.0, -1.0, 4.2, 9.6, 3.80, 8.95, 4, 3)
+	# [焦点 5] 蓝方升旗中庭北主楼中央对称格窗幕墙（收紧在 X=-5.4..-2.4 与 +2.4..+5.2，完美避开 X=7.0 窗口与 X=1.0 挂钟）
+	_add_curtain_glass_x(accent_grp, -32.0, 1.0, -5.4, -2.4, 3.95, 11.10, 2, 4)
+	_add_curtain_glass_x(accent_grp, -32.0, 1.0, 2.4, 5.2, 3.95, 11.10, 2, 4)
+	_add_curtain_glass_x(accent_grp, -32.0, 1.0, -29.2, -20.2, 5.10, 11.10, 6, 3)
+	_add_curtain_glass_z(accent_grp, -35.5, 1.0, -24.2, -17.4, 5.10, 10.60, 5, 3)
+	_add_curtain_glass_x(accent_grp, 8.42, -1.0, 5.2, 9.0, 3.60, 7.00, 3, 2)
 
-	# --- 3) 精致校园铝框宣传海报（装点广场侧翼、校门北白墙与二楼连廊内墙，彻底告别毛坯大白板！）---
-	# 校门右侧面向蓝方广场的大白墙（WestWingMid_North 北立面一楼）挂 16:9 校园主视觉宣传栏
-	_add_framed_poster_x(accent_grp, -13.00, -1.0, -10.4, 2.55, 2.72, 1.54, POSTER_MAIN_16X9)
-	# 蓝方广场西侧翼 WestWingNorth 东墙一楼挂桃奈竖版学园海报
-	_add_framed_poster_z(accent_grp, -8.50, 1.0, -28.2, 2.65, 1.36, 1.82, POSTER_TAONAI)
-	# 二楼玻璃连廊内侧东墙挂青岚 & 凌雪双海报（严格居中避让 Z=-15.0/-10.5/-6.0/-2.0 走廊壁灯，零穿模！）
+	# --- C. 中路与 A 大道石板人行道台缘 + 排水沟盖板 + 二楼阳台绿植 ---
+	_build_sidewalks_and_balcony_greenery(accent_grp)
+
+	# --- D. 精致校园海报（严格避开窗洞与人行通道）---
+	_add_framed_poster_x(accent_grp, -13.00, -1.0, -10.4, 2.25, 2.72, 1.54, POSTER_MAIN_16X9)
+	_add_framed_poster_z(accent_grp, -8.50, 1.0, -28.2, 2.35, 1.36, 1.82, POSTER_TAONAI)
 	_add_framed_poster_z(accent_grp, 9.82, -1.0, -12.6, 4.78, 1.24, 1.65, POSTER_QINGLAN)
 	_add_framed_poster_z(accent_grp, 9.82, -1.0, -8.25, 4.78, 1.24, 1.65, POSTER_LINGXUE)
-	# 二楼楼梯南端迎面背墙挂 16:9 学园海报
-	_add_framed_poster_x(accent_grp, 8.42, -1.0, 7.1, 4.95, 2.56, 1.44, POSTER_MAIN_16X9)
 
 
 func _set_node_mat(n: Node, mat: Material) -> void:
@@ -231,44 +206,130 @@ func _set_node_mat(n: Node, mat: Material) -> void:
 		(n as MeshInstance3D).material_override = mat
 
 
-func _add_brick_wainscot_z(parent: Node3D, wall_x: float, nx: float, z1: float, z2: float, base_y: float, h: float) -> void:
+func _add_plinth_and_belt_z(parent: Node3D, wall_x: float, nx: float, z1: float, z2: float, base_y: float, belt_y: float) -> void:
 	var span: float = absf(z2 - z1)
 	var cz: float = (z1 + z2) * 0.5
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.025, base_y + h * 0.5, cz), Vector3(0.05, h, span), _mat_brick)
-	# 顶部白色石材压顶线脚
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.048, base_y + h + 0.04, cz), Vector3(0.095, 0.08, span + 0.04), _std_mats["brick_cap"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.025, base_y + 0.21, cz), Vector3(0.05, 0.42, span), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.04, base_y + 0.43, cz), Vector3(0.08, 0.04, span + 0.04), _std_mats["brick_cap"])
+	if belt_y > base_y + 1.0:
+		_add_panel_box(parent, Vector3(wall_x + nx * 0.025, belt_y, cz), Vector3(0.05, 0.24, span), _std_mats["belt_blue"])
 
 
-func _add_brick_wainscot_x(parent: Node3D, wall_z: float, nz: float, x1: float, x2: float, base_y: float, h: float) -> void:
+func _add_plinth_and_belt_x(parent: Node3D, wall_z: float, nz: float, x1: float, x2: float, base_y: float, belt_y: float) -> void:
 	var span: float = absf(x2 - x1)
 	var cx: float = (x1 + x2) * 0.5
-	_add_panel_box(parent, Vector3(cx, base_y + h * 0.5, wall_z + nz * 0.025), Vector3(span, h, 0.05), _mat_brick)
-	_add_panel_box(parent, Vector3(cx, base_y + h + 0.04, wall_z + nz * 0.048), Vector3(span + 0.04, 0.08, 0.095), _std_mats["brick_cap"])
+	_add_panel_box(parent, Vector3(cx, base_y + 0.21, wall_z + nz * 0.025), Vector3(span, 0.42, 0.05), _std_mats["curb_stone"])
+	_add_panel_box(parent, Vector3(cx, base_y + 0.43, wall_z + nz * 0.04), Vector3(span + 0.04, 0.04, 0.08), _std_mats["brick_cap"])
+	if belt_y > base_y + 1.0:
+		_add_panel_box(parent, Vector3(cx, belt_y, wall_z + nz * 0.025), Vector3(span, 0.24, 0.05), _std_mats["belt_blue"])
 
 
-func _add_louver_panel_z(parent: Node3D, wall_x: float, nx: float, z1: float, z2: float, y1: float, y2: float) -> void:
+func _add_curtain_glass_z(parent: Node3D, wall_x: float, nx: float, z1: float, z2: float, y1: float, y2: float, cols: int, rows: int) -> void:
 	var span: float = absf(z2 - z1)
 	var h: float = absf(y2 - y1)
 	var cz: float = (z1 + z2) * 0.5
 	var cy: float = (y1 + y2) * 0.5
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.035, cy, cz), Vector3(0.07, h, span), _mat_louvers)
-	# 四周精致深藏青金属收边框
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.055, y2 + 0.04, cz), Vector3(0.11, 0.09, span + 0.14), _std_mats["louver_trim"])
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.055, y1 - 0.04, cz), Vector3(0.11, 0.09, span + 0.14), _std_mats["louver_trim"])
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.055, cy, z1 - 0.04), Vector3(0.11, h + 0.14, 0.09), _std_mats["louver_trim"])
-	_add_panel_box(parent, Vector3(wall_x + nx * 0.055, cy, z2 + 0.04), Vector3(0.11, h + 0.14, 0.09), _std_mats["louver_trim"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.015, cy, cz), Vector3(0.02, h - 0.06, span - 0.06), _std_mats["room_back"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.032, cy, cz), Vector3(0.02, h - 0.08, span - 0.08), _std_mats["window_glass"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.048, y2, cz), Vector3(0.10, 0.09, span + 0.08), _std_mats["frame_navy"])
+	_add_panel_box(parent, Vector3(wall_x + nx * 0.048, y1, cz), Vector3(0.10, 0.09, span + 0.08), _std_mats["sill_white"])
+	for ci in range(cols + 1):
+		var mz: float = lerpf(z1, z2, float(ci) / float(cols))
+		_add_panel_box(parent, Vector3(wall_x + nx * 0.048, cy, mz), Vector3(0.09, h + 0.04, 0.06), _std_mats["frame_navy"])
+	for ri in range(1, rows):
+		var my: float = lerpf(y1, y2, float(ri) / float(rows))
+		_add_panel_box(parent, Vector3(wall_x + nx * 0.048, my, cz), Vector3(0.09, 0.06, span), _std_mats["frame_navy"])
 
 
-func _add_louver_panel_x(parent: Node3D, wall_z: float, nz: float, x1: float, x2: float, y1: float, y2: float) -> void:
+func _add_curtain_glass_x(parent: Node3D, wall_z: float, nz: float, x1: float, x2: float, y1: float, y2: float, cols: int, rows: int) -> void:
 	var span: float = absf(x2 - x1)
 	var h: float = absf(y2 - y1)
 	var cx: float = (x1 + x2) * 0.5
 	var cy: float = (y1 + y2) * 0.5
-	_add_panel_box(parent, Vector3(cx, cy, wall_z + nz * 0.035), Vector3(span, h, 0.07), _mat_louvers)
-	_add_panel_box(parent, Vector3(cx, y2 + 0.04, wall_z + nz * 0.055), Vector3(span + 0.14, 0.09, 0.11), _std_mats["louver_trim"])
-	_add_panel_box(parent, Vector3(cx, y1 - 0.04, wall_z + nz * 0.055), Vector3(span + 0.14, 0.09, 0.11), _std_mats["louver_trim"])
-	_add_panel_box(parent, Vector3(x1 - 0.04, cy, wall_z + nz * 0.055), Vector3(0.09, h + 0.14, 0.11), _std_mats["louver_trim"])
-	_add_panel_box(parent, Vector3(x2 + 0.04, cy, wall_z + nz * 0.055), Vector3(0.09, h + 0.14, 0.11), _std_mats["louver_trim"])
+	_add_panel_box(parent, Vector3(cx, cy, wall_z + nz * 0.015), Vector3(span - 0.06, h - 0.06, 0.02), _std_mats["room_back"])
+	_add_panel_box(parent, Vector3(cx, cy, wall_z + nz * 0.032), Vector3(span - 0.08, h - 0.08, 0.02), _std_mats["window_glass"])
+	_add_panel_box(parent, Vector3(cx, y2, wall_z + nz * 0.048), Vector3(span + 0.08, 0.09, 0.10), _std_mats["frame_navy"])
+	_add_panel_box(parent, Vector3(cx, y1, wall_z + nz * 0.048), Vector3(span + 0.08, 0.09, 0.10), _std_mats["sill_white"])
+	for ci in range(cols + 1):
+		var mx: float = lerpf(x1, x2, float(ci) / float(cols))
+		_add_panel_box(parent, Vector3(mx, cy, wall_z + nz * 0.048), Vector3(0.06, h + 0.04, 0.09), _std_mats["frame_navy"])
+	for ri in range(1, rows):
+		var my: float = lerpf(y1, y2, float(ri) / float(rows))
+		_add_panel_box(parent, Vector3(cx, my, wall_z + nz * 0.048), Vector3(span, 0.06, 0.09), _std_mats["frame_navy"])
+
+
+func _build_sidewalks_and_balcony_greenery(parent: Node3D) -> void:
+	var sw := Node3D.new()
+	sw.name = "SidewalksAndGreenery"
+	parent.add_child(sw)
+
+	for sx in [24.08, 34.40]:
+		var dir_x: float = 1.0 if sx < 30.0 else -1.0
+		_add_panel_box(sw, Vector3(sx, 0.425, -3.5), Vector3(1.18, 0.04, 24.5), _std_mats["curb_stone"])
+		_add_panel_box(sw, Vector3(sx + dir_x * 0.62, 0.418, -3.5), Vector3(0.14, 0.025, 24.5), _std_mats["drain_grate"])
+	_add_panel_box(sw, Vector3(-5.85, 0.22, -4.0), Vector3(1.10, 0.04, 11.2), _std_mats["curb_stone"])
+	_add_panel_box(sw, Vector3(-5.26, 0.213, -4.0), Vector3(0.12, 0.025, 11.2), _std_mats["drain_grate"])
+	_add_panel_box(sw, Vector3(3.85, 0.22, -4.0), Vector3(1.10, 0.04, 11.2), _std_mats["curb_stone"])
+	_add_panel_box(sw, Vector3(3.26, 0.213, -4.0), Vector3(0.12, 0.025, 11.2), _std_mats["drain_grate"])
+
+	if ResourceLoader.exists(PROP_BUSH):
+		var packed := load(PROP_BUSH) as PackedScene
+		if packed != null:
+			var foliage_mat: Material = _mk_mat(Color(0.36, 0.68, 0.40), 0.85, 0.0)
+			if ResourceLoader.exists("res://scripts/world/starview/starview_foliage_cel.gdshader") and ResourceLoader.exists("res://assets/maps/starview_academy/textures/stylized/foliage_leaf_cluster.png"):
+				var fsh := load("res://scripts/world/starview/starview_foliage_cel.gdshader") as Shader
+				var ftex := load("res://assets/maps/starview_academy/textures/stylized/foliage_leaf_cluster.png") as Texture2D
+				if fsh != null and ftex != null:
+					var sm := ShaderMaterial.new()
+					sm.shader = fsh
+					sm.set_shader_parameter("albedo_texture", ftex)
+					sm.set_shader_parameter("tint_color", Color(0.95, 1.0, 0.94))
+					sm.set_shader_parameter("shadow_tint", Vector3(0.54, 0.76, 0.74))
+					sm.set_shader_parameter("shadow_lift", 0.52)
+					sm.set_shader_parameter("lit_tint", Vector3(1.10, 1.04, 0.92))
+					sm.set_shader_parameter("sss_color", Vector3(0.88, 0.98, 0.66))
+					sm.set_shader_parameter("sss_strength", 0.24)
+					sm.set_shader_parameter("wind_strength", 0.025)
+					sm.set_shader_parameter("wind_min_y", 0.08)
+					foliage_mat = sm
+			for spot in [
+				{"p": Vector3(24.05, 0.72, -13.6), "s": Vector3(0.62, 0.68, 0.62), "pot": Vector3(0.95, 0.32, 0.95), "base_y": 0.44},
+				{"p": Vector3(24.05, 0.72, 5.8),   "s": Vector3(0.70, 0.74, 0.70), "pot": Vector3(1.05, 0.34, 1.05), "base_y": 0.44},
+				{"p": Vector3(34.45, 0.72, -11.2), "s": Vector3(0.66, 0.72, 0.66), "pot": Vector3(1.00, 0.32, 1.00), "base_y": 0.44},
+				{"p": Vector3(34.45, 0.72, 4.2),   "s": Vector3(0.64, 0.68, 0.64), "pot": Vector3(0.95, 0.32, 0.95), "base_y": 0.44},
+				{"p": Vector3(-5.85, 0.50, -7.6),  "s": Vector3(0.58, 0.64, 0.58), "pot": Vector3(0.88, 0.30, 0.88), "base_y": 0.24},
+				{"p": Vector3(3.85, 0.50, -6.8),   "s": Vector3(0.58, 0.64, 0.58), "pot": Vector3(0.88, 0.30, 0.88), "base_y": 0.24},
+				{"p": Vector3(23.72, 4.35, -11.4), "s": Vector3(0.36, 0.46, 0.88), "pot": Vector3(0.32, 0.22, 1.35), "base_y": 4.24},
+				{"p": Vector3(23.72, 4.35, -0.4),  "s": Vector3(0.36, 0.46, 0.88), "pot": Vector3(0.32, 0.22, 1.35), "base_y": 4.24},
+				{"p": Vector3(34.76, 4.65, -7.0),  "s": Vector3(0.36, 0.46, 0.88), "pot": Vector3(0.32, 0.22, 1.35), "base_y": 4.54},
+			]:
+				var pot_sz := spot["pot"] as Vector3
+				var base_y: float = float(spot["base_y"])
+				var pos := spot["p"] as Vector3
+				_add_panel_box(sw, Vector3(pos.x, base_y + pot_sz.y * 0.5, pos.z), pot_sz, _std_mats["curb_stone"])
+				var b_inst := packed.instantiate() as Node3D
+				b_inst.position = pos
+				b_inst.scale = spot["s"] as Vector3
+				for gi in b_inst.find_children("*", "GeometryInstance3D", true, false):
+					(gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					if gi is MeshInstance3D:
+						(gi as MeshInstance3D).material_override = foliage_mat
+				sw.add_child(b_inst)
+
+	# 3) A 大道西侧人行道靠墙错落停放 2 辆通学单车（呼应概念图左侧樱花树下生活感）
+	if ResourceLoader.exists(PROP_BIKE):
+		var packed_bike := load(PROP_BIKE) as PackedScene
+		if packed_bike != null:
+			for bk in [
+				{"p": Vector3(24.22, 0.445, -7.2), "yaw": 12.0, "lean": -6.0},
+				{"p": Vector3(24.18, 0.445, -6.3), "yaw": -8.0, "lean": 5.0},
+			]:
+				var bike := packed_bike.instantiate() as Node3D
+				bike.position = bk["p"] as Vector3
+				bike.rotation_degrees = Vector3(float(bk["lean"]), float(bk["yaw"]), 0.0)
+				for gi in bike.find_children("*", "GeometryInstance3D", true, false):
+					(gi as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				sw.add_child(bike)
 
 
 func _add_panel_box(parent: Node3D, center: Vector3, sz: Vector3, mat: Material) -> void:
@@ -378,8 +439,8 @@ func _build_batched_3d_windows(holder: Node3D) -> void:
 	# 5) A 樱花大道东侧教学楼（朝 -X，X = 35.0，二三层疏密成组，中段留白配路灯樱花！）
 	_queue_win_row_z(35.0, -1.0, [-28.8, -25.2, -21.6], 6.10, Vector2(1.0, 0.96))
 	_queue_win_row_z(35.0, -1.0, [-28.8, -25.2, -21.6], 9.25, Vector2(1.0, 0.92))
-	_queue_win_row_z(35.0, -1.0, [-14.2, -10.6, -7.0, -1.6, 5.4, 9.0, 12.6, 16.2], 5.55, Vector2(1.0, 1.0))
-	_queue_win_row_z(35.0, -1.0, [-14.2, -10.6, -7.0, -1.6, 5.4, 9.0, 12.6, 16.2], 8.95, Vector2(1.0, 0.92))
+	_queue_win_row_z(35.0, -1.0, [-14.2, -10.6, -7.0, -1.6, 12.6, 16.2], 5.55, Vector2(1.0, 1.0))
+	_queue_win_row_z(35.0, -1.0, [-14.2, -10.6, -7.0, -1.6, 12.6, 16.2], 8.95, Vector2(1.0, 0.92))
 
 	# 6) B 体育馆西侧主墙（朝 +X，X = -35.5，两侧高窗夹中间木格栅幕墙）
 	_queue_win_row_z(-35.5, 1.0, [-28.8, -13.6], 6.45, Vector2(1.05, 0.92))
