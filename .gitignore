@@ -25,3 +25,22 @@ desktop.ini
 .vscode/
 .idea/
 *.log
+
+# [M2-6A] GodotSteam 开发期 AppID
+# steam_appid.txt 内容仅「480」（Spacewar 测试位），体积极小，统一提交以保证全组测试 AppID 一致。
+# 若切换正式 AppID，改这里 + 环境变量 MOESTRIKE_STEAM_APPID，不要把正式 AppID 的文件提交上来。
+
+# [M2-6A] GodotSteam 平台运行库：仓库只收 Windows / Linux 64 位（合计约 18MB）。
+# Android / macOS / 32 位 / arm64 平台库体积大（androidarm64 单项 33MB），按需从官方 release
+# 解压到本目录即可，不进仓库。缺平台库时编辑器只会对该平台报缺失，Windows/Linux 不受影响。
+addons/godotsteam/androidarm64/
+addons/godotsteam/osx/
+addons/godotsteam/linux32/
+addons/godotsteam/linuxarm64/
+addons/godotsteam/win32/
+
+# [M2-6A] 压测 / 专用服 / Steam 回调临时日志目录
+logs/
+
+# [M2-6A] GodotSteam 插件更新器留下的「~」前缀旧库备份，属本地产物
+addons/godotsteam/**/~*

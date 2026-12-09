@@ -21,6 +21,7 @@ config/icon="res://icon.svg"
 SettingsManager="*res://scripts/autoload/SettingsManager.gd"
 WeaponDB="*res://scripts/autoload/WeaponDB.gd"
 SkinDB="*res://scripts/autoload/SkinDB.gd"
+SteamManager="*res://scripts/autoload/SteamManager.gd"
 NetworkManager="*res://scripts/autoload/NetworkManager.gd"
 GameManager="*res://scripts/autoload/GameManager.gd"
 

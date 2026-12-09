@@ -60,6 +60,11 @@ const JOIN_TIMEOUT_SEC: float = 8.0
 ## 连接世代号：每次 join / disconnect 自增，旧计时器回调发现世代号不符就自动作废，避免误伤新连接
 var _join_generation: int = 0
 
+## M2-6A：Steam 大厅 / 快速匹配管理器（未装插件或未登录时为 null，整条 Steam 链路自动跳过）
+var steam_manager: Node = null
+## M2-6A：当前对局是否跑在 Steam 传输（SDR 中继）上，决定大厅文案与退房时机
+var using_steam_transport: bool = false
+
 
 func _ready() -> void:
 	# 绑定 Godot 多人底层事件
@@ -68,6 +73,13 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+
+	# M2-6A：绑定 Steam 大厅事件。SteamManager 在 [autoload] 里排在本节点之前，
+	# 无头服 / 未装插件时它只会 emit(false)，这里依旧是安全空绑定。
+	steam_manager = TransportAdapter.get_steam_manager()
+	if steam_manager != null and steam_manager.has_signal("lobby_joined"):
+		steam_manager.connect("lobby_joined", Callable(self, "_on_steam_lobby_joined"))
+
 
 
 ## 判断当前进程是否以无头/专用服务端模式启动
@@ -149,6 +161,8 @@ func _apply_dedicated_config(port: int) -> int:
 ## 启动纯专用服务端（不生成房主角色，适合云服务器或独立窗口）
 func start_dedicated_server(port: int = DEFAULT_PORT) -> Error:
 	disconnect_network()
+	# M2-6A：专用服永远是 ENet 直连，避免上一局遗留的 Steam 传输污染本次建房
+	transport = TransportAdapter.create_default()
 	var resolved_port: int = _apply_dedicated_config(port)
 	# M2-5B：经由传输层抽象建房（ENet 适配器内部仍是 ENetMultiplayerPeer.create_server，行为不变）
 	var peer: MultiplayerPeer = transport.create_server(resolved_port, MAX_CLIENTS)
@@ -173,6 +187,9 @@ func start_dedicated_server(port: int = DEFAULT_PORT) -> Error:
 ## 启动主机并作为房主参战（本地双开最常用）
 func start_host_and_play(port: int = DEFAULT_PORT, player_name: String = "", team: int = TEAM_BLUE) -> Error:
 	disconnect_network()
+	# M2-6A：ENet 链路必须显式回到默认传输（上一局可能是 Steam 传输入口）
+	transport = TransportAdapter.create_default()
+	using_steam_transport = false
 	local_player_name = _sanitize_name(player_name)
 	local_team = clampi(team, TEAM_BLUE, TEAM_RED)
 
@@ -199,9 +216,175 @@ func start_host_and_play(port: int = DEFAULT_PORT, player_name: String = "", tea
 	return OK
 
 
+## ==============================================================================
+## M2-6A：Steam 传输建房 / 加房（Steam Datagram Relay 中继，双方都无需公网 IP）
+## 与 ENet 链路完全并行：ENet 的建房 / 加房 / 专用服 / 靶场逻辑一行未改。
+## ==============================================================================
+
+## 以 Steam 传输建房并作为房主参战。
+## 复用 ENet 版全部花名册 / 配置 / BOT 补位逻辑，只把底层传输换成 SteamTransport；
+## 进人后由 server_register_player -> sync_bots_to_match_config 自动用真人替换同阵营 BOT。
+func start_steam_host_and_play(mode: String = "tdm", team_size: int = 5, enable_bots: bool = true,
+		bot_difficulty: int = 1, player_name: String = "", team: int = -1,
+		lobby_id: int = 0) -> Error:
+	disconnect_network()
+	local_player_name = _sanitize_name(player_name if not player_name.strip_edges().is_empty() else _steam_persona())
+	local_team = clampi(team if team >= 0 else TEAM_BLUE, TEAM_BLUE, TEAM_RED)
+
+	var safe_size: int = clampi(team_size, 1, 8)
+	match_config = {
+		"mode": mode if (mode == "defuse" or mode == "tdm") else "tdm",
+		"team_size": safe_size,
+		"max_players": clampi(safe_size * 2, 2, MAX_CLIENTS),
+		"enable_bots": enable_bots,
+		"bot_difficulty": clampi(bot_difficulty, 0, 3),
+	}
+
+	var steam := _steam_transport()
+	if steam == null:
+		status_message.emit("Steam 传输不可用，已回退 ENet 局域网建房")
+		return start_host_and_play(DEFAULT_PORT, local_player_name, local_team)
+
+	transport = steam
+	var peer: MultiplayerPeer = transport.create_server(_steam_virtual_port(), MAX_CLIENTS)
+	var err: Error = transport.last_error
+	if peer == null or err != OK:
+		transport = TransportAdapter.create_default()
+		using_steam_transport = false
+		var msg := "Steam 建房失败，错误码：%d（已回退 ENet 建房）" % err
+		push_warning("[NetworkManager] " + msg)
+		status_message.emit(msg)
+		return start_host_and_play(DEFAULT_PORT, local_player_name, local_team)
+
+	multiplayer.multiplayer_peer = peer
+	is_dedicated_server = false
+	in_match = true
+	players.clear()
+	using_steam_transport = true
+
+	# 房主（peer_id = 1）直接登记到权威花名册
+	players[1] = _make_player_record(1, local_player_name, local_team)
+	print("[NetworkManager] Steam 主机建房成功（Lobby %d），房主：%s" % [lobby_id, local_player_name])
+	status_message.emit("Steam 房间已创建（SDR 中继），正在进入战局...")
+	server_started.emit()
+	player_list_changed.emit()
+	_sync_steam_lobby_humans()
+	match_started.emit()
+	return OK
+
+
+## 通过 Steam SDR 中继连接房主（host_steam_id 为房主的 SteamID64）
+func join_steam_host(host_steam_id: int, player_name: String = "", team: int = -1, lobby_id: int = 0) -> Error:
+	disconnect_network()
+	var generation: int = _join_generation
+	local_player_name = _sanitize_name(player_name if not player_name.strip_edges().is_empty() else _steam_persona())
+	local_team = clampi(team if team >= 0 else TEAM_BLUE, TEAM_BLUE, TEAM_RED)
+
+	if host_steam_id == 0:
+		var bad_msg := "房间缺少房主 SteamID，无法空降"
+		status_message.emit(bad_msg)
+		connection_failed.emit()
+		return ERR_INVALID_PARAMETER
+
+	var steam := _steam_transport()
+	if steam == null:
+		var no_steam := "Steam 传输不可用，请改用 ENet 直连"
+		status_message.emit(no_steam)
+		connection_failed.emit()
+		return ERR_UNAVAILABLE
+
+	transport = steam
+	var peer: MultiplayerPeer = transport.create_client(str(host_steam_id), _steam_virtual_port())
+	var err: Error = transport.last_error
+	if peer == null or err != OK:
+		transport = TransportAdapter.create_default()
+		using_steam_transport = false
+		var msg := "通过 Steam 连接房主 %s 失败，错误码：%d" % [str(host_steam_id), err]
+		push_warning("[NetworkManager] " + msg)
+		status_message.emit(msg)
+		connection_failed.emit()
+		return err
+
+	multiplayer.multiplayer_peer = peer
+	is_dedicated_server = false
+	in_match = false
+	players.clear()
+	using_steam_transport = true
+	print("[NetworkManager] 正在通过 Steam SDR 连接房主 %s（Lobby %d）..." % [str(host_steam_id), lobby_id])
+	status_message.emit("正在通过 Steam 中继空降房主所在对局...")
+	_arm_join_timeout(generation)
+	return OK
+
+
+## SteamMultiplayerPeer 的虚拟端口（与 TransportAdapter.SteamTransport.VIRTUAL_PORT 保持一致）
+func _steam_virtual_port() -> int:
+	return 27015
+
+
+## 取一个可用的 Steam 传输；Steam 未就绪 / 插件缺失 / 无头服 时返回 null
+func _steam_transport() -> TransportAdapter:
+	if steam_manager == null:
+		steam_manager = TransportAdapter.get_steam_manager()
+	if steam_manager == null or not steam_manager.has_method("is_steam_ready"):
+		return null
+	if not bool(steam_manager.call("is_steam_ready")):
+		return null
+	return TransportAdapter.create_steam()
+
+
+func _steam_persona() -> String:
+	if steam_manager == null:
+		steam_manager = TransportAdapter.get_steam_manager()
+	if steam_manager == null or not steam_manager.has_method("get_persona_name"):
+		return ""
+	return String(steam_manager.call("get_persona_name"))
+
+
+## SteamManager 广播 lobby_joined 后由本节点真正建房 / 建连
+func _on_steam_lobby_joined(lobby_id: int, is_host: bool, meta: Dictionary) -> void:
+	var opts: Dictionary = {}
+	if meta.get("_local") is Dictionary:
+		opts = (meta["_local"] as Dictionary).duplicate(true)
+
+	var mode := String(opts.get("mode", meta.get("mode", "tdm")))
+	var team_size := int(opts.get("team_size", 5))
+	var enable_bots := bool(opts.get("enable_bots", true))
+	var bot_diff := int(opts.get("bot_difficulty", 1))
+	var pname := String(opts.get("player_name", ""))
+	var team := int(opts.get("team", -1))
+
+	if is_host:
+		start_steam_host_and_play(mode, team_size, enable_bots, bot_diff, pname, team, lobby_id)
+		return
+
+	var host_steam_id := int(meta.get("host_steam_id", 0))
+	if host_steam_id == 0:
+		status_message.emit("房间元数据缺少房主 SteamID，无法空降")
+		return
+	join_steam_host(host_steam_id, pname, team, lobby_id)
+
+
+## 把当前真人数量写回 Steam 大厅元数据（humans / state），让房间列表实时准确
+func _sync_steam_lobby_humans() -> void:
+	if steam_manager == null:
+		return
+	if not steam_manager.has_method("update_lobby_humans"):
+		return
+	if multiplayer.multiplayer_peer == null or not multiplayer.is_server():
+		return
+	var humans := 0
+	for pid in players.keys():
+		if not is_bot_id(int(pid)):
+			humans += 1
+	steam_manager.call("update_lobby_humans", humans)
+
+
 ## 客户端加入远程/本地服务器
 func join_server(ip: String, port: int = DEFAULT_PORT, player_name: String = "", team: int = TEAM_BLUE) -> Error:
 	disconnect_network()
+	# M2-6A：ENet 链路必须显式回到默认传输
+	transport = TransportAdapter.create_default()
+	using_steam_transport = false
 	# 世代号在 disconnect 之后取，保证本次连接的超时计时器只对本次连接有效
 	var generation: int = _join_generation
 	local_player_name = _sanitize_name(player_name)
@@ -256,6 +439,8 @@ func _arm_join_timeout(generation: int) -> void:
 ## 启动单人离线「靶场训练场」（使用 OfflineMultiplayerPeer，零端口冲突、一键秒进！）
 func start_training_range(player_name: String = "", team: int = TEAM_BLUE) -> Error:
 	disconnect_network()
+	transport = TransportAdapter.create_default()
+	using_steam_transport = false
 	local_player_name = _sanitize_name(player_name)
 	local_team = clampi(team, TEAM_BLUE, TEAM_RED)
 
@@ -296,6 +481,10 @@ func disconnect_network() -> void:
 ## 主动退出对局返回大厅
 func leave_match_to_lobby() -> void:
 	disconnect_network()
+	using_steam_transport = false
+	# M2-6A：Steam 房主/客户端都要退出 Steam Lobby，否则会残留在公开房间列表里
+	if steam_manager != null and steam_manager.has_method("leave_current_lobby"):
+		steam_manager.call("leave_current_lobby")
 	status_message.emit("已退出战局")
 	returned_to_lobby.emit()
 
@@ -448,6 +637,8 @@ func _on_peer_disconnected(id: int) -> void:
 		players.erase(id)
 		sync_bots_to_match_config()
 		broadcast_player_list()
+		# M2-6A：真人掉线后 Steam 房间列表里的真人计数要立刻回落
+		_sync_steam_lobby_humans()
 
 
 func _on_connected_to_server() -> void:
@@ -504,6 +695,8 @@ func server_register_player(player_name: String, team: int, character_id: String
 	# 真人加入后自动平衡 BOT（替换同队多余 BOT），并把完整花名册广播给所有人
 	sync_bots_to_match_config()
 	broadcast_player_list()
+	# M2-6A：真人数变化立即回写 Steam 大厅元数据（humans / state），保持房间列表 X/10 准确
+	_sync_steam_lobby_humans()
 	# M2-5A：先把本局的 mode / team_size 等建房配置下发，客户端据此初始化正确的模式控制器
 	client_enter_match.rpc_id(sender_id, match_config.duplicate(true))
 	# 中途加入：补发一次完整状态快照（阶段 / 回合 / 倒计时 / 比分 / 金钱 / 背包 / 已下包 C4）

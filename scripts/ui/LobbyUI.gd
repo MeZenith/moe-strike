@@ -129,6 +129,21 @@ var btn_quick_host_tdm: Button = null
 var _join_pending: bool = false
 var _join_pending_generation: int = 0
 
+# === M2-6A：Steam 联机大厅（快速匹配 + CF 公开房间列表 + 好友邀请），纯代码构建，tscn 零改动 ===
+## 大厅右侧「联机大厅」浮层主面板
+var steam_lobby_panel: PanelContainer = null
+## 右下角独立入口按钮（不塞进 BottomRightCTA，避免挤坏原有布局）
+var btn_open_steam_lobby: Button = null
+var btn_quick_match: Button = null
+var btn_invite_friends: Button = null
+var btn_refresh_rooms: Button = null
+var match_mode_opt: OptionButton = null
+var room_list_box: VBoxContainer = null
+var steam_status_lbl: Label = null
+var match_progress_lbl: Label = null
+## 匹配/建房进行中：按钮锁死防连点
+var _matchmaking_busy: bool = false
+
 
 func _ready() -> void:
 	_init_options()
@@ -139,6 +154,8 @@ func _ready() -> void:
 	# M2-5B：样式打底之后再插动态区，避免被 _apply_night_academy_drawer_style 的批量 Label 重置覆盖
 	_setup_quick_server_presets()
 	_setup_quick_host_presets()
+	# M2-6A：Steam 联机大厅浮层（同样在样式打底之后构建）
+	_setup_steam_lobby_entry()
 	_connect_signals()
 	_setup_profile_card_interaction()
 	_select_team(_selected_team)
@@ -337,6 +354,9 @@ func _close_all_drawers() -> void:
 	drawer_host.visible = false
 	drawer_join.visible = false
 	drawer_armory.visible = false
+	# M2-6A：Steam 联机大厅浮层与三大抽屉互斥（面板内部按钮不再回调本函数）
+	if steam_lobby_panel != null and is_instance_valid(steam_lobby_panel):
+		steam_lobby_panel.visible = false
 	_set_lobby_chrome_visible(true)
 	if _menu_stage != null and _menu_stage.has_method("set_camera_mode"):
 		_menu_stage.set_camera_mode("character")
@@ -1759,3 +1779,469 @@ func _sync_drawer_top_accents() -> void:
 		var r: Rect2 = drawer.get_global_rect()
 		bar.position = r.position - origin + Vector2(6.0, 1.0)
 		bar.size = Vector2(maxf(1.0, r.size.x - 12.0), 3.0)
+
+
+## ==============================================================================
+## M2-6A：Steam 联机大厅浮层（快速匹配 + CF 经典公开房间列表 + 好友邀请）
+## 全部纯代码构建，LobbyUI.tscn 一个字节都不动。
+## ==============================================================================
+
+## 右下角「联机大厅」入口按钮 + 浮层骨架
+func _setup_steam_lobby_entry() -> void:
+	if btn_open_steam_lobby != null and is_instance_valid(btn_open_steam_lobby):
+		return
+
+	var btn := Button.new()
+	btn.name = "BtnOpenSteamLobby"
+	btn.text = "☁ 联机大厅"
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.tooltip_text = "Steam 快速匹配 / 公开房间列表 / 邀请好友"
+	btn.anchor_left = 1.0
+	btn.anchor_top = 1.0
+	btn.anchor_right = 1.0
+	btn.anchor_bottom = 1.0
+	btn.offset_left = -224.0
+	btn.offset_top = -152.0
+	btn.offset_right = -24.0
+	btn.offset_bottom = -106.0
+	btn.add_theme_font_size_override("font_size", 15)
+	_style_action_btn(btn, Color(0.09, 0.16, 0.28, 0.92), Color(0.14, 0.26, 0.42, 0.96))
+	btn.pressed.connect(_toggle_steam_lobby_panel)
+	add_child(btn)
+	btn_open_steam_lobby = btn
+	if SettingsManager != null:
+		SettingsManager.bind_button_sfx(btn, "click")
+
+	_build_steam_lobby_panel()
+	_connect_steam_signals()
+	_refresh_steam_status_bar()
+
+
+func _build_steam_lobby_panel() -> void:
+	if steam_lobby_panel != null and is_instance_valid(steam_lobby_panel):
+		return
+
+	var panel := PanelContainer.new()
+	panel.name = "SteamLobbyPanel"
+	panel.visible = false
+	panel.z_index = 18
+	panel.anchor_left = 1.0
+	panel.anchor_top = 0.5
+	panel.anchor_right = 1.0
+	panel.anchor_bottom = 0.5
+	panel.offset_left = -452.0
+	panel.offset_top = -300.0
+	panel.offset_right = -24.0
+	panel.offset_bottom = 300.0
+
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = NIGHT_GLASS
+	panel_sb.border_color = NIGHT_LINE
+	panel_sb.set_border_width_all(1)
+	panel_sb.set_corner_radius_all(10)
+	panel_sb.set_content_margin_all(14)
+	panel_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	panel_sb.shadow_size = 12
+	panel.add_theme_stylebox_override("panel", panel_sb)
+	add_child(panel)
+	steam_lobby_panel = panel
+
+	var vbox := VBoxContainer.new()
+	vbox.name = "VBox"
+	vbox.add_theme_constant_override("separation", 10)
+	panel.add_child(vbox)
+
+	# ---------- 标题行 ----------
+	var header := HBoxContainer.new()
+	header.name = "HeaderRow"
+	header.add_theme_constant_override("separation", 8)
+	var title := _make_ui_label("联机大厅 · 快速匹配", 18, NIGHT_TEXT)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+	var close_btn := Button.new()
+	close_btn.name = "BtnCloseSteamLobby"
+	close_btn.text = "✕"
+	close_btn.focus_mode = Control.FOCUS_NONE
+	close_btn.custom_minimum_size = Vector2(34, 28)
+	_style_action_btn(close_btn, Color(0.16, 0.22, 0.34, 0.9), Color(0.32, 0.16, 0.22, 0.95))
+	close_btn.pressed.connect(_close_steam_lobby_panel)
+	header.add_child(close_btn)
+	vbox.add_child(header)
+
+	# ---------- Steam 状态栏 ----------
+	steam_status_lbl = _make_ui_label("", 12, NIGHT_TEXT_MUTED)
+	steam_status_lbl.name = "SteamStatusLabel"
+	steam_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	steam_status_lbl.custom_minimum_size = Vector2(0, 30)
+	vbox.add_child(steam_status_lbl)
+
+	# ---------- ① 快速匹配 ----------
+	vbox.add_child(_make_ui_label("① 快速匹配（真人空降顶替 BOT，开局即满编）", 13, SKY_CYAN))
+
+	var mode_row := HBoxContainer.new()
+	mode_row.name = "ModeRow"
+	mode_row.add_theme_constant_override("separation", 8)
+	match_mode_opt = OptionButton.new()
+	match_mode_opt.name = "MatchModeOpt"
+	match_mode_opt.add_item("5v5 爆破", 0)
+	match_mode_opt.add_item("5v5 团竞", 1)
+	match_mode_opt.selected = 1
+	match_mode_opt.custom_minimum_size = Vector2(0, 30)
+	match_mode_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	match_mode_opt.add_theme_font_size_override("font_size", 13)
+	mode_row.add_child(match_mode_opt)
+
+	btn_invite_friends = Button.new()
+	btn_invite_friends.name = "BtnInviteSteamFriends"
+	btn_invite_friends.text = "＋ 邀请 Steam 好友"
+	btn_invite_friends.focus_mode = Control.FOCUS_NONE
+	btn_invite_friends.custom_minimum_size = Vector2(150, 30)
+	btn_invite_friends.add_theme_font_size_override("font_size", 13)
+	_style_action_btn(btn_invite_friends, Color(0.16, 0.13, 0.28, 0.92), Color(0.26, 0.18, 0.42, 0.96))
+	btn_invite_friends.pressed.connect(_on_invite_friends_pressed)
+	mode_row.add_child(btn_invite_friends)
+	vbox.add_child(mode_row)
+
+	btn_quick_match = Button.new()
+	btn_quick_match.name = "BtnQuickMatch"
+	btn_quick_match.text = "⚡ 开始匹配"
+	btn_quick_match.focus_mode = Control.FOCUS_NONE
+	btn_quick_match.custom_minimum_size = Vector2(0, 44)
+	btn_quick_match.add_theme_font_size_override("font_size", 17)
+	_style_action_btn(btn_quick_match, Color(0.10, 0.42, 0.62, 0.96), Color(0.14, 0.58, 0.82, 1.0))
+	btn_quick_match.pressed.connect(_on_start_quick_match)
+	vbox.add_child(btn_quick_match)
+
+	match_progress_lbl = _make_ui_label("待机 · 点「开始匹配」自动找房或秒开新房", 12, NIGHT_TEXT_MUTED)
+	match_progress_lbl.name = "MatchProgressLabel"
+	match_progress_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	match_progress_lbl.custom_minimum_size = Vector2(0, 18)
+	vbox.add_child(match_progress_lbl)
+
+	# ---------- ② CF 经典公开房间列表 ----------
+	var room_head := HBoxContainer.new()
+	room_head.name = "RoomHeadRow"
+	room_head.add_theme_constant_override("separation", 8)
+	var room_title := _make_ui_label("② CF 经典公开房间", 13, SKY_CYAN)
+	room_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_head.add_child(room_title)
+
+	btn_refresh_rooms = Button.new()
+	btn_refresh_rooms.name = "BtnRefreshRooms"
+	btn_refresh_rooms.text = "⟳ 刷新房间"
+	btn_refresh_rooms.focus_mode = Control.FOCUS_NONE
+	btn_refresh_rooms.custom_minimum_size = Vector2(96, 26)
+	btn_refresh_rooms.add_theme_font_size_override("font_size", 12)
+	_style_action_btn(btn_refresh_rooms, Color(0.12, 0.20, 0.32, 0.92), Color(0.18, 0.30, 0.46, 0.96))
+	btn_refresh_rooms.pressed.connect(_on_refresh_rooms_pressed)
+	room_head.add_child(btn_refresh_rooms)
+	vbox.add_child(room_head)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "RoomScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(0, 168)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+
+	room_list_box = VBoxContainer.new()
+	room_list_box.name = "RoomListBox"
+	room_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	room_list_box.add_theme_constant_override("separation", 6)
+	scroll.add_child(room_list_box)
+	_rebuild_room_list([])
+
+	# ---------- ③ 传统 ENet 入口（保留原有链路） ----------
+	vbox.add_child(_make_ui_label("③ 传统直连（ENet，无视 Steam 大厅）", 13, NIGHT_TEXT_COOL))
+
+	var enet_row := HBoxContainer.new()
+	enet_row.name = "EnetRow"
+	enet_row.add_theme_constant_override("separation", 8)
+	var btn_enet_host := Button.new()
+	btn_enet_host.name = "BtnSteamPanelEnetHost"
+	btn_enet_host.text = "创建 ENet 房间"
+	btn_enet_host.focus_mode = Control.FOCUS_NONE
+	btn_enet_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_enet_host.custom_minimum_size = Vector2(0, 30)
+	btn_enet_host.add_theme_font_size_override("font_size", 13)
+	_style_action_btn(btn_enet_host, Color(0.14, 0.18, 0.26, 0.92), Color(0.20, 0.26, 0.36, 0.96))
+	btn_enet_host.pressed.connect(func() -> void: _toggle_drawer(drawer_host, "weapon"))
+	enet_row.add_child(btn_enet_host)
+
+	var btn_enet_join := Button.new()
+	btn_enet_join.name = "BtnSteamPanelEnetJoin"
+	btn_enet_join.text = "IP 直连服务器"
+	btn_enet_join.focus_mode = Control.FOCUS_NONE
+	btn_enet_join.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn_enet_join.custom_minimum_size = Vector2(0, 30)
+	btn_enet_join.add_theme_font_size_override("font_size", 13)
+	_style_action_btn(btn_enet_join, Color(0.14, 0.18, 0.26, 0.92), Color(0.20, 0.26, 0.36, 0.96))
+	btn_enet_join.pressed.connect(func() -> void: _toggle_drawer(drawer_join, "weapon"))
+	enet_row.add_child(btn_enet_join)
+	vbox.add_child(enet_row)
+
+
+## 统一造 Label（暗夜学园冷白 / 次白 / 灰蓝三档）
+func _make_ui_label(text: String, font_size: int, color: Color) -> Label:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", color)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return lbl
+
+
+## 打开 / 收起联机大厅浮层（与三大抽屉互斥）
+func _toggle_steam_lobby_panel() -> void:
+	if steam_lobby_panel == null or not is_instance_valid(steam_lobby_panel):
+		return
+	var already_open: bool = steam_lobby_panel.visible
+	_close_all_drawers()
+	if already_open:
+		return
+	steam_lobby_panel.visible = true
+	steam_lobby_panel.modulate.a = 0.0
+	var tw := create_tween()
+	tw.tween_property(steam_lobby_panel, "modulate:a", 1.0, 0.16).set_trans(Tween.TRANS_SINE)
+	_refresh_steam_status_bar()
+	_on_refresh_rooms_pressed()
+
+
+func _close_steam_lobby_panel() -> void:
+	if steam_lobby_panel != null and is_instance_valid(steam_lobby_panel):
+		steam_lobby_panel.visible = false
+
+
+## 订阅 SteamManager 的四路信号（无头 / 未装插件时 SteamManager 只会发 ready=false，安全空转）
+func _connect_steam_signals() -> void:
+	if SteamManager == null:
+		return
+	_steam_connect("steam_status_changed", Callable(self, "_on_steam_status_changed"))
+	_steam_connect("lobby_list_updated", Callable(self, "_on_lobby_list_updated"))
+	_steam_connect("lobby_joined", Callable(self, "_on_steam_lobby_joined"))
+	_steam_connect("matchmaking_status", Callable(self, "_on_matchmaking_status"))
+
+
+func _steam_connect(signal_name: String, cb: Callable) -> void:
+	if SteamManager == null or not SteamManager.has_signal(signal_name):
+		return
+	if SteamManager.is_connected(signal_name, cb):
+		return
+	SteamManager.connect(signal_name, cb)
+
+
+## 底部状态栏文案：Steam 已连接（昵称 + AppID + SDR）或 ENet 降级提示
+func _refresh_steam_status_bar() -> void:
+	var ready: bool = SteamManager != null and SteamManager.is_steam_ready()
+	if steam_status_lbl != null and is_instance_valid(steam_status_lbl):
+		if ready:
+			steam_status_lbl.text = "● Steam 已连接 · %s（AppID %d · SDR 中继）" % [
+				SteamManager.get_persona_name(), SteamManager.get_app_id()
+			]
+			steam_status_lbl.add_theme_color_override("font_color", Color(0.45, 0.92, 0.75, 1.0))
+		else:
+			steam_status_lbl.text = "○ 未检测到 Steam（当前使用 ENet 模式）"
+			steam_status_lbl.add_theme_color_override("font_color", NIGHT_TEXT_MUTED)
+	# 加房抽屉底部那条老提示一并跟随真实状态
+	if join_transport_lbl != null and is_instance_valid(join_transport_lbl):
+		join_transport_lbl.text = "当前传输协议：%s" % ("SteamSDR（SDR 中继）" if ready else "ENet 直连")
+
+
+func _on_steam_status_changed(_ready: bool) -> void:
+	_refresh_steam_status_bar()
+
+
+## 当前选中的匹配模式（0=爆破 / 1=团竞）
+func _selected_match_mode() -> String:
+	if match_mode_opt == null or not is_instance_valid(match_mode_opt):
+		return "tdm"
+	return "defuse" if match_mode_opt.selected == 0 else "tdm"
+
+
+## 打包本地期望配置：阵营 / 人数 / BOT 难度 / 昵称，随 Steam 大厅握手回传给 NetworkManager
+func _build_local_match_opts(mode: String) -> Dictionary:
+	return {
+		"mode": mode,
+		"team_size": 5,
+		"enable_bots": true,
+		"bot_difficulty": host_bot_diff_opt.selected if host_bot_diff_opt != null else 1,
+		"player_name": host_name_edit.text.strip_edges(),
+		"team": _resolve_match_team(),
+	}
+
+
+## 「开始匹配」：Steam 就绪走一键匹配；否则提示并回退本地 5v5 + BOT 秒开局
+func _on_start_quick_match() -> void:
+	if _matchmaking_busy:
+		_show_toast("正在匹配中，请稍候…")
+		return
+
+	var mode := _selected_match_mode()
+	if SteamManager == null or not SteamManager.is_steam_ready():
+		_show_toast("未检测到 Steam（当前使用 ENet 模式），已回退本地 5v5 + BOT 开打")
+		_fallback_local_match(mode)
+		return
+
+	_matchmaking_busy = true
+	_refresh_matchmaking_buttons()
+	SteamManager.quick_match(mode, _build_local_match_opts(mode))
+
+
+## 无 Steam 兜底：直接按所选模式开一局 5v5 + BOT
+func _fallback_local_match(mode: String) -> void:
+	if host_mode_opt != null and is_instance_valid(host_mode_opt):
+		host_mode_opt.selected = 0 if mode == "defuse" else 1
+	if host_size_opt != null and is_instance_valid(host_size_opt):
+		host_size_opt.selected = 1
+	if host_bot_chk != null and is_instance_valid(host_bot_chk):
+		host_bot_chk.button_pressed = true
+	_close_steam_lobby_panel()
+	_on_start_host()
+
+
+func _on_invite_friends_pressed() -> void:
+	if SteamManager == null or not SteamManager.is_steam_ready():
+		_show_toast("未检测到 Steam（当前使用 ENet 模式），好友邀请不可用")
+		return
+	SteamManager.invite_steam_friends(_selected_match_mode())
+
+
+func _on_refresh_rooms_pressed() -> void:
+	if room_list_box == null or not is_instance_valid(room_list_box):
+		return
+	if SteamManager == null or not SteamManager.is_steam_ready():
+		_rebuild_room_list([])
+		return
+	SteamManager.request_public_lobbies("")
+
+
+func _on_lobby_list_updated(rooms: Array) -> void:
+	_rebuild_room_list(rooms)
+
+
+## 重建房间卡片列表（空列表时给出清晰的空态引导，不留白板）
+func _rebuild_room_list(rooms: Array) -> void:
+	if room_list_box == null or not is_instance_valid(room_list_box):
+		return
+	# 先 remove_child 再 queue_free：queue_free 要等到本帧末才真正摘除，
+	# 同一帧内二次刷新（连点刷新 / lobby_list_updated 连发）会残留旧卡片造成重影与计数错乱
+	for child in room_list_box.get_children():
+		room_list_box.remove_child(child)
+		child.queue_free()
+
+	if rooms.is_empty():
+		var empty := _make_ui_label("当前没有公开房间 · 点上方「开始匹配」直接开一局", 12, NIGHT_TEXT_MUTED)
+		empty.name = "RoomListEmpty"
+		empty.custom_minimum_size = Vector2(0, 40)
+		empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		room_list_box.add_child(empty)
+		return
+
+	var index := 0
+	for raw in rooms:
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		index += 1
+		room_list_box.add_child(_make_room_card(raw, index))
+
+
+## 单张房间卡片：房名 / 模式标签 / 地图 / 真人数 X/10 / 一键加入
+func _make_room_card(room: Dictionary, index: int) -> Control:
+	var card := PanelContainer.new()
+	card.name = "RoomCard%d" % index
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.11, 0.20, 0.78)
+	sb.border_color = NIGHT_LINE
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(8)
+	card.add_theme_stylebox_override("panel", sb)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	card.add_child(row)
+
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 2)
+	row.add_child(info)
+
+	var room_name := String(room.get("room_name", "未命名房间"))
+	info.add_child(_make_ui_label(room_name, 13, NIGHT_TEXT))
+
+	var mode_text := String(room.get("mode_label", SteamManager.mode_to_label(String(room.get("mode", "")))))
+	var map_text := String(room.get("map", "starview"))
+	var sub_text := "%s · 地图 %s" % [mode_text, map_text]
+	var is_self := bool(room.get("is_self", false))
+	if is_self:
+		sub_text += " · 我的房间"
+	info.add_child(_make_ui_label(sub_text, 11, NIGHT_TEXT_MUTED))
+
+	var humans := int(room.get("humans", 0))
+	var max_humans := int(room.get("max_humans", 10))
+	var count_lbl := _make_ui_label("%d/%d" % [humans, max_humans], 14, SKY_CYAN)
+	count_lbl.custom_minimum_size = Vector2(48, 0)
+	count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	count_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(count_lbl)
+
+	var join_btn := Button.new()
+	join_btn.name = "BtnJoinRoom%d" % index
+	join_btn.text = "加入"
+	join_btn.focus_mode = Control.FOCUS_NONE
+	join_btn.custom_minimum_size = Vector2(62, 30)
+	join_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	join_btn.add_theme_font_size_override("font_size", 12)
+	_style_action_btn(join_btn, Color(0.10, 0.42, 0.62, 0.96), Color(0.14, 0.58, 0.82, 1.0))
+	var lobby_id := int(room.get("lobby_id", 0))
+	join_btn.pressed.connect(func() -> void: _on_join_room_pressed(lobby_id))
+	row.add_child(join_btn)
+
+	return card
+
+
+## 加入指定公开房：交给 SteamManager（内部会 joinLobby，成功后 lobby_joined -> NetworkManager 建连）
+func _on_join_room_pressed(lobby_id: int) -> void:
+	if lobby_id == 0:
+		_show_toast("房间信息无效，请刷新列表")
+		return
+	if _matchmaking_busy:
+		_show_toast("正在处理上一个请求，请稍候…")
+		return
+	_matchmaking_busy = true
+	_refresh_matchmaking_buttons()
+	SteamManager.join_public_lobby(lobby_id, _build_local_match_opts(_selected_match_mode()))
+
+
+## NetworkManager 已按 lobby 元数据完成建房 / 建连，这里只负责收面板与提示
+func _on_steam_lobby_joined(lobby_id: int, is_host: bool, meta: Dictionary) -> void:
+	_matchmaking_busy = false
+	_refresh_matchmaking_buttons()
+	_close_steam_lobby_panel()
+	if is_host:
+		_show_toast("已建立公开房间（房间号 %d），真人匹配进来会自动顶替 BOT" % lobby_id)
+	else:
+		_show_toast("已空降公开房间 %d（%s）" % [lobby_id, String(meta.get("room_name", "对局"))])
+
+
+func _on_matchmaking_status(msg: String) -> void:
+	if match_progress_lbl != null and is_instance_valid(match_progress_lbl):
+		match_progress_lbl.text = msg
+	_show_toast(msg)
+	# 一旦收到最终状态（进房 / 建房 / 失败 / 取消）就解锁按钮
+	for keyword in ["已进入", "已加入", "已找到", "已为你", "无", "失败", "超时", "不可用", "取消"]:
+		if msg.find(keyword) >= 0:
+			_matchmaking_busy = false
+			break
+	_refresh_matchmaking_buttons()
+
+
+## 匹配/建房期间锁住按钮，防连点重复建厅
+func _refresh_matchmaking_buttons() -> void:
+	if btn_quick_match != null and is_instance_valid(btn_quick_match):
+		btn_quick_match.disabled = _matchmaking_busy
+		btn_quick_match.text = "⋯ 匹配中" if _matchmaking_busy else "⚡ 开始匹配"
+	if btn_refresh_rooms != null and is_instance_valid(btn_refresh_rooms):
+		btn_refresh_rooms.disabled = _matchmaking_busy
+	if btn_invite_friends != null and is_instance_valid(btn_invite_friends):
+		btn_invite_friends.disabled = _matchmaking_busy
