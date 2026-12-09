@@ -38,6 +38,8 @@ const TP_MAX_PITCH: float = 1.13      # 约 +65°（从上往下看头顶）
 @onready var footstep_audio: AudioStreamPlayer3D = $FootstepAudio
 
 const BOT_AI_SCRIPT: Script = preload("res://scripts/player/BotAI.gd")
+## M2-4A：爆破模式专属战术大脑（与 TDM 的 BotAI 彻底分家，互不影响）
+const DEFUSE_BOT_AI_SCRIPT: Script = preload("res://scripts/player/DefuseBotAI.gd")
 const VRM_AVATAR_HELPER := preload("res://scripts/player/VrmAvatarController.gd")
 ## 10 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿 / 左右小腿 / 左右脚掌鞋尖），全部归属 limb 分区
 var _extra_limb_hitboxes: Array[Dictionary] = []
@@ -277,10 +279,11 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		else:
 			refresh_team_highlight(_resolve_local_viewer_team())
 
-	# 仅在服务端为 BOT 挂载 BotAI 战术大脑
+	# 仅在服务端为 BOT 挂载战术大脑：爆破模式挂 DefuseBotAI，其余模式（TDM / 靶场）保持原 BotAI
 	if is_bot and multiplayer.multiplayer_peer != null and multiplayer.is_server():
-		_bot_ai = BOT_AI_SCRIPT.new()
-		_bot_ai.name = "BotAI"
+		var is_defuse: bool = GameManager.is_defuse_mode()
+		_bot_ai = DEFUSE_BOT_AI_SCRIPT.new() if is_defuse else BOT_AI_SCRIPT.new()
+		_bot_ai.name = "DefuseBotAI" if is_defuse else "BotAI"
 		add_child(_bot_ai)
 		var diff: int = int(NetworkManager.match_config.get("bot_difficulty", 1))
 		_bot_ai.setup(self, diff)
@@ -1409,6 +1412,58 @@ func _current_bomb_site() -> String:
 	return ""
 
 
+# ==============================================================================
+# M2-4A：暴露给 DefuseBotAI 的战术接口（下包 / 拆包 / 包点与钳子查询）
+# 全部走 GameManager 权威链路，BOT 与真人共用同一套 C4 结算
+# ==============================================================================
+
+## 脚下包点（对外只读版）：DefuseBotAI 用它判断“已推进到目标包点”
+func get_bomb_site_here() -> String:
+	return _current_bomb_site()
+
+
+## 是否持有拆弹钳（蓝方 BOT 拆包 4.0s / 无钳 8.0s）
+func bot_has_defuse_kit() -> bool:
+	var mgr: Node = GameManager.defuse
+	if mgr == null or not mgr.has_method("has_defuse_kit"):
+		return false
+	return bool(mgr.has_defuse_kit(peer_id))
+
+
+## 请求真实下包：成功即触发全图 40s 倒计时与广播
+func bot_request_plant_c4(site: String = "") -> bool:
+	if not is_alive or not multiplayer.is_server():
+		return false
+	var s: String = site if not site.is_empty() else _current_bomb_site()
+	if s.is_empty() or not has_c4():
+		return false
+	var ok: bool = GameManager.request_plant_c4(peer_id, s)
+	if ok:
+		_emit_hud_state()
+	return ok
+
+
+## 请求真实拆包：成功即蓝方回合胜利
+func bot_request_defuse_c4() -> bool:
+	if not is_alive or not multiplayer.is_server():
+		return false
+	var mgr: Node = GameManager.defuse
+	if mgr == null or not bool(mgr.bomb_planted):
+		return false
+	var ok: bool = GameManager.request_defuse_c4(peer_id)
+	if ok:
+		_emit_hud_state()
+	return ok
+
+
+## 到已安装 / 掉落 C4 实体的距离（无实体返回 -1.0）
+func distance_to_active_c4() -> float:
+	var bomb: Node3D = GameManager.active_c4
+	if bomb == null or not is_instance_valid(bomb):
+		return -1.0
+	return global_position.distance_to(bomb.global_position)
+
+
 ## 丢包：在相机前方抛出 C4（掉落态），自动切回手枪/步枪
 func _drop_c4() -> void:
 	if not has_c4():
@@ -2314,6 +2369,12 @@ func _reset_death_camera_fov() -> void:
 		camera.fov = _cam_fov_base
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
+	# M2-4A 顺修：吃闪阵亡后 _tick_flash_blind 不再推进（只对存活角色 tick），
+	# 白屏残留会一路卡进观战画面 —— 死亡即彻底清空闪光状态，观战立刻恢复清晰。
+	_flash_left = 0.0
+	_flash_strength = 0.0
+	_flash_total = 0.0
+	_flash_full = 0.0
 
 
 ## 死亡时重置观战计时：0.8 秒后自动接管镜头

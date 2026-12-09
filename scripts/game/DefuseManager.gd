@@ -96,6 +96,12 @@ var _match_end_elapsed: float = 0.0
 var _spawn_index: Dictionary = {0: 0, 1: 0}
 ## 上次已广播给客户端的整数秒（顶部大计时器同步节流用）
 var _last_synced_sec: int = -1
+## M2-4A：本回合潜伏者 BOT 的团队主攻包点（"A" 或 "B"），每回合重掷，
+## 避免 5 个红方 BOT 各跑各的包点。
+var bot_attack_site: String = "A"
+## M2-4A：当前独占拆包的保卫者 BOT peer_id（0 = 无人拆包）。
+## 保证同一时间只有 1 个蓝方 BOT 读秒，其余在旁架枪掩护。
+var bot_defuser_id: int = 0
 
 
 func _ready() -> void:
@@ -301,6 +307,9 @@ func _begin_round() -> void:
 	# M2-3：清空上一回合遗留的飞行投掷物 / 烟雾 / 火海
 	GameManager.clear_all_grenades()
 	c4_carrier = 0
+	# M2-4A：每回合重掷红方 BOT 的团队主攻点，并释放上一回合的拆包独占锁
+	bot_attack_site = "A" if randf() < 0.5 else "B"
+	bot_defuser_id = 0
 
 	for pid_var in NetworkManager.players.keys():
 		var pid: int = int(pid_var)
@@ -481,6 +490,9 @@ func get_alive_counts() -> Dictionary:
 
 ## 击杀事件（GameManager 权威伤害结算里调用）：发击杀赏金
 func on_player_killed(_victim_id: int, attacker_id: int, weapon_id: String) -> void:
+	# M2-4A：拆包者阵亡立刻释放独占锁，让其他保卫者 BOT 能接手读秒
+	if _victim_id != 0 and _victim_id == bot_defuser_id:
+		bot_defuser_id = 0
 	if not running or attacker_id == 0:
 		return
 	if not NetworkManager.players.has(attacker_id):
