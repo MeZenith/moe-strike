@@ -97,6 +97,15 @@ const CUSTOM_WEAPON_TRANSFORMS: Dictionary = {
 	},
 }
 
+## M2-3.5 战术投掷物第一人称手持位姿（Blender 模型原点 = 弹体中心、Z 轴向上）
+## 屏幕右下角自然握持位：略微朝内偏转 + 拇指侧倾，切雷有 0.22s 抬手拉环、出手有 0.14s 前推挥臂
+const GRENADE_FP_TRANSFORMS: Dictionary = {
+	"he_grenade": {"pos": Vector3(0.166, -0.150, -0.320), "rot": Vector3(-6.0, -22.0, 10.0), "scale": 1.10},
+	"smoke_grenade": {"pos": Vector3(0.164, -0.152, -0.322), "rot": Vector3(-5.0, -20.0, 9.0), "scale": 1.06},
+	"flashbang": {"pos": Vector3(0.164, -0.150, -0.318), "rot": Vector3(-7.0, -24.0, 11.0), "scale": 1.08},
+	"molotov": {"pos": Vector3(0.170, -0.158, -0.330), "rot": Vector3(-4.0, -19.0, 8.0), "scale": 0.98},
+}
+
 ## 原版 CS1.6 武器回退位姿表（当某把枪用不了仓库原创枪模时使用）
 const LEGACY_WEAPON_TRANSFORMS: Dictionary = {
 	"ak47": {"pos": Vector3(0.24, -0.02, -0.04), "rot_y": -90.0, "scale": LEGACY_WEAPON_SCALE, "muzzle": Vector3(0.20, -0.10, -0.68)},
@@ -150,6 +159,12 @@ var _proc_rot_deg: Vector3 = Vector3.ZERO
 var _action_tween: Tween = null
 var _mag_tween: Tween = null
 var _is_inspecting: bool = false
+
+# M2-3.5 投掷物手持状态（切雷抬手 / 出手挥臂 / 呼吸晃动全部走程序化通道）
+var _is_grenade_fp: bool = false
+var _grenade_base_offset: Vector3 = Vector3(0.180, -0.168, -0.330)
+var _grenade_base_rot: Vector3 = Vector3(-5.0, -20.0, 9.0)
+var _breathe_time: float = 0.0
 
 
 func _ready() -> void:
@@ -238,6 +253,13 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 		_base_offset = fp_m200_offset
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
 		_weapon_pivot.rotation_degrees = fp_base_rot_deg + _recoil_rot_deg
+	elif _is_grenade_fp:
+		# 投掷物：真实握持位 + 走路 bob + 呼吸微晃（静止时也有极轻的生命感）
+		_breathe_time += delta
+		var breathe := Vector3(sin(_breathe_time * 1.9) * 0.0034, cos(_breathe_time * 2.4) * 0.0030, 0.0)
+		var breathe_rot := Vector3(cos(_breathe_time * 1.7) * 0.55, sin(_breathe_time * 1.3) * 0.45, 0.0)
+		_weapon_pivot.position = _grenade_base_offset + _bob_pos * 0.85 + breathe + _proc_pos
+		_weapon_pivot.rotation_degrees = _grenade_base_rot + breathe_rot + _proc_rot_deg
 	elif _is_baked_fp_anim:
 		_base_offset = fp_knife_offset if current_weapon_id == "knife" else (fp_awp_offset if current_weapon_id == "awp" else fp_rifle_offset)
 		_weapon_pivot.position = _base_offset + _bob_pos + _recoil_offset
@@ -267,6 +289,7 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	_is_inspecting = false
 	_is_baked_fp_anim = false
 	_is_m200_fp = false
+	_is_grenade_fp = false
 	_active_baked_clip = ""
 	_triggered_cues.clear()
 	_magazine_node = null
@@ -282,6 +305,11 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 
 	var w: Dictionary = WeaponDB.get_weapon(weapon_id)
 	if w.is_empty():
+		return
+
+	# M2-3.5 战术投掷物：举起真实 3D 模型（不再两手空空），走独立手持/挥臂动作通道
+	if String(w.get("category", "")) == "grenade":
+		_equip_grenade_model(weapon_id, w)
 		return
 
 	# M200 · 幻樱：独立 6 动作驱动器（动画共享 + 凌雪/桃奈/青岚各自独立手臂 + 呼吸灯流光脉冲）
@@ -349,6 +377,68 @@ func equip_weapon(weapon_id: String, silenced: bool = true) -> void:
 	_weapon_pivot.position = _base_offset
 	_weapon_pivot.rotation_degrees = Vector3.ZERO
 	play_draw()
+
+
+## M2-3.5 挂载战术投掷物 3D 模型：真实握持位 + 朝内倾角，缺失模型时回退程序化占位体
+func _equip_grenade_model(weapon_id: String, w: Dictionary) -> void:
+	_is_grenade_fp = true
+	_is_custom_model = true
+	_is_procedural = false
+	var cfg: Dictionary = GRENADE_FP_TRANSFORMS.get(weapon_id, {})
+	_grenade_base_offset = cfg.get("pos", Vector3(0.180, -0.168, -0.330))
+	_grenade_base_rot = cfg.get("rot", Vector3(-5.0, -20.0, 9.0))
+	var model_scale: float = float(cfg.get("scale", 1.5))
+
+	var model_path: String = String(w.get("v_model", ""))
+	if model_path.is_empty():
+		model_path = WeaponDB.resolve_viewmodel_path(weapon_id)
+	var scene: PackedScene = WeaponDB.safe_load_scene(model_path) if not model_path.is_empty() else null
+	if scene != null:
+		_weapon_instance = scene.instantiate()
+		_weapon_pivot.add_child(_weapon_instance)
+		_weapon_instance.position = Vector3.ZERO
+		_weapon_instance.rotation_degrees = Vector3.ZERO
+		_weapon_instance.scale = Vector3.ONE * model_scale
+		_apply_mesh_cull_and_shadow(_weapon_instance)
+		_anim_player = _find_animation_player(_weapon_instance)
+	else:
+		push_warning("[ViewModel] 投掷物模型缺失，回退占位体：%s" % weapon_id)
+		_weapon_instance = _create_placeholder_gun(weapon_id)
+		_weapon_pivot.add_child(_weapon_instance)
+		_weapon_instance.scale = Vector3.ONE * model_scale
+
+	_muzzle_local_pos = _grenade_base_offset
+	_weapon_pivot.position = _grenade_base_offset + Vector3(0.0, -0.150, 0.060)
+	_weapon_pivot.rotation_degrees = _grenade_base_rot + Vector3(-26.0, 0.0, 16.0)
+	play_grenade_draw()
+
+
+## 切雷抬手拉环：0.22s 从右下腹抬到握持位，干脆带回弹
+func play_grenade_draw() -> void:
+	if not _is_grenade_fp:
+		return
+	_stop_procedural_tweens()
+	_proc_pos = Vector3(0.0, -0.150, 0.060)
+	_proc_rot_deg = Vector3(-26.0, 0.0, 16.0)
+	_action_tween = create_tween()
+	_action_tween.set_parallel(true)
+	_action_tween.tween_property(self, "_proc_pos", Vector3.ZERO, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_action_tween.tween_property(self, "_proc_rot_deg", Vector3.ZERO, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var w: Dictionary = WeaponDB.get_weapon(current_weapon_id)
+	_play_foley_sound(w.get("sounds", {}).get("deploy", ""))
+
+
+## 出手挥臂：0.14s 前推 + 手腕外翻，投掷瞬间的力度全在这个动作里
+func play_grenade_throw() -> void:
+	if not _is_grenade_fp:
+		return
+	_stop_procedural_tweens()
+	_proc_pos = Vector3(0.028, 0.085, -0.140)
+	_proc_rot_deg = Vector3(-36.0, -6.0, 8.0)
+	_action_tween = create_tween()
+	_action_tween.set_parallel(true)
+	_action_tween.tween_property(self, "_proc_pos", Vector3.ZERO, 0.14).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_action_tween.tween_property(self, "_proc_rot_deg", Vector3.ZERO, 0.14).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 
 ## 按当前武器与仓库所选角色解析第一人称双臂烘焙资产路径（本地 Mod 皮肤时不强行覆盖）

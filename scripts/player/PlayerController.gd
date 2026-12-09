@@ -805,8 +805,8 @@ func _process_local_player(delta: float) -> void:
 
 	# 驱动第一人称枪模摆动与第三人称 VRM 动画
 	if view_model.has_method("update_sway"):
-		# 第三人称观察模式下第一人称枪模整体隐藏（改看角色手里的实体枪）；手持投掷物同样不显示枪模
-		view_model.visible = (scope_level == 0) and not _is_third_person and not _is_holding_grenade()
+		# 第三人称观察模式下第一人称枪模整体隐藏（改看角色手里的实体枪）；手持投掷物时显示真实 3D 投掷物
+		view_model.visible = (scope_level == 0) and not _is_third_person
 		view_model.update_sway(horiz_speed, is_on_floor(), delta)
 	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, want_fire)
 
@@ -1126,9 +1126,14 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 	else:
 		_fire_cd = float(w_cfg.get("draw_time", 0.28))
 
-	if weapon_id == "c4" or _is_grenade_id(weapon_id):
-		# C4 / 投掷物没有枪模：收起第一人称武器模型，避免上一个枪模残留在屏幕上
+	if weapon_id == "c4":
+		# C4 没有枪模：收起第一人称模型，避免上一个枪模残留在屏幕上
 		view_model.visible = false
+	elif _is_grenade_id(weapon_id):
+		# M2-3.5：投掷物必须举起真实 3D 模型（抬手拉环 + 呼吸晃动），不再两手空空
+		view_model.visible = true
+		if view_model.has_method("equip_weapon"):
+			view_model.equip_weapon(weapon_id, is_silenced)
 	else:
 		view_model.visible = true
 		if view_model.has_method("equip_weapon"):
@@ -1237,6 +1242,18 @@ func _is_grenade_id(wid: String) -> bool:
 	return String(WeaponDB.get_weapon(wid).get("category", "")) == "grenade"
 
 
+## M2-3.5 抛物线投掷的纯函数核心（便于无头断言）：
+## 出弹点 = 相机右前下方甩出（right*0.14 + fwd*0.45 - up*0.08），初速继承 35% 水平速度
+static func grenade_throw_vectors(aim: Transform3D, speed: float, lift: float, player_velocity: Vector3) -> Dictionary:
+	var forward: Vector3 = (-aim.basis.z).normalized()
+	var right: Vector3 = aim.basis.x.normalized()
+	var up: Vector3 = aim.basis.y.normalized()
+	var origin: Vector3 = aim.origin + right * 0.14 + forward * 0.45 - up * 0.08
+	var inherit: Vector3 = Vector3(player_velocity.x, 0.0, player_velocity.z) * 0.35
+	var launch: Vector3 = forward * speed + Vector3.UP * lift + inherit
+	return {"origin": origin, "launch": launch}
+
+
 ## 左键远投 / 右键低抛：扣雷 → 服务端生成弹体 → 自动切下一颗 / 主武器
 func _throw_grenade(low_arc: bool) -> void:
 	if not is_alive or round_frozen:
@@ -1254,13 +1271,15 @@ func _throw_grenade(low_arc: bool) -> void:
 		return
 	var cfg: Dictionary = WeaponDB.get_weapon(gid)
 	var aim: Transform3D = _get_aim_transform()
-	var forward: Vector3 = (-aim.basis.z).normalized()
-	var speed: float = float(cfg.get("lob_speed" if low_arc else "throw_speed", 9.0 if low_arc else 18.5))
-	var lift: float = float(cfg.get("lob_up" if low_arc else "throw_up", 1.2 if low_arc else 2.2))
-	var origin: Vector3 = aim.origin + forward * 0.35 + Vector3.DOWN * 0.05
-	var launch: Vector3 = forward * speed + Vector3.UP * lift
+	var speed: float = float(cfg.get("lob_speed" if low_arc else "throw_speed", 9.5 if low_arc else 19.5))
+	var lift: float = float(cfg.get("lob_up" if low_arc else "throw_up", 1.4 if low_arc else 2.8))
+	var vecs: Dictionary = grenade_throw_vectors(aim, speed, lift, velocity)
+	var origin: Vector3 = vecs["origin"]
+	var launch: Vector3 = vecs["launch"]
 	_fire_cd = maxf(0.45, float(cfg.get("fire_rate", 0.75)))
 	_grenade_slot_index = maxi(0, GRENADE_ORDER.find(gid))
+	if view_model.has_method("play_grenade_throw"):
+		view_model.play_grenade_throw()
 
 	var local_authority: bool = multiplayer.multiplayer_peer == null or multiplayer.is_server()
 	if local_authority:

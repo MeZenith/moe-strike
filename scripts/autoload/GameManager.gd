@@ -1148,7 +1148,7 @@ func _resolve_flashbang(at: Vector3) -> void:
 		if NetworkManager.is_bot_id(int(pid)):
 			if target.has_method("apply_flash_blind"):
 				# BOT 没有屏幕，统一折算为 2.5s 起步的战术硬直（正视 3.4s 更长）
-				target.apply_flash_blind(maxf(total, GRENADE_BOT_FLASH_STUN))
+				target.apply_flash_blind(strength, maxf(total, GRENADE_BOT_FLASH_STUN), full_time)
 		elif int(pid) == multiplayer.get_unique_id():
 			if target.has_method("apply_flash_blind"):
 				target.apply_flash_blind(strength, total, full_time)

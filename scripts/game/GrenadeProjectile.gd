@@ -14,14 +14,24 @@ const BODY_RADIUS: float = 0.12
 const WALL_BOUNCE: float = 0.48
 const GROUND_BOUNCE: float = 0.38
 
+## M2-3.5 原创投掷物模型（tools/blender_build_grenades.py 批产）与飞行翻滚参数
+const GRENADE_MODEL_DIR := "res://assets/weapons/original/grenades/"
+const SPIN_MIN: float = 10.0
+const SPIN_MAX: float = 14.0
+const BLAST_SHAKE_RANGE: float = 12.0
+
+## 模型缓存：同类型投掷物只解析一次 PackedScene
+static var _model_cache: Dictionary = {}
+
 const HE_FUSE: float = 1.6
 const FLASH_FUSE: float = 1.4
 const SMOKE_MAX_FUSE: float = 2.2
 const SMOKE_SETTLE_SPEED: float = 1.2
 const MOLOTOV_MAX_AIR: float = 2.4
 
-const SMOKE_RADIUS: float = 4.2
+const SMOKE_RADIUS: float = 4.3
 const SMOKE_DURATION: float = 15.0
+const SMOKE_HEIGHT: float = 3.2
 const FIRE_RADIUS: float = 3.4
 const FIRE_DURATION: float = 7.0
 
@@ -37,6 +47,8 @@ var _bounce_sfx_cd: float = 0.0
 var _body: Node3D = null
 var _light: OmniLight3D = null
 var _spin_axis: Vector3 = Vector3.RIGHT
+var _spin_rate: float = 11.0
+var _spark_trail: CPUParticles3D = null
 
 
 func setup(p_kind: String, p_owner_id: int, p_origin: Vector3, p_velocity: Vector3, p_visual_only: bool = false) -> void:
@@ -47,6 +59,7 @@ func setup(p_kind: String, p_owner_id: int, p_origin: Vector3, p_velocity: Vecto
 	velocity = p_velocity
 	rotation = Vector3(randf_range(-0.4, 0.4), randf_range(0.0, TAU), randf_range(-0.4, 0.4))
 	_spin_axis = Vector3(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)).normalized()
+	_spin_rate = randf_range(SPIN_MIN, SPIN_MAX)
 	if not _headless():
 		_build_body()
 	set_physics_process(true)
@@ -56,35 +69,46 @@ func _headless() -> bool:
 	return DisplayServer.get_name() == "headless"
 
 
+## 解析某类型投掷物的原创 .glb（带静态缓存；缺失返回 null 由调用方回退程序化弹体）
+static func _load_model(kind_id: String) -> PackedScene:
+	if _model_cache.has(kind_id):
+		return _model_cache[kind_id] as PackedScene
+	var path: String = GRENADE_MODEL_DIR + kind_id + ".glb"
+	var scene: PackedScene = null
+	if ResourceLoader.exists(path):
+		scene = load(path) as PackedScene
+	elif FileAccess.file_exists(path):
+		scene = load(path) as PackedScene
+	_model_cache[kind_id] = scene
+	return scene
+
+
 # ---------------------------------------------------------------- 弹体外观
 func _build_body() -> void:
 	_body = Node3D.new()
 	_body.name = "Body"
 	add_child(_body)
+	# M2-3.5：优先实例化 Blender 批产的原创 .glb（真实尺寸 0.13~0.19m，略缩到弹道手感）
+	var scene: PackedScene = _load_model(kind)
+	if scene != null:
+		var inst: Node3D = scene.instantiate()
+		_body.add_child(inst)
+		inst.scale = Vector3.ONE * 0.92
+		for node in inst.find_children("*", "MeshInstance3D", true, false):
+			var mi := node as MeshInstance3D
+			if mi != null:
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.extra_cull_margin = 1.0
+	else:
+		_build_fallback_mesh()
+
 	var glow := Color.BLACK
 	match kind:
-		"he_grenade":
-			_add_body_mesh(0.12, Color(0.24, 0.28, 0.22), false)
-			_add_body_mesh(0.055, Color(0.62, 0.55, 0.30), true, Vector3(0.0, 0.10, 0.0))
 		"smoke_grenade":
-			_add_body_mesh(0.115, Color(0.34, 0.46, 0.52), false)
-			_add_body_mesh(0.05, Color(0.72, 0.86, 0.92), true, Vector3(0.0, 0.10, 0.0))
 			glow = Color(0.35, 0.65, 0.85)
 		"flashbang":
-			_add_body_mesh(0.11, Color(0.60, 0.58, 0.52), false)
-			_add_body_mesh(0.06, Color(0.95, 0.92, 0.78), true, Vector3(0.0, 0.10, 0.0))
 			glow = Color(1.0, 0.96, 0.82)
 		"molotov":
-			_add_body_mesh(0.12, Color(0.36, 0.52, 0.30), false)
-			_add_body_mesh(0.045, Color(0.82, 0.78, 0.55), true, Vector3(0.0, 0.14, 0.0))
-			var rag := MeshInstance3D.new()
-			var rm := BoxMesh.new()
-			rm.size = Vector3(0.05, 0.10, 0.05)
-			rag.mesh = rm
-			rag.material_override = FxUtil.make_material(Color(0.92, 0.88, 0.70), 1.0, Color(0.9, 0.45, 0.12), true)
-			rag.position = Vector3(0.0, 0.19, 0.0)
-			rag.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_body.add_child(rag)
 			glow = Color(1.0, 0.55, 0.18)
 	if glow != Color.BLACK:
 		_light = OmniLight3D.new()
@@ -93,6 +117,64 @@ func _build_body() -> void:
 		_light.omni_range = 1.6
 		_light.position = Vector3(0.0, 0.05, 0.0)
 		add_child(_light)
+	# 燃烧弹飞行时瓶口持续发光并拖出小火星
+	if kind == "molotov":
+		_add_flame_trail()
+
+
+## 模型缺失时的程序化兜底外观（保证任何素材缺失也不空手飞一个隐形弹）
+func _build_fallback_mesh() -> void:
+	match kind:
+		"he_grenade":
+			_add_body_mesh(0.12, Color(0.24, 0.28, 0.22), false)
+			_add_body_mesh(0.055, Color(0.62, 0.55, 0.30), true, Vector3(0.0, 0.10, 0.0))
+		"smoke_grenade":
+			_add_body_mesh(0.115, Color(0.34, 0.46, 0.52), false)
+			_add_body_mesh(0.05, Color(0.72, 0.86, 0.92), true, Vector3(0.0, 0.10, 0.0))
+		"flashbang":
+			_add_body_mesh(0.11, Color(0.60, 0.58, 0.52), false)
+			_add_body_mesh(0.06, Color(0.95, 0.92, 0.78), true, Vector3(0.0, 0.10, 0.0))
+		"molotov":
+			_add_body_mesh(0.12, Color(0.36, 0.52, 0.30), false)
+			_add_body_mesh(0.045, Color(0.82, 0.78, 0.55), true, Vector3(0.0, 0.14, 0.0))
+
+
+## 燃烧弹瓶口小火苗 + 上升火星拖尾（渲染态才建）
+func _add_flame_trail() -> void:
+	var flame := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.006
+	cm.bottom_radius = 0.020
+	cm.height = 0.075
+	cm.radial_segments = 10
+	flame.mesh = cm
+	flame.material_override = FxUtil.make_material(Color(1.0, 0.58, 0.16), 0.85, Color(1.0, 0.45, 0.08), true)
+	flame.position = Vector3(0.0, 0.135, 0.0)
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_body.add_child(flame)
+
+	_spark_trail = CPUParticles3D.new()
+	_spark_trail.amount = 14
+	_spark_trail.lifetime = 0.55
+	_spark_trail.local_coords = false
+	_spark_trail.position = Vector3(0.0, 0.13, 0.0)
+	_spark_trail.direction = Vector3(0.0, 1.0, 0.0)
+	_spark_trail.spread = 26.0
+	_spark_trail.gravity = Vector3(0.0, -5.5, 0.0)
+	_spark_trail.initial_velocity_min = 0.4
+	_spark_trail.initial_velocity_max = 1.3
+	_spark_trail.scale_amount_min = 0.012
+	_spark_trail.scale_amount_max = 0.030
+	var spark_mat := FxUtil.make_material(Color(1.0, 0.62, 0.20), 0.9, Color(1.0, 0.42, 0.08), true)
+	var spark_mesh := SphereMesh.new()
+	spark_mesh.radius = 0.02
+	spark_mesh.height = 0.04
+	spark_mesh.radial_segments = 6
+	spark_mesh.rings = 3
+	_spark_trail.mesh = spark_mesh
+	_spark_trail.material_override = spark_mat
+	add_child(_spark_trail)
+	_spark_trail.emitting = true
 
 
 func _add_body_mesh(radius: float, color: Color, metal: bool, offset: Vector3 = Vector3.ZERO) -> void:
@@ -111,7 +193,11 @@ func _physics_process(delta: float) -> void:
 	_bounce_sfx_cd = maxf(0.0, _bounce_sfx_cd - delta)
 
 	if _body != null and is_instance_valid(_body):
-		_body.rotate(_spin_axis, delta * 9.0)
+		_body.rotate(_spin_axis, delta * _spin_rate)
+
+	# 绕垂直轴的偏航也轻微自旋，避免只沿单轴转的「风扇感」
+	if _body != null and is_instance_valid(_body):
+		_body.rotate(Vector3.UP, delta * (_spin_rate * 0.35))
 
 	velocity.y -= GRAVITY * delta
 	var motion: Vector3 = velocity * delta
@@ -273,28 +359,38 @@ class SmokeCloud extends Node3D:
 	var age: float = 0.0
 	var _mats: Array[StandardMaterial3D] = []
 	var _puffs: Array[MeshInstance3D] = []
+	var _base_scales: Array[Vector3] = []
 
 	func build() -> void:
 		if DisplayServer.get_name() == "headless":
 			return
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 0x5A0B
-		for i in range(9):
-			var base := FxUtil.make_material(Color(0.80, 0.90, 0.97), 0.0, Color(0.42, 0.62, 0.78), true)
+		# 核心 8 团：高密度冷白蓝，撑起烟墙主体（覆盖半径 4.3m、高 3.2m）
+		for i in range(8):
+			var base := FxUtil.make_material(Color(0.82, 0.91, 0.98), 0.0, Color(0.44, 0.64, 0.80), true)
 			_mats.append(base)
-			var ang: float = TAU * float(i) / 9.0
-			var dist: float = radius * rng.randf_range(0.05, 0.42)
-			var offset := Vector3(cos(ang) * dist, rng.randf_range(0.55, 1.55), sin(ang) * dist)
-			var sz: float = radius * rng.randf_range(0.42, 0.62)
-			var mi := FxUtil.sphere(self, sz, offset, base, 16)
-			mi.scale = Vector3(1.0, rng.randf_range(0.78, 1.05), 1.0)
+			var ang: float = TAU * float(i) / 8.0 + rng.randf_range(-0.16, 0.16)
+			var dist: float = radius * rng.randf_range(0.04, 0.34)
+			var offset := Vector3(cos(ang) * dist, rng.randf_range(0.55, 1.75), sin(ang) * dist)
+			var sz: float = radius * rng.randf_range(0.40, 0.58)
+			var mi := FxUtil.sphere(self, sz, offset, base, 18)
+			mi.scale = Vector3(1.0, rng.randf_range(0.92, 1.18), 1.0)
 			_puffs.append(mi)
-		for i in range(4):
-			var base2 := FxUtil.make_material(Color(0.88, 0.94, 0.99), 0.0, Color(0.55, 0.70, 0.85), true)
-			_mats.append(base2)
-			var off2 := Vector3(rng.randf_range(-0.9, 0.9), rng.randf_range(0.5, 1.2), rng.randf_range(-0.9, 0.9)) * (radius / 4.2)
-			var mi2 := FxUtil.sphere(self, radius * rng.randf_range(0.30, 0.40), off2, base2, 12)
+			_base_scales.append(mi.scale)
+		# 外围 10 团：带淡天蓝自发光边缘的柔和体积球，把烟墙边界化开成二次元云朵
+		for i in range(10):
+			var edge := FxUtil.make_material(Color(0.92, 0.97, 1.0), 0.0, Color(0.42, 0.78, 0.98), true)
+			edge.emission_energy_multiplier = 1.4
+			_mats.append(edge)
+			var ang2: float = TAU * float(i) / 10.0 + rng.randf_range(-0.2, 0.2)
+			var dist2: float = radius * rng.randf_range(0.40, 0.86)
+			var off2 := Vector3(cos(ang2) * dist2, rng.randf_range(0.35, SMOKE_HEIGHT * 0.82), sin(ang2) * dist2)
+			var sz2: float = radius * rng.randf_range(0.26, 0.40)
+			var mi2 := FxUtil.sphere(self, sz2, off2, edge, 14)
+			mi2.scale = Vector3(1.0, rng.randf_range(0.80, 1.10), 1.0)
 			_puffs.append(mi2)
+			_base_scales.append(mi2.scale)
 
 	func _process(delta: float) -> void:
 		age += delta
@@ -306,12 +402,19 @@ class SmokeCloud extends Node3D:
 		else:
 			a = maxf(0.0, (duration - age) / 1.5)
 		for mat in _mats:
-			mat.albedo_color.a = a * 0.30
+			mat.albedo_color.a = a * 0.62
 		for i in range(_puffs.size()):
 			if not is_instance_valid(_puffs[i]):
 				continue
+			var puff: MeshInstance3D = _puffs[i]
 			var drift: float = sin(age * 0.35 + float(i) * 1.7) * 0.10
-			_puffs[i].position.y += drift * delta
+			puff.position.y += drift * delta
+			# 每团缓慢自转 + 微幅呼吸，烟墙始终在「活」，不是一坨死白球
+			puff.rotation.y += delta * (0.14 + 0.035 * float(i % 5))
+			if i < _base_scales.size():
+				var br: float = 1.0 + sin(age * 0.9 + float(i) * 2.1) * 0.038
+				var base_s: Vector3 = _base_scales[i]
+				puff.scale = Vector3(base_s.x * br, base_s.y * (1.0 + sin(age * 0.7 + float(i)) * 0.03), base_s.z * br)
 		if age >= duration:
 			queue_free()
 
@@ -332,7 +435,7 @@ class FireField extends Node3D:
 			return
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 0xF12E
-		var disc_mat := FxUtil.make_material(Color(1.0, 0.42, 0.10), 0.0, Color(1.0, 0.35, 0.05), true)
+		var disc_mat := FxUtil.make_material(Color(0.52, 0.09, 0.05), 0.0, Color(0.92, 0.18, 0.05), true)
 		_mats.append(disc_mat)
 		_disc = MeshInstance3D.new()
 		var cm := CylinderMesh.new()
@@ -346,7 +449,7 @@ class FireField extends Node3D:
 		_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_disc)
 		for i in range(14):
-			var mat := FxUtil.make_material(Color(1.0, 0.62, 0.16), 0.0, Color(1.0, 0.42, 0.08), true)
+			var mat := FxUtil.make_material(Color(1.0, 0.54, 0.12), 0.0, Color(1.0, 0.36, 0.06), true)
 			_mats.append(mat)
 			var ang: float = TAU * rng.randf()
 			var dist: float = radius * sqrt(rng.randf()) * 0.85
@@ -372,6 +475,30 @@ class FireField extends Node3D:
 		_light.omni_range = radius * 2.4
 		_light.position = Vector3(0.0, 0.9, 0.0)
 		add_child(_light)
+		# 持续上升的亮橙火星（火海的生命感）
+		var sparks := CPUParticles3D.new()
+		sparks.amount = 28
+		sparks.lifetime = 1.15
+		sparks.local_coords = false
+		sparks.position = Vector3(0.0, 0.15, 0.0)
+		sparks.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		sparks.emission_sphere_radius = radius * 0.78
+		sparks.direction = Vector3.UP
+		sparks.spread = 22.0
+		sparks.gravity = Vector3(0.0, 1.8, 0.0)
+		sparks.initial_velocity_min = 1.0
+		sparks.initial_velocity_max = 2.8
+		sparks.scale_amount_min = 0.020
+		sparks.scale_amount_max = 0.048
+		var sm := SphereMesh.new()
+		sm.radius = 0.03
+		sm.height = 0.06
+		sm.radial_segments = 6
+		sm.rings = 3
+		sparks.mesh = sm
+		sparks.material_override = FxUtil.make_material(Color(1.0, 0.60, 0.16), 0.92, Color(1.0, 0.34, 0.05), true)
+		add_child(sparks)
+		sparks.emitting = true
 
 	func extinguish() -> void:
 		if _extinguished:
@@ -393,7 +520,7 @@ class FireField extends Node3D:
 				tongue.scale = Vector3(s, s * 1.45, s)
 				tongue.rotation.y += delta * 1.6
 			if _light != null and is_instance_valid(_light):
-				_light.light_energy = 2.2 + sin(age * 11.0) * 0.35
+				_light.light_energy = 2.6 + sin(age * 11.0) * 0.55 + sin(age * 23.0) * 0.18
 		var a: float = 1.0
 		if age < 0.18:
 			a = age / 0.18
@@ -407,18 +534,34 @@ class FireField extends Node3D:
 
 # ---------------------------------------------------------------- 内嵌：爆炸 / 闪光
 class BlastBurst extends Node3D:
+	const SHAKE_RANGE: float = 12.0
 	var age: float = 0.0
-	var _mat: StandardMaterial3D = null
+	var _core: MeshInstance3D = null
+	var _core_mat: StandardMaterial3D = null
 	var _ball: MeshInstance3D = null
-	var _light: OmniLight3D = null
+	var _ball_mat: StandardMaterial3D = null
 	var _ring: MeshInstance3D = null
+	var _ring_mat: StandardMaterial3D = null
+	var _light: OmniLight3D = null
+	var _sparks: Array[MeshInstance3D] = []
+	var _spark_vel: Array[Vector3] = []
+	var _smoke: Array[MeshInstance3D] = []
+	var _smoke_mat: Array[StandardMaterial3D] = []
 
 	func build() -> void:
 		if DisplayServer.get_name() == "headless":
 			queue_free()
 			return
-		_mat = FxUtil.make_material(Color(1.0, 0.86, 0.62), 0.9, Color(1.0, 0.55, 0.16), true)
-		_ball = FxUtil.sphere(self, 0.35, Vector3.ZERO, _mat, 20)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 0xB1A5
+		# ① 瞬态亮白核心闪爆
+		_core_mat = FxUtil.make_material(Color(1.0, 1.0, 0.96), 1.0, Color(1.0, 0.96, 0.84), true)
+		_core_mat.emission_energy_multiplier = 8.0
+		_core = FxUtil.sphere(self, 0.30, Vector3.ZERO, _core_mat, 18)
+		# ② 快速膨胀的橙红火球 + 冲击波环
+		_ball_mat = FxUtil.make_material(Color(1.0, 0.46, 0.12), 0.94, Color(1.0, 0.38, 0.06), true)
+		_ball_mat.emission_energy_multiplier = 3.6
+		_ball = FxUtil.sphere(self, 0.36, Vector3.ZERO, _ball_mat, 20)
 		_ring = MeshInstance3D.new()
 		var tm := TorusMesh.new()
 		tm.inner_radius = 0.85
@@ -426,61 +569,158 @@ class BlastBurst extends Node3D:
 		tm.rings = 24
 		tm.ring_segments = 10
 		_ring.mesh = tm
-		_ring.material_override = FxUtil.make_material(Color(1.0, 0.72, 0.34), 0.65, Color(1.0, 0.42, 0.10), true)
+		_ring_mat = FxUtil.make_material(Color(1.0, 0.66, 0.30), 0.55, Color(1.0, 0.40, 0.10), true)
+		_ring.material_override = _ring_mat
 		_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_ring.rotation_degrees = Vector3(90.0, 0.0, 0.0)
 		add_child(_ring)
+		# ③ 12 枚放射状高速飞溅的炽热火星 / 弹片
+		var spark_mat := FxUtil.make_material(Color(1.0, 0.78, 0.34), 0.95, Color(1.0, 0.52, 0.14), true)
+		spark_mat.emission_energy_multiplier = 4.2
+		for i in range(12):
+			var dir := Vector3(rng.randf_range(-1.0, 1.0), rng.randf_range(0.05, 1.0), rng.randf_range(-1.0, 1.0)).normalized()
+			var mi := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(rng.randf_range(0.03, 0.055), 0.028, 0.028)
+			mi.mesh = bm
+			mi.material_override = spark_mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.position = dir * 0.18
+			add_child(mi)
+			_sparks.append(mi)
+			_spark_vel.append(dir * rng.randf_range(7.0, 12.5) + Vector3.UP * rng.randf_range(1.0, 3.4))
+		# ④ 5 团向上翻滚消散的深灰浓烟
+		for i in range(5):
+			var sm := FxUtil.make_material(Color(0.34, 0.34, 0.36), 0.0, Color.BLACK, true)
+			var puff := FxUtil.sphere(self, rng.randf_range(0.22, 0.34), Vector3(
+				rng.randf_range(-0.5, 0.5), rng.randf_range(0.10, 0.45), rng.randf_range(-0.5, 0.5)), sm, 12)
+			_smoke.append(puff)
+			_smoke_mat.append(sm)
+		# 强闪照
 		_light = OmniLight3D.new()
-		_light.light_color = Color(1.0, 0.68, 0.35)
-		_light.light_energy = 7.0
-		_light.omni_range = 12.0
+		_light.light_color = Color(1.0, 0.70, 0.38)
+		_light.light_energy = 9.0
+		_light.omni_range = 14.0
 		_light.position = Vector3(0.0, 0.4, 0.0)
 		add_child(_light)
 		FxUtil.spawn_audio_at_parent(self, global_position, FxUtil.wav_boom(), 2.0, 22.0)
+		_try_camera_punch()
+
+	## 12m 内对本地玩家补一次轻度镜头震动（打击感），超出范围或无本地玩家时静默跳过
+	func _try_camera_punch() -> void:
+		var tree := Engine.get_main_loop()
+		if not (tree is SceneTree):
+			return
+		var my_id: int = 1
+		if multiplayer.multiplayer_peer != null:
+			my_id = multiplayer.get_unique_id()
+		var node: Node = GameManager.player_nodes.get(my_id, null)
+		if node == null or not is_instance_valid(node):
+			return
+		var target: Node3D = node as Node3D
+		if target == null:
+			return
+		var dist: float = target.global_position.distance_to(global_position)
+		if dist > SHAKE_RANGE:
+			return
+		if node.has_method("add_camera_punch"):
+			var falloff: float = 1.0 - dist / SHAKE_RANGE
+			node.add_camera_punch(2.8 * falloff, randf_range(-1.2, 1.2) * falloff)
 
 	func _process(delta: float) -> void:
 		age += delta
 		var k: float = clampf(age / 0.55, 0.0, 1.0)
+		if _core != null and is_instance_valid(_core):
+			var kc: float = clampf(age / 0.16, 0.0, 1.0)
+			_core.scale = Vector3.ONE * lerpf(1.0, 3.4, kc)
+			_core_mat.albedo_color.a = 1.0 - kc
 		if _ball != null and is_instance_valid(_ball):
-			_ball.scale = Vector3.ONE * lerpf(1.0, 7.5, k)
-			_mat.albedo_color.a = (1.0 - k) * 0.85
-			_mat.emission_energy_multiplier = lerpf(3.4, 0.4, k)
+			_ball.scale = Vector3.ONE * lerpf(1.0, 5.6, k)
+			_ball_mat.albedo_color.a = (1.0 - k) * 0.92
+			_ball_mat.emission_energy_multiplier = lerpf(4.2, 0.5, k)
 		if _ring != null and is_instance_valid(_ring):
-			_ring.scale = Vector3.ONE * lerpf(1.0, 6.0, k)
+			_ring.scale = Vector3.ONE * lerpf(1.0, 4.6, k)
+			_ring_mat.albedo_color.a = (1.0 - k) * 0.55
 		if _light != null and is_instance_valid(_light):
-			_light.light_energy = lerpf(8.0, 0.0, k)
-		if age >= 0.55:
+			_light.light_energy = lerpf(10.0, 0.0, k)
+		# 火星：抛物线飞散 + 快速冷却熄灭
+		var spark_life: float = clampf(age / 0.55, 0.0, 1.0)
+		for i in range(_sparks.size()):
+			if not is_instance_valid(_sparks[i]):
+				continue
+			_spark_vel[i] += Vector3.DOWN * 12.0 * delta
+			_sparks[i].position += _spark_vel[i] * delta
+			_sparks[i].rotation.x += delta * 9.0
+			_sparks[i].rotation.z += delta * 7.0
+			_sparks[i].scale = Vector3.ONE * (1.0 - spark_life * 0.9)
+		# 浓烟：上升 + 膨胀 + 淡出（1.9s 收尾）
+		var smoke_life: float = clampf(age / 1.9, 0.0, 1.0)
+		for i in range(_smoke.size()):
+			if not is_instance_valid(_smoke[i]):
+				continue
+			_smoke[i].position.y += delta * (0.55 + 0.12 * float(i))
+			_smoke[i].scale = Vector3.ONE * lerpf(1.0, 2.6, smoke_life)
+			_smoke_mat[i].albedo_color.a = sin(PI * smoke_life) * 0.34
+		if age >= 1.9:
 			queue_free()
 
 
 class FlashBurst extends Node3D:
 	var age: float = 0.0
 	var _light: OmniLight3D = null
-	var _mat: StandardMaterial3D = null
-	var _ball: MeshInstance3D = null
+	var _core_mat: StandardMaterial3D = null
+	var _core: MeshInstance3D = null
+	var _flares: Array[MeshInstance3D] = []
+	var _flare_mats: Array[StandardMaterial3D] = []
 
 	func build() -> void:
 		if DisplayServer.get_name() == "headless":
 			queue_free()
 			return
-		_mat = FxUtil.make_material(Color(1.0, 1.0, 0.98), 1.0, Color(0.9, 0.95, 1.0), true)
-		_ball = FxUtil.sphere(self, 0.22, Vector3.ZERO, _mat, 16)
+		_core_mat = FxUtil.make_material(Color(1.0, 1.0, 0.99), 1.0, Color(0.92, 0.97, 1.0), true)
+		_core_mat.emission_energy_multiplier = 7.0
+		_core = FxUtil.sphere(self, 0.20, Vector3.ZERO, _core_mat, 16)
+		# 双层交叉耀眼星芒光片（8 向长条 × 两套正交平面）
+		for plane in 2:
+			for i in range(4):
+				var mat := FxUtil.make_material(Color(1.0, 1.0, 0.98), 1.0, Color(0.88, 0.96, 1.0), true)
+				mat.emission_energy_multiplier = 5.5
+				var quad := MeshInstance3D.new()
+				var qm := QuadMesh.new()
+				qm.size = Vector2(0.16, 3.4)
+				quad.mesh = qm
+				quad.material_override = mat
+				quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var rot_y: float = 0.0
+				if plane == 1:
+					rot_y = 90.0
+				quad.rotation_degrees = Vector3(0.0, rot_y, 45.0 * float(i))
+				add_child(quad)
+				_flares.append(quad)
+				_flare_mats.append(mat)
 		_light = OmniLight3D.new()
-		_light.light_color = Color(0.95, 0.98, 1.0)
-		_light.light_energy = 9.0
-		_light.omni_range = 18.0
+		_light.light_color = Color(0.96, 0.99, 1.0)
+		_light.light_energy = 12.0
+		_light.omni_range = 20.0
 		add_child(_light)
 		FxUtil.spawn_audio_at_parent(self, global_position, FxUtil.wav_ring(), -2.0, 16.0)
 
 	func _process(delta: float) -> void:
 		age += delta
-		var k: float = clampf(age / 0.42, 0.0, 1.0)
-		if _ball != null and is_instance_valid(_ball):
-			_ball.scale = Vector3.ONE * lerpf(1.0, 8.0, k)
-			_mat.albedo_color.a = 1.0 - k
+		# 0.28s 极速衰减的强白点光脉冲
+		var k: float = clampf(age / 0.28, 0.0, 1.0)
+		if _core != null and is_instance_valid(_core):
+			_core.scale = Vector3.ONE * lerpf(1.0, 4.2, k)
+			_core_mat.albedo_color.a = 1.0 - k
+		for i in range(_flares.size()):
+			if not is_instance_valid(_flares[i]):
+				continue
+			var kf: float = clampf(age / 0.42, 0.0, 1.0)
+			_flares[i].scale = Vector3(lerpf(1.0, 3.6, kf), lerpf(1.0, 1.5, kf), 1.0)
+			_flare_mats[i].albedo_color.a = (1.0 - kf) * 0.92
 		if _light != null and is_instance_valid(_light):
-			_light.light_energy = lerpf(10.0, 0.0, k)
-		if age >= 0.42:
+			_light.light_energy = lerpf(13.0, 0.0, clampf(age / 0.28, 0.0, 1.0))
+		if age >= 0.46:
 			queue_free()
 
 
@@ -489,8 +729,8 @@ class FxUtil:
 	static func make_material(color: Color, alpha: float, emission: Color = Color.BLACK, unshaded: bool = true) -> StandardMaterial3D:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = Color(color.r, color.g, color.b, alpha)
-		if alpha < 0.999:
-			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		# 统一走 alpha 混合：alpha=1.0 时视觉上等同不透明，但允许特效后续逐帧淡出
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if unshaded else BaseMaterial3D.SHADING_MODE_PER_PIXEL
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		mat.disable_receive_shadows = true
