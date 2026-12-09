@@ -14,6 +14,11 @@ enum State { DROPPED, PLANTED }
 const PICKUP_RADIUS: float = 1.6
 const EXPLODE_RADIUS: float = 18.0
 const EXPLODE_DAMAGE_MAX: float = 480.0
+const C4_MODEL_PATH: String = "res://assets/weapons/original/c4.glb"
+
+## 缓存 C4 模型资源，避免每次丢包/装包重复磁盘读取
+static var _c4_scene_cache: PackedScene = null
+static var _c4_cache_checked: bool = false
 
 ## 掉落物身份：防止刚丢下就被自己秒捡（与 DroppedWeapon 同规则）
 var dropper_peer_id: int = 0
@@ -38,6 +43,7 @@ var _boom_stream: AudioStreamWAV = null
 var _exploded: bool = false
 var _spin: float = 0.0
 var _bob_phase: float = 0.0
+var _using_glb_model: bool = false
 
 
 func _ready() -> void:
@@ -60,14 +66,66 @@ func setup(new_state: int, plant_time: float = 0.0, bomb_site: String = "", by_p
 
 
 # ==============================================================================
-# 程序化外观：暗夜学园战术风格 C4 爆破包（约 0.28 × 0.12 × 0.20 m）
+# 外观构建：优先加载原创规范化 c4.glb（0.24×0.09×0.15m，底面 Y=0），
+# 无头模式或资源缺失时自动回退程序化盒体，并统一挂载顶部闪烁 LED 与点光源
 # ==============================================================================
+
+static func _load_c4_scene() -> PackedScene:
+	if _c4_cache_checked:
+		return _c4_scene_cache
+	_c4_cache_checked = true
+	if ResourceLoader.exists(C4_MODEL_PATH):
+		_c4_scene_cache = load(C4_MODEL_PATH) as PackedScene
+	elif FileAccess.file_exists(C4_MODEL_PATH):
+		_c4_scene_cache = load(C4_MODEL_PATH) as PackedScene
+	return _c4_scene_cache
+
 
 func _build_visual() -> void:
 	_visual_root = Node3D.new()
 	_visual_root.name = "Visual"
 	add_child(_visual_root)
 
+	var is_headless: bool = DisplayServer.get_name() == "headless"
+	var scene: PackedScene = null if is_headless else _load_c4_scene()
+	if scene != null:
+		var inst: Node3D = scene.instantiate() as Node3D
+		if inst != null:
+			inst.name = "C4Model"
+			_visual_root.add_child(inst)
+			_using_glb_model = true
+			_attach_c4_led(Vector3(0.0, 0.093, 0.0), Vector3(0.0, 0.125, 0.0), 0.011)
+			return
+
+	_using_glb_model = false
+	_build_procedural_fallback_visual()
+
+
+## 挂载顶部红色 LED 指示灯与点光源（供 GLB 本体与程序化回退共享）
+func _attach_c4_led(led_pos: Vector3, light_pos: Vector3, radius: float) -> void:
+	var led_mesh := SphereMesh.new()
+	led_mesh.radius = radius
+	led_mesh.height = radius * 2.0
+	var led_mat := StandardMaterial3D.new()
+	led_mat.albedo_color = Color(0.85, 0.16, 0.20)
+	led_mat.emission_enabled = true
+	led_mat.emission = Color(1.0, 0.18, 0.22)
+	led_mat.emission_energy_multiplier = 3.0
+	_led = MeshInstance3D.new()
+	_led.mesh = led_mesh
+	_led.material_override = led_mat
+	_led.position = led_pos
+	_visual_root.add_child(_led)
+
+	_led_light = OmniLight3D.new()
+	_led_light.light_color = Color(1.0, 0.22, 0.26)
+	_led_light.light_energy = 1.2
+	_led_light.omni_range = 1.6
+	_led_light.position = light_pos
+	_visual_root.add_child(_led_light)
+
+
+func _build_procedural_fallback_visual() -> void:
 	var shell := BoxMesh.new()
 	shell.size = Vector3(0.28, 0.12, 0.20)
 	var shell_mat := StandardMaterial3D.new()
@@ -107,30 +165,12 @@ func _build_visual() -> void:
 	_screen.position = Vector3(0.055, 0.0, 0.101)
 	_visual_root.add_child(_screen)
 
-	# 顶部 LED 指示灯（红色，倒计时闪烁）
-	var led_mesh := SphereMesh.new()
-	led_mesh.radius = 0.017
-	led_mesh.height = 0.034
-	var led_mat := StandardMaterial3D.new()
-	led_mat.albedo_color = Color(0.85, 0.16, 0.20)
-	led_mat.emission_enabled = true
-	led_mat.emission = Color(1.0, 0.18, 0.22)
-	led_mat.emission_energy_multiplier = 3.0
-	_led = MeshInstance3D.new()
-	_led.mesh = led_mesh
-	_led.material_override = led_mat
-	_led.position = Vector3(-0.09, 0.085, 0.0)
-	_visual_root.add_child(_led)
-
-	_led_light = OmniLight3D.new()
-	_led_light.light_color = Color(1.0, 0.22, 0.26)
-	_led_light.light_energy = 1.2
-	_led_light.omni_range = 1.6
-	_led_light.position = Vector3(-0.09, 0.11, 0.0)
-	_visual_root.add_child(_led_light)
+	_attach_c4_led(Vector3(-0.09, 0.085, 0.0), Vector3(-0.09, 0.11, 0.0), 0.017)
 
 
 func _set_dropped_look() -> void:
+	if _visual_root != null:
+		_visual_root.position.y = 0.0
 	if _led != null:
 		_led.visible = true
 	if _led_light != null:
@@ -141,6 +181,10 @@ func _set_dropped_look() -> void:
 
 
 func _set_planted_look() -> void:
+	if _visual_root != null:
+		# GameManager 在地面上方 0.12m 处生成已安装 C4；GLB 底面在 Y=0，需下移贴地
+		_visual_root.position.y = -0.118 if _using_glb_model else 0.0
+		_visual_root.rotation.y = 0.0
 	if _led != null:
 		_led.visible = true
 	if _led_light != null:
