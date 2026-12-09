@@ -166,7 +166,7 @@ func _ready() -> void:
 
 
 ## 由 GameManager 生成玩家时调用，初始化身份、受击盒、VRM 角色与本地摄像机
-func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform3D) -> void:
+func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform3D, initial_loadout: Dictionary = {}) -> void:
 	peer_id = p_id
 	player_name = p_name
 	team = p_team
@@ -179,7 +179,27 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 	is_alive = true
 
 	var info := NetworkManager.get_player_info(peer_id)
-	current_weapon_id = String(info.get("weapon_id", "ak47"))
+
+	# 模式分家：初始背包由当前模式控制器下发（爆破手枪局 primary 为空，绝不刷出 AK-47）
+	var lo: Dictionary = initial_loadout
+	if lo.is_empty() and not NetworkManager.is_training_range:
+		lo = GameManager.get_initial_loadout(peer_id)
+	if lo.is_empty():
+		lo = {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+	owned_slots = {
+		"primary": String(lo.get("primary", "")),
+		"secondary": String(lo.get("secondary", "usps")),
+		"melee": String(lo.get("melee", "knife")),
+		"grenades": (lo.get("grenades", []) as Array).duplicate(),
+		"c4": bool(lo.get("c4", false)),
+	}
+	var hand: String = String(owned_slots.get("primary", ""))
+	if hand.is_empty():
+		hand = String(owned_slots.get("secondary", ""))
+	if hand.is_empty():
+		hand = "knife"
+	current_weapon_id = hand
+	last_weapon_id = "knife"
 
 	# 绑定三个分区受击盒到当前 peer_id，并构建 6 根贴骨手臂+大腿胶囊受击盒
 	hitbox_head.setup(peer_id, self, "head")
@@ -202,7 +222,7 @@ func setup_player(p_id: int, p_name: String, p_team: int, spawn_xform: Transform
 		# 为本地玩家主相机挂载可开关的 1px 淡藏青二次元建筑描边后处理
 		if SettingsManager != null and SettingsManager.has_method("attach_anime_outline_to_camera"):
 			SettingsManager.attach_anime_outline_to_camera(camera)
-		_equip_weapon("ak47", false)
+		_equip_weapon(current_weapon_id, false)
 		_emit_hud_state()
 
 	# 初始化第三人称 VRM 美少女与右手端枪挂点（优先读取角色装扮专属模型，不存在时自动回退红/蓝 VRM）
@@ -252,7 +272,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_local_player():
 		return
 
-	# M2-2A：爆破模式死亡观战——左键 / 右键循环切换存活队友
+	# M2-2A：爆破模式死亡观战——左键 / 右键循环切换存活队友，空格切第一/第三人称
 	if not is_alive and GameManager.is_defuse_mode():
 		if event.is_action_pressed("fire"):
 			_cycle_spectate_target(1)
@@ -260,6 +280,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.is_action_pressed("alt_fire"):
 			_cycle_spectate_target(-1)
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("jump"):
+			_toggle_spectate_view()
 			get_viewport().set_input_as_handled()
 			return
 
@@ -319,7 +343,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed("weapon_5"):
 		_try_switch_c4()
 	elif event.is_action_pressed("weapon_last"):
-		_equip_weapon(last_weapon_id)
+		_switch_last_weapon()
 	elif event.is_action_pressed("drop_weapon"):
 		# G 键丢枪：把当前武器连余弹抛到地面，自动切下一把
 		_try_drop_current_weapon()
@@ -440,13 +464,21 @@ func _process_bot_server(delta: float) -> void:
 	if not is_alive:
 		velocity = Vector3.ZERO
 		return
-	# M2-2A：爆破准备冻结期，BOT 也原地待命（不开火不移动，等 LIVE 再冲）
+	# M2-2A：每帧先刷新爆破冻结标记，保证 BOT 与本地玩家口径一致
+	_update_defuse_freeze()
+	# 冻结期：BOT 原地待命——不扫描、不转向、不开火（连 step_bot 都不调用）
 	if round_frozen:
 		velocity = Vector3(0.0, velocity.y, 0.0)
-		if _bot_ai != null and _bot_ai.has_method("step_bot"):
-			_bot_ai.step_bot(delta)
 		rotation.y = yaw
-		_update_vrm_anim(Vector3.ZERO, is_on_floor(), false, false)
+		head_pivot.rotation.x = pitch
+		_update_crouch_geometry(delta)
+		velocity = _movement.step(velocity, Vector3.ZERO, 0.0, is_on_floor(), false, _is_crouching, false, delta)
+		move_and_slide()
+		_update_vrm_anim(Vector3.ZERO, is_on_floor(), _is_crouching, false)
+		_sync_accum += delta
+		if _sync_accum >= SYNC_INTERVAL and multiplayer.multiplayer_peer != null:
+			_sync_accum = 0.0
+			_send_local_state_sync()
 		return
 
 	var cmd: Dictionary = _bot_ai.step_bot(delta) if (_bot_ai != null and _bot_ai.has_method("step_bot")) else {}
@@ -909,6 +941,11 @@ func _equip_weapon(weapon_id: String, sync_net: bool = true) -> void:
 		return
 	if WeaponDB.get_weapon(weapon_id).is_empty():
 		return
+	# 背包强校验（靶场武器桌以外）：只允许切到自己真正持有的枪，
+	# 手枪局无论按 1 还是按 Q 都绝不可能切出 AK-47
+	if not NetworkManager.is_training_range and not _weapon_allowed_now(weapon_id):
+		last_weapon_id = "knife"
+		return
 	var had_prev_weapon: bool = not current_weapon_id.is_empty() and current_weapon_id != weapon_id
 	if had_prev_weapon:
 		last_weapon_id = current_weapon_id
@@ -992,6 +1029,16 @@ func equip_from_table(weapon_id: String, skin_id: String = "") -> bool:
 		return false
 	force_equip_weapon_and_skin(weapon_id, skin_id)
 	return true
+
+
+## Q 键：切回上一把武器（带背包强校验，手枪局绝不会切出没买的 AK-47）
+func _switch_last_weapon() -> void:
+	if last_weapon_id.is_empty() or last_weapon_id == current_weapon_id:
+		return
+	if not NetworkManager.is_training_range and not _weapon_allowed_now(last_weapon_id):
+		last_weapon_id = "knife"
+		return
+	_equip_weapon(last_weapon_id)
 
 
 ## 4 号键：投掷物循环槽（当前无投掷物定义时 owned_slots["grenades"] 为空列表 → 静默无动作）
@@ -1698,6 +1745,14 @@ func apply_defuse_loadout(loadout: Dictionary, force_full_ammo: bool = false) ->
 				_equip_weapon(fallback, false)
 			else:
 				current_weapon_id = fallback
+
+	# 非本地角色（BOT / 联机远端）必须同步第三人称枪模与弹匣，
+	# 否则手枪局里 BOT 身上还端着上一回合的 AK-47
+	if not is_local_player():
+		if vrm_avatar != null and vrm_avatar.has_method("equip_third_person_weapon"):
+			vrm_avatar.equip_third_person_weapon(current_weapon_id, not is_bot)
+		if _bot_ai != null and _bot_ai.has_method("_reset_ammo_for_weapon"):
+			_bot_ai._reset_ammo_for_weapon()
 	_emit_hud_state()
 
 
@@ -1709,6 +1764,20 @@ func _owned_weapon_ids() -> Array:
 		if not wid.is_empty():
 			out.append(wid)
 	return out
+
+
+## 背包强校验：这把武器现在能否被拿到手上（匕首永远算，C4 看是否持有）
+func _weapon_allowed_now(weapon_id: String) -> bool:
+	if weapon_id.is_empty():
+		return false
+	if weapon_id == "knife":
+		return true
+	if weapon_id == "c4":
+		return bool(owned_slots.get("c4", false))
+	var grenades: Array = owned_slots.get("grenades", []) as Array
+	if grenades.has(weapon_id):
+		return true
+	return _owned_weapon_ids().has(weapon_id)
 
 
 ## B 键：打开 / 关闭暗夜学园战术军械库
@@ -1765,6 +1834,10 @@ var _spectate_target_id: int = 0
 var _spectate_timer: float = SPECTATE_DELAY
 var _spectate_active: bool = false
 var _camera_rest_transform: Transform3D = Transform3D.IDENTITY
+## 观战视角：默认第一人称（拍进队友眼睛里），空格切第三人称过肩
+var _spectate_third_person: bool = false
+## 第一人称观战时被本地隐藏的队友模型（防止相机卡在脑袋/头发内部）
+var _hidden_spectate_target_id: int = 0
 
 
 ## 死亡时重置观战计时：0.8 秒后自动接管镜头
@@ -1772,6 +1845,34 @@ func _reset_spectate_state() -> void:
 	_spectate_target_id = 0
 	_spectate_timer = SPECTATE_DELAY
 	_spectate_active = false
+	_spectate_third_person = false
+	_restore_hidden_spectate_target()
+
+
+## 本地隐藏 / 恢复被观战队友的模型（只影响本地显示，绝不改服务端状态）
+func _set_spectate_target_hidden(pid: int, hidden: bool) -> void:
+	if pid == 0:
+		return
+	var node: Node3D = GameManager.player_nodes.get(pid) as Node3D
+	if node == null or not is_instance_valid(node):
+		return
+	var avatar: Node3D = node.get("vrm_avatar") as Node3D
+	if avatar != null and is_instance_valid(avatar):
+		avatar.visible = not hidden
+
+
+func _restore_hidden_spectate_target() -> void:
+	if _hidden_spectate_target_id == 0:
+		return
+	_set_spectate_target_hidden(_hidden_spectate_target_id, false)
+	_hidden_spectate_target_id = 0
+
+
+## 切换第一/第三人称：第三人称必须先把被隐藏的队友模型恢复出来
+func _toggle_spectate_view() -> void:
+	_spectate_third_person = not _spectate_third_person
+	if _spectate_third_person:
+		_restore_hidden_spectate_target()
 
 
 ## 当前观战信息（供 HUD 底部状态条渲染）
@@ -1781,12 +1882,24 @@ func get_spectate_info() -> Dictionary:
 	var info: Dictionary = NetworkManager.players.get(_spectate_target_id, {})
 	if info.is_empty():
 		return {}
+	var wid: String = String(info.get("weapon_id", ""))
+	var mag: int = 0
+	var reserve: int = 0
+	var node: Node = GameManager.player_nodes.get(_spectate_target_id)
+	if node != null and is_instance_valid(node):
+		if wid.is_empty():
+			wid = String(node.get("current_weapon_id"))
+		mag = int((node.get("ammo_in_mag") as Dictionary).get(wid, 0)) if node.get("ammo_in_mag") is Dictionary else 0
+		reserve = int((node.get("ammo_reserve") as Dictionary).get(wid, 0)) if node.get("ammo_reserve") is Dictionary else 0
 	return {
 		"target_id": _spectate_target_id,
 		"name": String(info.get("name", "特工")),
 		"hp": int(info.get("hp", 0)),
 		"armor": int(info.get("armor", 0)),
-		"weapon": WeaponDB.get_weapon_label(String(info.get("weapon_id", ""))),
+		"weapon": WeaponDB.get_weapon_label(wid),
+		"mag": mag,
+		"reserve": reserve,
+		"view_mode": "第三人称" if _spectate_third_person else "第一人称",
 	}
 
 
@@ -1841,6 +1954,8 @@ func _pick_spectate_target(step: int) -> void:
 ## 左/右键循环切换观战目标
 func _cycle_spectate_target(step: int) -> void:
 	_spectate_timer = 0.0
+	# 切人前先把上一位被隐藏的队友模型还回去，绝不让队友永久隐形
+	_restore_hidden_spectate_target()
 	_pick_spectate_target(step)
 
 
@@ -1877,35 +1992,54 @@ func _follow_spectate_target(delta: float) -> void:
 		if is_instance_valid(view_model):
 			view_model.visible = false
 
-	var eye: Vector3 = node.global_position + Vector3.UP * 1.52
+	# 第一人称观战：镜头直接嵌进队友眼睛，并把该队友模型在本地藏掉（防卡脸/防头发糊屏）
+	if not _spectate_third_person:
+		if _hidden_spectate_target_id != _spectate_target_id:
+			_restore_hidden_spectate_target()
+			_set_spectate_target_hidden(_spectate_target_id, true)
+			_hidden_spectate_target_id = _spectate_target_id
+		var head: Node3D = node.get("head_pivot") as Node3D
+		var eye: Vector3 = head.global_position if (head != null and is_instance_valid(head)) \
+				else node.global_position + Vector3.UP * 1.60
+		var t_pitch: float = float(node.get("pitch"))
+		var t_yaw: float = float(node.get("yaw"))
+		var want: Basis = Basis.from_euler(Vector3(t_pitch, t_yaw, 0.0)).orthonormalized()
+		var nb: Basis = camera.global_transform.basis.slerp(want, clampf(delta * 18.0, 0.0, 1.0)).orthonormalized()
+		camera.global_transform = Transform3D(nb, eye)
+		return
+
+	# 第三人称过肩：先确保队友模型可见
+	_restore_hidden_spectate_target()
+	var eye3: Vector3 = node.global_position + Vector3.UP * 1.52
 	var fwd: Vector3 = -node.global_transform.basis.z
 	fwd.y = 0.0
 	if fwd.length_squared() < 0.0001:
 		fwd = Vector3.FORWARD
 	fwd = fwd.normalized()
 	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
-	var desired: Vector3 = eye - fwd * SPECTATE_DISTANCE + right * SPECTATE_SIDE + Vector3.UP * SPECTATE_HEIGHT
+	var desired: Vector3 = eye3 - fwd * SPECTATE_DISTANCE + right * SPECTATE_SIDE + Vector3.UP * SPECTATE_HEIGHT
 
 	# 防穿墙：眼位到相机之间若撞墙，把相机拉到墙面之前
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	if space != null:
-		var q := PhysicsRayQueryParameters3D.create(eye, desired)
+		var q := PhysicsRayQueryParameters3D.create(eye3, desired)
 		q.collision_mask = 1
 		q.exclude = [get_rid()]
 		var hit: Dictionary = space.intersect_ray(q)
 		if not hit.is_empty():
 			var wall: Vector3 = hit.get("position", desired)
-			desired = wall + (eye - desired).normalized() * 0.28
+			desired = wall + (eye3 - desired).normalized() * 0.28
 
 	var next_pos: Vector3 = camera.global_position.lerp(desired, clampf(delta * 10.0, 0.0, 1.0))
 	camera.global_position = next_pos
-	var look_at_pos: Vector3 = eye + fwd * 1.2
+	var look_at_pos: Vector3 = eye3 + fwd * 1.2
 	if next_pos.distance_squared_to(look_at_pos) > 0.01:
 		camera.look_at(look_at_pos, Vector3.UP)
 
 
 ## 退出观战：相机回到第一人称原位（复活时调用）
 func _exit_spectate() -> void:
+	_restore_hidden_spectate_target()
 	_spectate_target_id = 0
 	_spectate_timer = SPECTATE_DELAY
 	if not _spectate_active:
@@ -1914,7 +2048,7 @@ func _exit_spectate() -> void:
 	if is_instance_valid(camera):
 		camera.transform = _camera_rest_transform
 
-func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
+func on_authoritative_respawn(spawn_xform: Transform3D, loadout: Dictionary = {}) -> void:
 	_exit_spectate()
 	global_transform = spawn_xform
 	_net_target_pos = spawn_xform.origin
@@ -1934,11 +2068,28 @@ func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
 	# 重生补满所有武器弹药
 	ammo_in_mag = {"ak47": 30, "m4a1": 30, "awp": 10, "knife": 0, "m200_huanying": 7, "usps": 12, "deagle": 7}
 	ammo_reserve = {"ak47": 90, "m4a1": 90, "awp": 30, "knife": 0, "m200_huanying": 28, "usps": 24, "deagle": 35}
-	# 重生恢复默认槽位背包（对局规则：重生自带主武器 + USP-S + 匕首，投掷物/C4 清空）
-	owned_slots = {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
-	if not owned_slots.values().has(current_weapon_id):
-		# 死亡前拿着已丢弃/已不在背包里的武器 → 回到主武器
-		current_weapon_id = "ak47"
+	# 模式分家：重生背包向当前模式控制器查询——爆破手枪局 primary 为空，
+	# 绝不硬编码 ak47（否则会出现「先刷 AK 再改手枪」的竞态）
+	var lo: Dictionary = loadout
+	if lo.is_empty() and not NetworkManager.is_training_range:
+		lo = GameManager.get_initial_loadout(peer_id)
+	if lo.is_empty():
+		lo = {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+	owned_slots = {
+		"primary": String(lo.get("primary", "")),
+		"secondary": String(lo.get("secondary", "usps")),
+		"melee": String(lo.get("melee", "knife")),
+		"grenades": (lo.get("grenades", []) as Array).duplicate(),
+		"c4": bool(lo.get("c4", false)),
+	}
+	var hand: String = String(owned_slots.get("primary", ""))
+	if hand.is_empty():
+		hand = String(owned_slots.get("secondary", ""))
+	if hand.is_empty():
+		hand = "knife"
+	if not _owned_weapon_ids().has(current_weapon_id):
+		# 死亡前拿着已丢弃/已不在背包里的武器 → 回落到背包里的第一把
+		current_weapon_id = hand
 	last_weapon_id = "knife"
 
 	hitbox_head.monitorable = true

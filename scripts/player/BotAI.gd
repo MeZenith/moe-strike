@@ -145,6 +145,9 @@ func step_bot(delta: float) -> Dictionary:
 	}
 	if _player == null or not is_instance_valid(_player) or _state == BotState.DEAD:
 		return cmd
+	# 双保险：爆破冻结期内 BOT 绝对静默（不扫描 / 不转向 / 不开火）
+	if _player.get("round_frozen") == true:
+		return cmd
 
 	_fire_cd = maxf(0.0, _fire_cd - delta)
 	_burst_pause_left = maxf(0.0, _burst_pause_left - delta)
@@ -496,6 +499,9 @@ func _process_engage(delta: float, cmd: Dictionary) -> void:
 
 ## 执行一次权威 BOT 射击（带难度散布角，直接交给 GameManager 判定伤害与广播弹道特效）
 func _fire_bot_shot(origin: Vector3, ideal_dir: Vector3) -> void:
+	# 双保险：冻结期任何路径都不许出枪
+	if _player == null or not is_instance_valid(_player) or _player.get("round_frozen") == true:
+		return
 	var wid: String = String(_player.get("current_weapon_id"))
 	var w: Dictionary = WeaponDB.get_weapon(wid)
 	if w.is_empty():

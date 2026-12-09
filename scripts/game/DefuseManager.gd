@@ -84,6 +84,8 @@ var last_result: Dictionary = {}
 ## 用于测试与日志的独立推进量（不受引擎时间缩放影响）
 var _match_end_elapsed: float = 0.0
 var _spawn_index: Dictionary = {0: 0, 1: 0}
+## 上次已广播给客户端的整数秒（顶部大计时器同步节流用）
+var _last_synced_sec: int = -1
 
 
 func _ready() -> void:
@@ -235,6 +237,9 @@ func tick(delta: float) -> void:
 	if not running:
 		return
 	phase_time_left = maxf(0.0, phase_time_left - delta)
+	# 顶部唯一大计时器：每帧把权威剩余时间写进 GameManager，秒数变化时再广播给客户端
+	GameManager.round_time_left = phase_time_left
+	_sync_timer_to_clients()
 
 	match phase:
 		Phase.FREEZE:
@@ -660,7 +665,18 @@ func _sync_scores() -> void:
 	GameManager.sync_defuse_scores(round_wins, phase_time_left)
 
 
+## 顶部大计时器同步：只在「整数秒变化」或「阶段切换」时发 RPC，1 秒 1 包，绝不刷爆带宽
+func _sync_timer_to_clients() -> void:
+	var sec: int = int(ceilf(phase_time_left))
+	if sec == _last_synced_sec:
+		return
+	_last_synced_sec = sec
+	GameManager.push_defuse_timer(phase, phase_time_left)
+
+
 func _broadcast_phase() -> void:
+	_last_synced_sec = int(ceilf(phase_time_left))
+	GameManager.round_time_left = phase_time_left
 	GameManager.push_defuse_phase(phase, round_number, phase_time_left, round_wins, get_phase_string())
 	phase_changed.emit(phase, {
 		"phase": phase,
@@ -680,6 +696,7 @@ func apply_remote_phase(p: int, round_no: int, time_left: float, wins: Dictionar
 	phase = p
 	round_number = round_no
 	phase_time_left = time_left
+	GameManager.round_time_left = time_left
 	if not wins.is_empty():
 		round_wins = wins.duplicate(true)
 	running = true

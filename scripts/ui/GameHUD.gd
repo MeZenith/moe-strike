@@ -117,10 +117,19 @@ var _defuse_hud_timer: float = 0.0
 # M2-2A 返工：死亡观战状态条 / 阵亡战损回执
 var _spectate_panel: PanelContainer = null
 var _spectate_lbl: Label = null
-var _combat_in_title: Label = null
+var _combat_root: PanelContainer = null
+var _combat_in_title: Control = null
 var _combat_in_lbl: Label = null
-var _combat_out_title: Label = null
+var _combat_out_title: Control = null
 var _combat_out_lbl: Label = null
+var _combat_in_list: VBoxContainer = null
+var _combat_out_list: VBoxContainer = null
+var _combat_in_total: Label = null
+var _combat_out_total: Label = null
+## 战损面板内容签名：内容不变就不重建子节点（0.1 秒刷新一次也不必反复建卡）
+var _combat_sig: String = ""
+## C4 已下包时的计时器脉冲计时（>0 时 timer_lbl 做呼吸高亮）
+var _timer_pulse: float = 0.0
 var _enemy_fire_reveal: Dictionary = {}   # peer_id -> { "until": float, "pos": Vector3, "start": float }
 var _enemy_spotted_until: Dictionary = {} # peer_id -> float
 var _radar_los_timer: float = 0.0
@@ -394,7 +403,13 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	armor_bar.value = armor
 
 	# 右下：44px 大号弹匣 + 小号备弹 + 极简 1/2/3/4 槽位 + 小角标
-	if wid == "knife":
+	# 爆破模式阵亡观战期间，自己那串过期的弹药数一律隐藏，保持画面干净
+	var hide_ammo: bool = (not alive) and GameManager.is_defuse_mode()
+	ammo_mag_lbl.visible = not hide_ammo
+	ammo_res_lbl.visible = not hide_ammo
+	if hide_ammo:
+		pass
+	elif wid == "knife":
 		ammo_mag_lbl.text = "∞"
 		ammo_res_lbl.text = ""
 	else:
@@ -534,7 +549,7 @@ func _draw_ch_rect(rect: Rect2, col: Color, with_outline: bool, outline_col: Col
 
 const DEFUSE_PHASE_FREEZE: int = 0
 const DEFUSE_PHASE_LIVE: int = 1
-const DEFUSE_PHASE_BOMB: int = 2
+const DEFUSE_PHASE_BOMB_PLANTED: int = 2
 const DEFUSE_PHASE_ROUND_END: int = 3
 const DEFUSE_PHASE_MATCH_END: int = 4
 
@@ -563,8 +578,8 @@ func _setup_defuse_hud() -> void:
 		_defuse_round_lbl.anchor_right = 1.0
 		_defuse_round_lbl.anchor_top = 0.0
 		_defuse_round_lbl.anchor_bottom = 0.0
-		_defuse_round_lbl.offset_top = 66.0
-		_defuse_round_lbl.offset_bottom = 90.0
+		_defuse_round_lbl.offset_top = 86.0
+		_defuse_round_lbl.offset_bottom = 112.0
 		_defuse_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_defuse_round_lbl.add_theme_font_size_override("font_size", 14)
 		_defuse_round_lbl.add_theme_color_override("font_color", HUD_MUTED)
@@ -651,15 +666,15 @@ func _build_combat_card() -> void:
 	panel.anchor_right = 1.0
 	panel.anchor_top = 0.42
 	panel.anchor_bottom = 0.42
-	panel.offset_left = -330.0
+	panel.offset_left = -360.0
 	panel.offset_right = -24.0
 	panel.offset_top = 0.0
 	panel.offset_bottom = 0.0
 	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.055, 0.094, 0.169, 0.90)
-	sb.border_color = HUD_SKY_SOFT
+	sb.bg_color = Color(0.055, 0.095, 0.17, 0.86)
+	sb.border_color = Color(0.22, 0.74, 0.97, 0.35)
 	sb.set_border_width_all(1)
 	sb.set_corner_radius_all(10)
 	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
@@ -667,52 +682,220 @@ func _build_combat_card() -> void:
 	sb.set_content_margin_all(14)
 	panel.add_theme_stylebox_override("panel", sb)
 	add_child(panel)
+	_combat_root = panel
 
 	var box := VBoxContainer.new()
 	box.name = "CombatVBox"
-	box.add_theme_constant_override("separation", 6)
+	box.add_theme_constant_override("separation", 8)
 	panel.add_child(box)
+
+	# ── Header：标题 + 输出 / 承伤汇总胶囊 ──
+	var head := HBoxContainer.new()
+	head.name = "CombatHead"
+	head.add_theme_constant_override("separation", 6)
+	box.add_child(head)
 
 	var title := Label.new()
 	title.name = "CombatTitle"
-	title.text = "阵亡战损回执"
-	title.add_theme_font_size_override("font_size", 15)
+	title.text = "阵亡战损 · COMBAT REPORT"
+	title.add_theme_font_size_override("font_size", 13)
 	title.add_theme_color_override("font_color", HUD_TEXT)
-	box.add_child(title)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	head.add_child(title)
 
-	_combat_in_title = Label.new()
-	_combat_in_title.name = "CombatInTitle"
-	_combat_in_title.text = "受到伤害"
-	_combat_in_title.add_theme_font_size_override("font_size", 13)
-	_combat_in_title.add_theme_color_override("font_color", HUD_SAKURA)
-	box.add_child(_combat_in_title)
+	_combat_out_total = _make_combat_capsule("输出 0", HUD_SKY)
+	head.add_child(_combat_out_total.get_parent())
+	_combat_in_total = _make_combat_capsule("承伤 0", HUD_SAKURA)
+	head.add_child(_combat_in_total.get_parent())
 
-	_combat_in_lbl = Label.new()
-	_combat_in_lbl.name = "CombatInBody"
-	_combat_in_lbl.text = ""
-	_combat_in_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_combat_in_lbl.custom_minimum_size = Vector2(288, 0)
-	_combat_in_lbl.add_theme_font_size_override("font_size", 12)
-	_combat_in_lbl.add_theme_color_override("font_color", HUD_TEXT)
-	box.add_child(_combat_in_lbl)
+	# ── 蓝→粉双色装饰线 ──
+	var accent := HBoxContainer.new()
+	accent.name = "CombatAccent"
+	accent.add_theme_constant_override("separation", 0)
+	box.add_child(accent)
+	for col in [Color(0.22, 0.74, 0.97, 0.75), Color(0.956, 0.447, 0.714, 0.75)]:
+		var seg := ColorRect.new()
+		seg.color = col
+		seg.custom_minimum_size = Vector2(0, 2)
+		seg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		accent.add_child(seg)
 
-	_combat_out_title = Label.new()
-	_combat_out_title.name = "CombatOutTitle"
-	_combat_out_title.text = "造成伤害"
-	_combat_out_title.add_theme_font_size_override("font_size", 13)
-	_combat_out_title.add_theme_color_override("font_color", HUD_SKY)
-	box.add_child(_combat_out_title)
+	# ── 受到伤害 ──
+	var in_wrap := VBoxContainer.new()
+	in_wrap.name = "CombatInSection"
+	in_wrap.add_theme_constant_override("separation", 4)
+	box.add_child(in_wrap)
+	in_wrap.add_child(_make_combat_section_title("受到伤害", HUD_SAKURA, "CombatInTitle"))
+	_combat_in_list = VBoxContainer.new()
+	_combat_in_list.name = "CombatInList"
+	_combat_in_list.add_theme_constant_override("separation", 4)
+	in_wrap.add_child(_combat_in_list)
+	_combat_in_lbl = _make_combat_empty_label("本回合无记录", "CombatInEmpty")
+	in_wrap.add_child(_combat_in_lbl)
 
-	_combat_out_lbl = Label.new()
-	_combat_out_lbl.name = "CombatOutBody"
-	_combat_out_lbl.text = ""
-	_combat_out_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_combat_out_lbl.custom_minimum_size = Vector2(288, 0)
-	_combat_out_lbl.add_theme_font_size_override("font_size", 12)
-	_combat_out_lbl.add_theme_color_override("font_color", HUD_TEXT)
-	box.add_child(_combat_out_lbl)
+	# ── 造成伤害 ──
+	var out_wrap := VBoxContainer.new()
+	out_wrap.name = "CombatOutSection"
+	out_wrap.add_theme_constant_override("separation", 4)
+	box.add_child(out_wrap)
+	out_wrap.add_child(_make_combat_section_title("造成伤害", HUD_SKY, "CombatOutTitle"))
+	_combat_out_list = VBoxContainer.new()
+	_combat_out_list.name = "CombatOutList"
+	_combat_out_list.add_theme_constant_override("separation", 4)
+	out_wrap.add_child(_combat_out_list)
+	_combat_out_lbl = _make_combat_empty_label("本回合无记录", "CombatOutEmpty")
+	out_wrap.add_child(_combat_out_lbl)
 
 	panel.visible = false
+
+
+## 汇总胶囊：独立小圆角标签（输出 / 承伤）
+func _make_combat_capsule(text: String, color: Color) -> Label:
+	var wrap := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(color.r, color.g, color.b, 0.16)
+	sb.set_corner_radius_all(9)
+	sb.content_margin_left = 8
+	sb.content_margin_right = 8
+	sb.content_margin_top = 2
+	sb.content_margin_bottom = 2
+	wrap.add_theme_stylebox_override("panel", sb)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", color)
+	wrap.add_child(lbl)
+	return lbl
+
+
+## 分区标题：左侧 3px 竖条 + 文字
+func _make_combat_section_title(text: String, color: Color, node_name: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = node_name
+	row.add_theme_constant_override("separation", 6)
+	var bar := ColorRect.new()
+	bar.color = color
+	bar.custom_minimum_size = Vector2(3, 14)
+	row.add_child(bar)
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", Color(color.r, color.g, color.b, 0.92))
+	row.add_child(lbl)
+	return row
+
+
+func _make_combat_empty_label(text: String, node_name: String) -> Label:
+	var lbl := Label.new()
+	lbl.name = node_name
+	lbl.text = text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	lbl.add_theme_font_size_override("font_size", 11)
+	lbl.add_theme_color_override("font_color", Color(HUD_MUTED.r, HUD_MUTED.g, HUD_MUTED.b, 0.85))
+	return lbl
+
+
+## 单行结构化微卡片：左列（BOT 胶囊 + 角色名 + 部位）｜右列（状态徽章 + 大号伤害）
+func _make_combat_row(entry: Dictionary, is_incoming: bool) -> Control:
+	var fatal: bool = bool(entry.get("killed_me", false)) if is_incoming else bool(entry.get("killed", false))
+	var accent: Color = HUD_SAKURA if is_incoming else HUD_SKY
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var bar := ColorRect.new()
+	bar.color = Color(accent.r, accent.g, accent.b, 0.9 if fatal else 0.45)
+	bar.custom_minimum_size = Vector2(3, 0)
+	bar.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_child(bar)
+
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override("separation", 1)
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(left)
+
+	var name_row := HBoxContainer.new()
+	name_row.add_theme_constant_override("separation", 5)
+	left.add_child(name_row)
+	if bool(entry.get("is_bot", false)):
+		var cap := PanelContainer.new()
+		var csb := StyleBoxFlat.new()
+		csb.bg_color = Color(1, 1, 1, 0.10)
+		csb.set_corner_radius_all(4)
+		csb.content_margin_left = 4
+		csb.content_margin_right = 4
+		cap.add_theme_stylebox_override("panel", csb)
+		var cap_lbl := Label.new()
+		cap_lbl.text = "BOT"
+		cap_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		cap_lbl.add_theme_font_size_override("font_size", 9)
+		cap_lbl.add_theme_color_override("font_color", Color(HUD_MUTED.r, HUD_MUTED.g, HUD_MUTED.b, 0.95))
+		cap.add_child(cap_lbl)
+		name_row.add_child(cap)
+
+	var name_lbl := Label.new()
+	var nm: String = String(entry.get("clean_name", entry.get("name", "?")))
+	name_lbl.text = nm if not nm.is_empty() else "特工"
+	name_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	name_lbl.add_theme_font_size_override("font_size", 14)
+	name_lbl.add_theme_color_override("font_color", HUD_TEXT)
+	name_row.add_child(name_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = _combat_hit_summary(entry, is_incoming)
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	sub_lbl.add_theme_font_size_override("font_size", 11)
+	sub_lbl.add_theme_color_override("font_color", Color(HUD_MUTED.r, HUD_MUTED.g, HUD_MUTED.b, 0.95))
+	left.add_child(sub_lbl)
+
+	# 右列：状态徽章 + 大号伤害数字（永不换行）
+	if fatal:
+		var badge_wrap := PanelContainer.new()
+		var bsb := StyleBoxFlat.new()
+		var bc: Color = Color(0.984, 0.443, 0.522) if is_incoming else HUD_SKY
+		bsb.bg_color = Color(bc.r, bc.g, bc.b, 0.18)
+		bsb.set_corner_radius_all(5)
+		bsb.content_margin_left = 6
+		bsb.content_margin_right = 6
+		bsb.content_margin_top = 1
+		bsb.content_margin_bottom = 1
+		badge_wrap.add_theme_stylebox_override("panel", bsb)
+		badge_wrap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var badge := Label.new()
+		badge.text = "致命" if is_incoming else "击杀"
+		badge.autowrap_mode = TextServer.AUTOWRAP_OFF
+		badge.add_theme_font_size_override("font_size", 10)
+		badge.add_theme_color_override("font_color", bc)
+		badge_wrap.add_child(badge)
+		row.add_child(badge_wrap)
+
+	var dmg := Label.new()
+	dmg.text = "-%d" % int(entry.get("damage", 0))
+	dmg.autowrap_mode = TextServer.AUTOWRAP_OFF
+	dmg.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	dmg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	dmg.add_theme_font_size_override("font_size", 16)
+	dmg.add_theme_color_override("font_color", Color(0.984, 0.443, 0.522) if is_incoming else HUD_SKY)
+	row.add_child(dmg)
+	return row
+
+
+## 部位摘要：头/胸/肢计数，或致命一击的简洁说明
+func _combat_hit_summary(entry: Dictionary, is_incoming: bool) -> String:
+	var parts: Array = []
+	if int(entry.get("head_hits", 0)) > 0:
+		parts.append("头×%d" % int(entry.get("head_hits", 0)))
+	if int(entry.get("chest_hits", 0)) > 0:
+		parts.append("胸×%d" % int(entry.get("chest_hits", 0)))
+	if int(entry.get("limb_hits", 0)) > 0:
+		parts.append("肢×%d" % int(entry.get("limb_hits", 0)))
+	if parts.is_empty():
+		parts.append("%d 发" % int(entry.get("hits", 0)))
+	return " ".join(parts)
 
 
 ## 观战状态条刷新（仅爆破模式阵亡观战期间显示）
@@ -726,60 +909,59 @@ func _refresh_spectate_bar() -> void:
 	if info.is_empty():
 		_spectate_panel.visible = false
 		return
-	_spectate_lbl.text = "正在观战：%s　·　HP %d | AC %d　·　%s　·　[左/右键切换视角]" % [
+	_spectate_lbl.text = "正在观战：%s　·　HP %d | AC %d　·　%s　·　[%s]　·　[左/右键切人 · 空格切视角]" % [
 		String(info.get("name", "特工")),
 		int(info.get("hp", 0)),
 		int(info.get("armor", 0)),
 		String(info.get("weapon", "空手")),
+		String(info.get("view_mode", "第一人称")),
 	]
 	_spectate_panel.visible = true
 
 
 ## 战损回执卡片刷新（阵亡后显示，新回合清空）
 func _refresh_combat_card() -> void:
-	if _combat_in_lbl == null or _combat_out_lbl == null:
+	if _combat_root == null or _combat_in_list == null or _combat_out_list == null:
 		return
 	var my_id: int = multiplayer.get_unique_id()
 	if not GameManager.is_defuse_mode() or not GameManager.combat_summaries.has(my_id):
-		_combat_in_lbl.get_parent().get_parent().visible = false
+		_combat_root.visible = false
+		_combat_sig = ""
 		return
 	var summary: Dictionary = GameManager.combat_summaries.get(my_id, {})
 	var received: Array = summary.get("received", [])
 	var dealt: Array = summary.get("dealt", [])
+	var sig: String = JSON.stringify(summary)
+	if sig == _combat_sig:
+		_combat_root.visible = true
+		return
+	_combat_sig = sig
 
-	var in_lines: Array = []
-	for entry in received:
-		var e: Dictionary = entry
-		var parts: Array = []
-		if int(e.get("head_hits", 0)) > 0:
-			parts.append("头×%d" % int(e.get("head_hits", 0)))
-		if int(e.get("chest_hits", 0)) > 0:
-			parts.append("胸×%d" % int(e.get("chest_hits", 0)))
-		if int(e.get("limb_hits", 0)) > 0:
-			parts.append("肢×%d" % int(e.get("limb_hits", 0)))
-		var tail: String = "" if parts.is_empty() else "（%d发：%s）" % [int(e.get("hits", 0)), " ".join(parts)]
-		var fatal: String = " [致命]" if bool(e.get("killed_me", false)) else ""
-		in_lines.append("%s · -%d HP%s%s" % [String(e.get("name", "?")), int(e.get("damage", 0)), tail, fatal])
-	_combat_in_lbl.text = "\n".join(in_lines) if not in_lines.is_empty() else "本回合无人击中你"
+	var total_in: int = 0
+	var total_out: int = 0
+	for e in received:
+		total_in += int((e as Dictionary).get("damage", 0))
+	for e2 in dealt:
+		total_out += int((e2 as Dictionary).get("damage", 0))
+	if _combat_in_total != null:
+		_combat_in_total.text = "承伤 %d" % total_in
+	if _combat_out_total != null:
+		_combat_out_total.text = "输出 %d" % total_out
 
-	var out_lines: Array = []
-	for entry2 in dealt:
-		var e2: Dictionary = entry2
-		var parts2: Array = []
-		if int(e2.get("head_hits", 0)) > 0:
-			parts2.append("头×%d" % int(e2.get("head_hits", 0)))
-		if int(e2.get("chest_hits", 0)) > 0:
-			parts2.append("胸×%d" % int(e2.get("chest_hits", 0)))
-		if int(e2.get("limb_hits", 0)) > 0:
-			parts2.append("肢×%d" % int(e2.get("limb_hits", 0)))
-		var tail2: String = "" if parts2.is_empty() else "（%d发：%s）" % [int(e2.get("hits", 0)), " ".join(parts2)]
-		var kill_note: String = " [击杀]" if bool(e2.get("killed", false)) else ""
-		out_lines.append("%s · -%d HP%s%s" % [
-			String(e2.get("name", "?")), int(e2.get("damage", 0)), tail2, kill_note,
-		])
-	_combat_out_lbl.text = "\n".join(out_lines) if not out_lines.is_empty() else "本回合暂未造成伤害"
+	_rebuild_combat_rows(_combat_in_list, received, true)
+	_rebuild_combat_rows(_combat_out_list, dealt, false)
+	if _combat_in_lbl != null:
+		_combat_in_lbl.visible = received.is_empty()
+	if _combat_out_lbl != null:
+		_combat_out_lbl.visible = dealt.is_empty()
+	_combat_root.visible = true
 
-	_combat_in_lbl.get_parent().get_parent().visible = true
+
+func _rebuild_combat_rows(list: VBoxContainer, entries: Array, is_incoming: bool) -> void:
+	for child in list.get_children():
+		child.queue_free()
+	for entry in entries:
+		list.add_child(_make_combat_row(entry as Dictionary, is_incoming))
 
 
 
@@ -797,21 +979,50 @@ func _update_defuse_hud(delta: float) -> void:
 	var my_id: int = multiplayer.get_unique_id()
 	_defuse_money_lbl.text = "$%d" % int(mgr.get_money(my_id))
 
-	var secs: int = maxi(0, int(ceilf(float(mgr.phase_time_left))))
-	var hint: String = "第 %d 回合 · %s · %02d:%02d" % [
+	# 顶部 timer_lbl 是唯一倒计时，这里只留简洁的阶段徽标（天蓝 / 琥珀 / 樱花粉）
+	var hint: String = "第 %d 回合 · %s" % [
 		int(mgr.round_number),
-		String(mgr.get_phase_string()),
-		int(secs / 60.0),
-		secs % 60,
+		_defuse_phase_badge(int(mgr.phase)),
 	]
 	if int(mgr.phase) == DEFUSE_PHASE_FREEZE:
 		hint += " · 按 [B] 买枪"
+	elif int(mgr.phase) == DEFUSE_PHASE_BOMB_PLANTED:
+		hint = "第 %d 回合 · C4 已安装" % int(mgr.round_number)
 	if _defuse_round_lbl != null:
 		_defuse_round_lbl.text = hint
+		var badge_color: Color = HUD_SKY_SOFT
+		match int(mgr.phase):
+			DEFUSE_PHASE_FREEZE:
+				badge_color = HUD_SKY_SOFT
+			DEFUSE_PHASE_LIVE:
+				badge_color = HUD_SKY
+			DEFUSE_PHASE_BOMB_PLANTED:
+				badge_color = Color(0.984, 0.443, 0.522)
+			DEFUSE_PHASE_ROUND_END, DEFUSE_PHASE_MATCH_END:
+				badge_color = HUD_SAKURA
+		_defuse_round_lbl.add_theme_color_override("font_color", badge_color)
 
 	_refresh_defuse_banner(int(mgr.phase), mgr)
 	_refresh_spectate_bar()
 	_refresh_combat_card()
+	_refresh_match_header()
+
+
+## 阶段徽标文字（不带倒计时，倒计时只在顶部大计时器上）
+func _defuse_phase_badge(phase: int) -> String:
+	match phase:
+		DEFUSE_PHASE_FREEZE:
+			return "准备购买"
+		DEFUSE_PHASE_LIVE:
+			return "战斗中"
+		DEFUSE_PHASE_BOMB_PLANTED:
+			return "C4 已安装"
+		DEFUSE_PHASE_ROUND_END:
+			return "回合结算"
+		DEFUSE_PHASE_MATCH_END:
+			return "比赛结束"
+		_:
+			return "准备中"
 
 
 func _refresh_defuse_banner(phase: int, mgr: Node) -> void:
@@ -866,11 +1077,39 @@ func _defuse_reason_text(reason: String) -> String:
 func _refresh_match_header() -> void:
 	score_blue_lbl.text = "%02d" % int(GameManager.team_scores.get(NetworkManager.TEAM_BLUE, 0))
 	score_red_lbl.text = "%02d" % int(GameManager.team_scores.get(NetworkManager.TEAM_RED, 0))
-	var sec_total: int = maxi(0, int(GameManager.round_time_left))
+	var sec_total: int = maxi(0, int(ceilf(GameManager.round_time_left)))
 	@warning_ignore("integer_division")
 	var mins: int = sec_total / 60
 	var secs: int = sec_total % 60
 	timer_lbl.text = "%02d:%02d" % [mins, secs]
+
+	# 爆破模式：顶部大计时器是本小局唯一倒计时，并随阶段变色
+	if not GameManager.is_defuse_mode():
+		timer_lbl.add_theme_color_override("font_color", HUD_TEXT)
+		_timer_pulse = 0.0
+		return
+	var phase: int = int(GameManager.defuse_phase)
+	match phase:
+		0:  # FREEZE
+			timer_lbl.add_theme_color_override("font_color", HUD_SKY_SOFT)
+			_timer_pulse = 0.0
+		1:  # LIVE
+			if sec_total <= 10:
+				timer_lbl.add_theme_color_override("font_color", Color(0.984, 0.443, 0.522))  # #FB7185
+			else:
+				timer_lbl.add_theme_color_override("font_color", HUD_TEXT)
+			_timer_pulse = 0.0
+		2:  # BOMB_PLANTED：C4 40 秒倒计时，警戒红高亮脉冲
+			timer_lbl.add_theme_color_override("font_color", Color(0.984, 0.443, 0.522))
+			_timer_pulse += 1.0
+		_:
+			timer_lbl.add_theme_color_override("font_color", HUD_SKY_SOFT)
+			_timer_pulse = 0.0
+	if _timer_pulse > 0.0:
+		var k: float = 0.62 + 0.38 * (0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006))
+		timer_lbl.modulate = Color(1.0, 1.0, 1.0, k)
+	else:
+		timer_lbl.modulate = Color.WHITE
 
 
 func _on_damage_feedback(data: Dictionary) -> void:

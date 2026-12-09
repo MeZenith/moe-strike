@@ -40,9 +40,12 @@ var _player_scene_cache: PackedScene = null
 # M2-2A 经典爆破模式（5v5 抢7）—— 仅 defuse 模式挂载，TDM / 靶场保持 null
 # ==============================================================================
 const DefuseManagerScript := preload("res://scripts/game/DefuseManager.gd")
+const TdmModeScript := preload("res://scripts/game/TdmMode.gd")
 
 ## 爆破回合制与经济控制器（GameManager 子节点；TDM 与靶场下永远为 null）
 var defuse: Node = null
+## 团队竞技控制器（GameManager 子节点；爆破与靶场下永远为 null）
+var tdm_mode: Node = null
 ## 客户端本地镜像的爆破状态（HUD / 买枪菜单读这里，避免 RPC 抖动）
 var defuse_phase: int = -1
 var defuse_phase_name: String = ""
@@ -62,22 +65,11 @@ func _process(delta: float) -> void:
 	if not multiplayer.is_server():
 		return
 
-	# M2-2A：爆破模式的回合计时 / 冻结 / 购买窗口全部由 DefuseManager 权威驱动
+	# 模式分家：当前激活的模式控制器独占回合计时，GameManager 不再自带 TDM 计时补丁
 	if defuse != null:
 		defuse.tick(delta)
-		return
-
-	# 服务端权威驱动对局倒计时，每秒同步一次给所有客户端
-	round_time_left = maxf(0.0, round_time_left - delta)
-	_sync_timer += delta
-	if _sync_timer >= 1.0:
-		_sync_timer = 0.0
-		client_sync_match_state.rpc(team_scores, round_time_left)
-		# 时间耗尽时自动开启新一轮
-		if round_time_left <= 0.0:
-			round_time_left = ROUND_DURATION
-			team_scores = {0: 0, 1: 0}
-			client_sync_match_state.rpc(team_scores, round_time_left)
+	elif tdm_mode != null:
+		tdm_mode.tick(delta)
 
 
 ## 世界场景就绪后注册进来，立刻按当前花名册同步玩家节点
@@ -95,10 +87,10 @@ func register_world(world: Node3D) -> void:
 		team_scores = {0: 0, 1: 0}
 		if not NetworkManager.is_training_range:
 			NetworkManager.sync_bots_to_match_config()
-		client_sync_match_state.rpc(team_scores, round_time_left)
 
 	_reconcile_players_in_world()
-	_ensure_defuse()
+	# 模式分家：爆破 / TDM / 靶场 三者严格互斥地初始化各自的控制器
+	_init_mode_controller()
 
 
 ## 卸载世界场景时解绑
@@ -107,6 +99,7 @@ func unregister_world() -> void:
 	player_nodes.clear()
 	DroppedWeaponScript.clear_all()
 	_teardown_defuse()
+	_teardown_tdm()
 
 
 func _on_returned_to_lobby() -> void:
@@ -165,7 +158,7 @@ func _spawn_player_node(peer_id: int, info: Dictionary) -> void:
 	var spawn_xform: Transform3D = get_spawn_transform(team, spawn_idx)
 
 	if player.has_method("setup_player"):
-		player.setup_player(peer_id, String(info.get("name", "特工")), team, spawn_xform)
+		player.setup_player(peer_id, String(info.get("name", "特工")), team, spawn_xform, get_initial_loadout(peer_id))
 	else:
 		player.global_transform = spawn_xform
 
@@ -517,8 +510,6 @@ func _apply_authoritative_damage(
 
 		var atk_team: int = int(attacker.get("team", NetworkManager.TEAM_BLUE))
 		var defuse_live: bool = defuse != null
-		if not defuse_live:
-			team_scores[atk_team] = int(team_scores.get(atk_team, 0)) + 1
 
 		# 广播击杀播报（携带 weapon_id 供客户端 HUD 查 SkinDB 弹出三玖专属连杀/爆头图标）
 		client_on_kill_feed.rpc(
@@ -532,20 +523,21 @@ func _apply_authoritative_damage(
 			weapon_label,
 			is_headshot
 		)
-		if not defuse_live:
-			client_sync_match_state.rpc(team_scores, round_time_left)
 		client_on_player_died.rpc(victim_id, attacker_id, is_headshot)
 		NetworkManager.broadcast_player_list()
 
 		# M2-1：阵亡掉落——在尸体上方 0.9m 抛出主武器（无主武器时掉非默认副武器沙鹰）
 		_drop_weapons_on_death(victim_id, hit_pos if hit_pos != Vector3.ZERO else from_pos)
 
+		# 模式分家：击杀结算只转发给当前激活的模式控制器
 		if defuse_live:
-			# M2-2A：爆破模式阵亡不自动复活，胜负与赏金交给 DefuseManager 判定
+			# M2-2A：爆破阵亡不自动复活，胜负与赏金交给 DefuseManager 判定
 			defuse.on_player_killed(victim_id, attacker_id, weapon_id)
 			push_combat_summary(victim_id)
+		elif tdm_mode != null:
+			tdm_mode.on_player_killed(victim_id, attacker_id, weapon_id)
 		else:
-			# 启动 3 秒后权威重生计时器
+			# 靶场 / 无控制器：照旧 3 秒权威重生
 			_schedule_respawn(victim_id)
 	else:
 		NetworkManager.broadcast_player_list()
@@ -801,7 +793,19 @@ func _peer_display_name(peer_id: int) -> String:
 	var info: Dictionary = NetworkManager.players.get(peer_id, {})
 	var nm: String = String(info.get("name", "特工"))
 	if NetworkManager.is_bot_id(peer_id):
+		# 双保险：BOT 名字本身已经带 [BOT] 前缀时绝不重复叠加
+		if nm.begins_with("[BOT]"):
+			return nm
 		return "[BOT] %s" % nm
+	return nm
+
+
+## 去掉 "[BOT] " 前缀的纯角色名（战损面板的微卡片用它做正文）
+func _peer_clean_name(peer_id: int) -> String:
+	var info: Dictionary = NetworkManager.players.get(peer_id, {})
+	var nm: String = String(info.get("name", "特工"))
+	if nm.begins_with("[BOT]"):
+		nm = nm.substr(5).strip_edges()
 	return nm
 
 
@@ -815,6 +819,8 @@ func get_round_combat_summary(peer_id: int) -> Dictionary:
 		received.append({
 			"attacker_id": aid,
 			"name": _peer_display_name(aid),
+			"clean_name": _peer_clean_name(aid),
+			"is_bot": NetworkManager.is_bot_id(aid),
 			"weapon": WeaponDB.get_weapon_label(String(rec.get("weapon", ""))),
 			"damage": int(rec.get("damage", 0)),
 			"hits": int(rec.get("hits", 0)),
@@ -834,6 +840,8 @@ func get_round_combat_summary(peer_id: int) -> Dictionary:
 		dealt.append({
 			"victim_id": vid,
 			"name": _peer_display_name(vid),
+			"clean_name": _peer_clean_name(vid),
+			"is_bot": NetworkManager.is_bot_id(vid),
 			"weapon": WeaponDB.get_weapon_label(String(rec2.get("weapon", ""))),
 			"damage": int(rec2.get("damage", 0)),
 			"hits": int(rec2.get("hits", 0)),
@@ -872,6 +880,34 @@ func get_defuse_manager() -> Node:
 	return defuse
 
 
+## 当前模式的初始背包：由对应模式控制器权威下发（出生第一帧就隔离，杜绝先刷 AK 再改手枪的竞态）
+func get_initial_loadout(peer_id: int) -> Dictionary:
+	if defuse != null and defuse.has_method("get_loadout"):
+		var lo: Dictionary = defuse.get_loadout(peer_id)
+		if not lo.is_empty():
+			return lo.duplicate(true)
+	if tdm_mode != null and tdm_mode.has_method("get_initial_loadout"):
+		var tlo: Dictionary = tdm_mode.get_initial_loadout(peer_id)
+		if not tlo.is_empty():
+			return tlo.duplicate(true)
+	# 控制器还没挂载时（register_world 早期）也要给出正确的模式配枪，杜绝先刷 AK 再改手枪
+	if is_defuse_mode():
+		return {"primary": "", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+	return {"primary": "ak47", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+
+
+## 模式分家入口：爆破 / TDM / 靶场三者严格三选一，绝不并存
+func _init_mode_controller() -> void:
+	_teardown_defuse()
+	_teardown_tdm()
+	if NetworkManager.is_training_range:
+		return
+	if is_defuse_mode():
+		_ensure_defuse()
+	else:
+		_ensure_tdm()
+
+
 ## 世界注册后按模式决定是否挂载 DefuseManager
 func _ensure_defuse() -> void:
 	if not is_defuse_mode():
@@ -882,7 +918,51 @@ func _ensure_defuse() -> void:
 		defuse.name = "DefuseManager"
 		add_child(defuse)
 		defuse_manager_ready.emit(defuse)
-	defuse.start_match()
+	# 只有主机权威开赛，客户端等 client_sync_defuse_phase 镜像阶段
+	if multiplayer.is_server():
+		defuse.start_match()
+
+
+## 团队竞技控制器：只在 tdm 模式下挂载
+func _ensure_tdm() -> void:
+	if tdm_mode == null:
+		tdm_mode = TdmModeScript.new()
+		tdm_mode.name = "TdmMode"
+		add_child(tdm_mode)
+	if multiplayer.is_server():
+		tdm_mode.start_match()
+
+
+func _teardown_tdm() -> void:
+	if tdm_mode != null:
+		if is_instance_valid(tdm_mode):
+			if tdm_mode.has_method("stop_match"):
+				tdm_mode.stop_match()
+			tdm_mode.queue_free()
+	tdm_mode = null
+
+
+## TDM 比分与倒计时广播（TdmMode 每秒调用一次）
+func push_match_state(scores: Dictionary, time_left: float) -> void:
+	if _can_rpc():
+		client_sync_match_state.rpc(scores, time_left)
+	else:
+		client_sync_match_state(scores, time_left)
+
+
+## 爆破阶段 + 倒计时实时同步（DefuseManager 在秒数变化与阶段切换时调用）
+func push_defuse_timer(phase: int, time_left: float) -> void:
+	if _can_rpc():
+		client_sync_defuse_timer.rpc(phase, time_left)
+	else:
+		client_sync_defuse_timer(phase, time_left)
+
+
+@rpc("authority", "call_local", "unreliable_ordered")
+func client_sync_defuse_timer(phase: int, time_left: float) -> void:
+	round_time_left = time_left
+	defuse_phase = phase
+
 
 
 func _teardown_defuse() -> void:
@@ -977,6 +1057,7 @@ func client_sync_defuse_phase(phase: int, round_number: int, time_left: float, r
 	defuse_phase = phase
 	defuse_phase_name = phase_name
 	defuse_round = round_number
+	round_time_left = time_left
 	if defuse != null and defuse.has_method("apply_remote_phase"):
 		defuse.apply_remote_phase(phase, round_number, time_left, round_wins)
 	match_state_updated.emit()
