@@ -120,6 +120,11 @@ class SteamTransport extends TransportAdapter:
 			return null
 
 		var virtual_port := port if port > 0 else VIRTUAL_PORT
+		# 不同版本 SteamMultiplayerPeer 的方法名/签名可能漂移（create_host vs create_lobby），
+		# 先探测再调用：签名不符时只置 last_error 并返回 null，让调用方回退 ENet，绝不抛引擎错误
+		if not peer.has_method("create_host"):
+			push_warning("[SteamTransport] SteamMultiplayerPeer 缺少 create_host(virtual_port)，本版本不支持 Steam 直连，回退 ENet")
+			return null
 		var code: int = int(peer.call("create_host", virtual_port))
 		@warning_ignore("int_as_enum_without_cast")
 		last_error = code
@@ -144,6 +149,9 @@ class SteamTransport extends TransportAdapter:
 			return null
 
 		var virtual_port := port if port > 0 else VIRTUAL_PORT
+		if not peer.has_method("create_client"):
+			push_warning("[SteamTransport] SteamMultiplayerPeer 缺少 create_client(steam_id, virtual_port)，本版本不支持 Steam 直连，回退 ENet")
+			return null
 		var code: int = int(peer.call("create_client", host_steam_id, virtual_port))
 		@warning_ignore("int_as_enum_without_cast")
 		last_error = code
