@@ -16,15 +16,18 @@ const FONT_SC_PATH := "res://assets/fonts/SourceHanSansSC-Regular.otf"
 const DETAIL_NODE_NAME := "ArchitecturalPolish"
 const FacadeAndPropsPolishScript = preload("res://scripts/world/starview/StarviewFacadeAndPropsPolish.gd")
 const LightingPresetMgrScript = preload("res://scripts/world/LightingPresetManager.gd")
+const StarviewMaterialsScript = preload("res://scripts/world/starview/StarviewMaterials.gd")
+const StarviewVistaAndRoofsScript = preload("res://scripts/world/starview/StarviewVistaAndRoofs.gd")
+const StarviewFoliageAndBusScript = preload("res://scripts/world/starview/StarviewFoliageAndBusUpgrade.gd")
 
-## 新海诚夏日学园祭彩旗调色板（高明度低脏感：晴空蓝 / 樱花粉 / 向日葵金 / 薄荷青 / 纯净白 / 暖杏橙）
+## 宫崎骏×你的名字 海滨夏日学园祭彩旗调色板（柔和清透，告别高饱和塑料艳色）
 const BANNER_PALETTE: Array[Color] = [
-	Color(0.32, 0.74, 0.98),
-	Color(1.00, 0.68, 0.78),
-	Color(1.00, 0.86, 0.36),
-	Color(0.42, 0.88, 0.78),
-	Color(0.98, 0.98, 0.99),
-	Color(1.00, 0.66, 0.42),
+	Color(0.42, 0.68, 0.88),
+	Color(0.96, 0.74, 0.80),
+	Color(0.95, 0.82, 0.48),
+	Color(0.52, 0.80, 0.72),
+	Color(0.96, 0.94, 0.89),
+	Color(0.90, 0.62, 0.46),
 ]
 
 var _mats: Dictionary = {}
@@ -69,6 +72,25 @@ func _run(scene_root: Node3D) -> void:
 	# 7.5 外立面终极精修（废除假窗贴纸、三材分层立面、MultiMesh 3D 真窗、倒角战术箱、校园篮球架、B 洞单车）
 	var facade_v2: RefCounted = FacadeAndPropsPolishScript.new()
 	facade_v2.call("apply_upgrade", scene_root, root)
+	# 7.6 宫崎骏/新海诚海滨丘陵外景与老校舍坡屋顶木挑檐（零碰撞零侵入，彻底消除方盒子感）
+	var vista_mod: RefCounted = StarviewVistaAndRoofsScript.new()
+	vista_mod.call("apply_vista_and_roofs", scene_root, root)
+	# 7.7 接入 Blender 导出的法线球化风格化树冠、灌木、外围绿荫与洁净动漫校车
+	var foliage_bus_mod: RefCounted = StarviewFoliageAndBusScript.new()
+	foliage_bus_mod.call("apply_upgrade", scene_root, root)
+	# 7.8 统一全图所有剩余 GLB 道具与合批战术箱到二次元动漫赛璐璐着色器（消除 PBR 暗部与写实脏感）
+	var restyle_cnt: int = 0
+	var skip_kw: PackedStringArray = ["sakura", "camphor", "canopy", "foliage", "bush", "shrub", "petal", "glass", "window", "curtain", "flag", "banner", "busstylized"]
+	for sub_path in [
+		"MapGeometry/CampusProps",
+		"MapGeometry/UnderpassNetwork",
+		"MapGeometry/BZoneCampusDetails",
+		"ArchitecturalPolish/FacadeWindowsAndPropsV2",
+	]:
+		var sub_n := scene_root.get_node_or_null(sub_path)
+		if sub_n != null:
+			restyle_cnt += StarviewMaterialsScript.restyle_node_tree_to_toon(sub_n, skip_kw, 0.68, 0.64)
+	print("[StarviewDetailer] 已将 %d 处 GLB 道具/构件表面统一转接为二次元赛璐璐着色。" % restyle_cnt)
 	# 8. 性能优化：关闭全图细小装饰件（彩旗/空调小件/灌木/护栏细杆/壁灯等）的动态阴影投射，大幅削减阴影 Draw Calls
 	_optimize_small_prop_shadows(scene_root)
 
@@ -79,28 +101,27 @@ func _run(scene_root: Node3D) -> void:
 # 0. 共享轻量化建筑精修材质库（低 Draw Call / 统一二次元明快材质语汇）
 # ============================================================================
 func _init_shared_materials() -> void:
-	_mats["navy_metal"] = _make_std_mat(Color(0.14, 0.21, 0.32), 0.38, 0.55)
-	_mats["dark_iron"] = _make_std_mat(Color(0.11, 0.15, 0.22), 0.42, 0.65)
-	_mats["steel_galv"] = _make_std_mat(Color(0.76, 0.80, 0.85), 0.34, 0.62)
-	_mats["pipe_pvc"] = _make_std_mat(Color(0.88, 0.90, 0.93), 0.48, 0.08)
-	_mats["warm_white"] = _make_std_mat(Color(0.95, 0.94, 0.91), 0.68, 0.0)
-	_mats["concrete_trim"] = _make_std_mat(Color(0.85, 0.84, 0.81), 0.76, 0.0)
-	_mats["plinth_stone"] = _make_std_mat(Color(0.58, 0.61, 0.66), 0.78, 0.0)
-	_mats["wood_soffit"] = _make_std_mat(Color(0.76, 0.55, 0.36), 0.62, 0.0)
-	_mats["accent_cyan"] = _make_std_mat(Color(0.16, 0.68, 0.96), 0.36, 0.15)
-	_mats["accent_orange"] = _make_std_mat(Color(0.96, 0.54, 0.18), 0.38, 0.10)
-	_mats["gold_brass"] = _make_std_mat(Color(0.92, 0.75, 0.36), 0.28, 0.78)
-	_mats["ac_shell"] = _make_std_mat(Color(0.91, 0.91, 0.88), 0.52, 0.12)
-	_mats["ac_grille"] = _make_std_mat(Color(0.14, 0.16, 0.19), 0.75, 0.25)
-	_mats["duct_silver"] = _make_std_mat(Color(0.68, 0.72, 0.77), 0.40, 0.58)
-	_mats["roof_slate"] = _make_std_mat(Color(0.16, 0.26, 0.40), 0.42, 0.45)
+	_mats["navy_metal"] = _make_std_mat(Color(0.20, 0.27, 0.38), 0.44, 0.35)
+	_mats["dark_iron"] = _make_std_mat(Color(0.18, 0.22, 0.29), 0.50, 0.40)
+	_mats["steel_galv"] = _make_std_mat(Color(0.76, 0.80, 0.84), 0.40, 0.45)
+	_mats["pipe_pvc"] = _make_std_mat(Color(0.90, 0.89, 0.85), 0.54, 0.05)
+	_mats["warm_white"] = _make_std_mat(Color(0.95, 0.93, 0.88), 0.76, 0.0)
+	_mats["concrete_trim"] = _make_std_mat(Color(0.87, 0.85, 0.80), 0.82, 0.0)
+	_mats["plinth_stone"] = _make_std_mat(Color(0.66, 0.67, 0.70), 0.84, 0.0)
+	_mats["wood_soffit"] = _make_std_mat(Color(0.78, 0.58, 0.39), 0.72, 0.0)
+	# 温和海滨学院配色（收敛掉刺眼塑料亮色）
+	_mats["accent_cyan"] = _make_std_mat(Color(0.32, 0.56, 0.78), 0.46, 0.12)
+	_mats["accent_orange"] = _make_std_mat(Color(0.84, 0.50, 0.30), 0.50, 0.08)
+	_mats["gold_brass"] = _make_std_mat(Color(0.88, 0.72, 0.38), 0.36, 0.60)
+	_mats["ac_shell"] = _make_std_mat(Color(0.91, 0.90, 0.86), 0.58, 0.10)
+	_mats["ac_grille"] = _make_std_mat(Color(0.20, 0.23, 0.28), 0.78, 0.18)
+	_mats["duct_silver"] = _make_std_mat(Color(0.68, 0.72, 0.77), 0.46, 0.45)
+	_mats["roof_slate"] = _make_std_mat(Color(0.24, 0.34, 0.46), 0.58, 0.25)
 
 	# 暖金微光灯罩（校门柱灯 / 警卫室廊灯 / 连廊壁灯）
-	var warm_lamp := _make_std_mat(Color(1.0, 0.95, 0.82), 0.20, 0.0)
-	warm_lamp.emission_enabled = true
-	warm_lamp.emission = Color(1.0, 0.88, 0.62)
-	warm_lamp.emission_energy_multiplier = 1.45
-	_mats["warm_lamp"] = warm_lamp
+	_mats["warm_lamp"] = StarviewMaterialsScript.make_toon_prop_mat(
+		Color(1.0, 0.95, 0.82), 0.28, 0.0, Color(1.0, 0.88, 0.62), 1.45
+	)
 
 	# 警卫室/公告亭高反光浅蓝玻璃（自动反射新海诚天空盒）
 	var glass := StandardMaterial3D.new()
@@ -114,19 +135,13 @@ func _init_shared_materials() -> void:
 	_mats["arch_glass"] = glass
 
 	# 警卫室室内暖色百叶帘背板
-	var blind := _make_std_mat(Color(0.86, 0.80, 0.68), 0.75, 0.0)
-	blind.emission_enabled = true
-	blind.emission = Color(0.95, 0.85, 0.65)
-	blind.emission_energy_multiplier = 0.16
-	_mats["warm_blind"] = blind
+	_mats["warm_blind"] = StarviewMaterialsScript.make_toon_prop_mat(
+		Color(0.86, 0.80, 0.68), 0.78, 0.0, Color(0.95, 0.85, 0.65), 0.16
+	)
 
 
-func _make_std_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = rough
-	m.metallic = metal
-	return m
+func _make_std_mat(col: Color, rough: float, metal: float) -> Material:
+	return StarviewMaterialsScript.make_toon_prop_mat(col, rough, metal)
 
 
 # ============================================================================
@@ -365,7 +380,7 @@ func _build_facade_architectural_details(scene_root: Node3D, root: Node3D) -> vo
 	_build_facade_bay_along_x(fac, "NorthCT_Mid", -32.0, 1.0, -8.2, -1.4, [], 12.08, false, true, 0.02)
 	_build_facade_bay_along_x(fac, "NorthCT_Right", -32.0, 1.0, 3.4, 18.2, [], 12.08, false, true, 0.02)
 	_build_facade_bay_along_x(fac, "NorthA_Right", -32.0, 1.0, 23.6, 34.4, [], 12.08, false, true, 2.82)
-	for dpx in [-34.6, -14.6, -8.1, 8.8, 16.0, 34.5]:
+	for dpx in [-34.6, -14.6, -8.1, 18.4, 24.0, 34.5]:
 		_build_downspout(fac, Vector3(dpx, 0.02 if dpx > -10.0 and dpx < 15.0 else 0.82, -31.92), 0.0, 1.0, 11.2)
 	for rx in [-28.0, -24.5, -5.0, 12.5, 27.5, 30.8]:
 		_build_ac_outdoor_unit(fac, Vector3(rx, 12.08, -32.65), 0.0, false)

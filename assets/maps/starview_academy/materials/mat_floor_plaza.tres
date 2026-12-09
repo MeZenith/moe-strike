@@ -1,8 +1,8 @@
 [gd_resource type="ShaderMaterial" format=3]
 
 [ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_triplanar.gdshader" id="1_shader"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/floor_plaza_color.jpg" id="2_color"]
-[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/floor_plaza_normal.jpg" id="3_normal"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/stylized/floor_plaza_stylized_color.png" id="2_color"]
+[ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/stylized/floor_plaza_stylized_normal.png" id="3_normal"]
 [ext_resource type="Texture2D" path="res://assets/maps/starview_academy/textures/shinkai/floor_plaza_roughness.jpg" id="4_rough"]
 
 [resource]
@@ -14,15 +14,15 @@ shader_parameter/roughness_texture = ExtResource("4_rough")
 shader_parameter/overlay_strength = 0.0
 shader_parameter/overlay_uv_scale = Vector2(0.25, 0.25)
 shader_parameter/glass_reflect_from_overlay = false
-shader_parameter/tint_color = Color(0.98, 0.97, 0.95, 1)
-shader_parameter/albedo_gain = 0.96
-shader_parameter/texture_saturation = 0.95
-shader_parameter/detail_contrast = 1.0
-shader_parameter/detail_midpoint = 0.5
-shader_parameter/normal_strength = 0.52
-shader_parameter/roughness_min = 0.5
-shader_parameter/roughness_max = 0.84
+shader_parameter/tint_color = Color(0.99, 0.97, 0.93, 1)
+shader_parameter/albedo_gain = 0.94
+shader_parameter/texture_saturation = 0.92
+shader_parameter/detail_contrast = 0.90
+shader_parameter/detail_midpoint = 0.54
+shader_parameter/normal_strength = 0.20
+shader_parameter/roughness_min = 0.62
+shader_parameter/roughness_max = 0.90
 shader_parameter/metallic_value = 0.0
-shader_parameter/specular_value = 0.44
-shader_parameter/world_uv_scale = Vector2(0.24, 0.24)
+shader_parameter/specular_value = 0.24
+shader_parameter/world_uv_scale = Vector2(0.28, 0.28)
 shader_parameter/use_mesh_uv = false

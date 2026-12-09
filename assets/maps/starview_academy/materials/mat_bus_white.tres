@@ -1,6 +1,10 @@
-[gd_resource type="StandardMaterial3D" format=3]
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://scripts/world/starview/starview_toon_prop.gdshader" id="1_shader"]
 
 [resource]
-albedo_color = Color(0.95, 0.96, 0.97, 1)
-metallic = 0.08
-roughness = 0.3
+shader = ExtResource("1_shader")
+shader_parameter/albedo_color = Color(0.96, 0.94, 0.89, 1)
+shader_parameter/roughness_value = 0.34
+shader_parameter/metallic_value = 0.08
+shader_parameter/specular_value = 0.16

@@ -256,6 +256,9 @@ static func apply_to_scene(scene_root: Node, preset_id: String, shadow_mode: Str
 		var env: Environment = we.environment
 		if env.sky != null and env.sky.sky_material is PanoramaSkyMaterial:
 			(env.sky.sky_material as PanoramaSkyMaterial).energy_multiplier = float(cfg["sky_energy"])
+		elif env.sky != null and env.sky.sky_material is ShaderMaterial and main_light != null:
+			var sm_sky := env.sky.sky_material as ShaderMaterial
+			sm_sky.set_shader_parameter("sun_direction", main_light.global_transform.basis.z.normalized())
 
 		env.ambient_light_source = int(cfg["ambient_source"])
 		env.ambient_light_color = cfg["ambient_color"] as Color

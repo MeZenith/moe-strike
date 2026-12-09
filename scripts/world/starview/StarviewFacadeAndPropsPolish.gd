@@ -69,25 +69,21 @@ func _load_materials() -> void:
 	if ResourceLoader.exists(MAT_WOOD_LOUVERS):
 		_mat_louvers = load(MAT_WOOD_LOUVERS) as Material
 
-	_std_mats["frame_navy"] = _mk_mat(Color(0.18, 0.25, 0.36), 0.36, 0.52)
-	_std_mats["sill_white"] = _mk_mat(Color(0.93, 0.92, 0.89), 0.65, 0.0)
-	_std_mats["hood_navy"] = _mk_mat(Color(0.15, 0.22, 0.33), 0.40, 0.55)
-	_std_mats["brick_cap"] = _mk_mat(Color(0.89, 0.87, 0.83), 0.70, 0.0)
-	_std_mats["louver_trim"] = _mk_mat(Color(0.16, 0.22, 0.32), 0.42, 0.50)
+	_std_mats["frame_navy"] = _mk_mat(Color(0.21, 0.28, 0.39), 0.44, 0.35)
+	_std_mats["sill_white"] = _mk_mat(Color(0.94, 0.92, 0.88), 0.72, 0.0)
+	_std_mats["hood_navy"] = _mk_mat(Color(0.19, 0.26, 0.37), 0.46, 0.38)
+	_std_mats["brick_cap"] = _mk_mat(Color(0.90, 0.88, 0.83), 0.76, 0.0)
+	_std_mats["louver_trim"] = _mk_mat(Color(0.21, 0.27, 0.36), 0.48, 0.34)
 
 	# 教室室内纵深背板（深柔蓝灰调，营造玻璃后真实室内空间感）
-	var room_mat := _mk_mat(Color(0.24, 0.30, 0.40), 0.88, 0.0)
-	room_mat.emission_enabled = true
-	room_mat.emission = Color(0.28, 0.36, 0.48)
-	room_mat.emission_energy_multiplier = 0.14
-	_std_mats["room_back"] = room_mat
+	_std_mats["room_back"] = StarviewMaterials.make_toon_prop_mat(
+		Color(0.28, 0.34, 0.44), 0.88, 0.0, Color(0.32, 0.40, 0.52), 0.14
+	)
 
 	# 教室淡米色暖窗帘（新海诚校园标志性柔和米白窗帘层次！）
-	var curt_mat := _mk_mat(Color(0.94, 0.90, 0.80), 0.82, 0.0)
-	curt_mat.emission_enabled = true
-	curt_mat.emission = Color(0.96, 0.90, 0.76)
-	curt_mat.emission_energy_multiplier = 0.20
-	_std_mats["curtain_cream"] = curt_mat
+	_std_mats["curtain_cream"] = StarviewMaterials.make_toon_prop_mat(
+		Color(0.95, 0.90, 0.80), 0.84, 0.0, Color(0.96, 0.90, 0.76), 0.18
+	)
 
 	# Godot 原生高反光蓝天玻璃（清澈反射新海诚积雨云与晴空，同时隐约透出淡米窗帘！）
 	var glass := StandardMaterial3D.new()
@@ -102,12 +98,8 @@ func _load_materials() -> void:
 	_std_mats["window_glass"] = glass
 
 
-func _mk_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = col
-	m.roughness = rough
-	m.metallic = metal
-	return m
+func _mk_mat(col: Color, rough: float, metal: float) -> Material:
+	return StarviewMaterials.make_toon_prop_mat(col, rough, metal)
 
 
 # ============================================================================

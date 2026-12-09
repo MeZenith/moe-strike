@@ -12,6 +12,7 @@ uniform vec3 ground_color : source_color = vec3(0.72, 0.84, 0.96);
 uniform vec3 cloud_lit_color : source_color = vec3(1.00, 0.99, 0.96);
 uniform vec3 cloud_shadow_color : source_color = vec3(0.62, 0.78, 0.95);
 uniform vec3 sun_glow_color : source_color = vec3(1.00, 0.96, 0.86);
+uniform vec3 sun_direction = vec3(0.335, 0.743, 0.579);
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -58,7 +59,7 @@ void sky() {
 	}
 
 	// 2. 柔和动漫太阳光晕
-	vec3 sun_dir = normalize(vec3(0.46, 0.64, 0.60));
+	vec3 sun_dir = normalize(sun_direction);
 	float sun_dot = max(dot(dir, sun_dir), 0.0);
 	col += sun_glow_color * pow(sun_dot, 14.0) * 0.24;
 	col += sun_glow_color * smoothstep(0.9965, 0.9992, sun_dot) * 0.90;

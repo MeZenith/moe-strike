@@ -64,9 +64,9 @@ res://
 │   ├── maps/
 │   │   └── starview_academy/           # 原创 82m×74m 竞技地图《星见学园》独立资产（全部 100% 原创/CC0）
 │   │       ├── minimap_starview.png    # 512×512 正交俯拍战术小地图底图（深蓝灰墙体 + 浅灰道路 + 醒目 A/B 战区标注）
-│   │       ├── materials/              # 42 个独立可编辑 .tres 材质（含新海诚手绘 Triplanar PBR、暖红文化砖 mat_wall_campus_brick、日系暖木格栅 mat_wall_wood_louvers 与高反光反射玻璃）
-│   │       ├── textures/               # shinkai_sky_pano.jpg (4096×2048 无缝新海诚全景天空盒) + shinkai/ (16 套新海诚手绘贴图三通道含暖红文化砖/暖木格栅与 A/B 透明导视标牌) + pbr/ (备用 CC0 PBR)
-│   │       ├── props/                  # 12 个 Blender 硬表面/减面轻量化 3D 校园道具 GLB (sakura_tree_a/b, bench, street_lamp, locker_3, bush_3d, vending_machine, academy_bus, crate_academy_bevel, crate_wood_bevel, basketball_hoop, student_bike)
+│   │       ├── materials/              # 42 个独立可编辑 .tres 材质（统一接入 starview_toon_triplanar / starview_toon_prop 双色阶二次元着色器 + 手绘去噪暖红文化砖/日系暖木格栅/海岸石砖/日式瓦片）
+│   │       ├── textures/               # shinkai_sky_pano.jpg + stylized/ (手绘感砖墙/木格栅/地砖/石墩/屋瓦及原神风樱花/樟树插片簇纹理) + shinkai/ + pbr/
+│   │       ├── props/                  # Blender 5.2 校园道具 GLB（含法线球化 sakura_tree_stylized / camphor_tree_stylized / bush_stylized 与 1:1 J3 对齐洁净倒角校车 academy_bus_stylized 等）
 │   │       └── posters/                # 学园海报与三姐妹竖版高清海报（含 poster_taonai.jpg / poster_qinglan.jpg，配合凌雪在升旗中庭与全图展示）
 │   └── decals/                         # 墙面二次元海报素材 (moe_strike_poster_16x9.png, lingxue_mascot_3x4.png)
 ├── tools/
@@ -116,7 +116,7 @@ res://
     │   ├── ViewModelController.gd      # 第一人称枪模与三姐妹双臂（自动匹配 AWP/AK/M4 角色双臂动画与 M200FpDriver、随机音高枪声与对帧拉栓/换弹/拧消音器机械音、0.7° 向上镜头微顿挫）
     │   └── VrmAvatarController.gd      # 第三人称角色（兼容 VRM 54骨 与 AccuRIG CC_Base_* 101骨）、跨坐标系根骨水平 XZ=0 硬锁定与双脚骨骼自动贴地对齐 Y=0、深蹲真实屈膝校准(~1.25m)与鬼跳全程深蹲锁定、动态骨骼受击盒查询、大厅双手0mm闭环Low-Ready站姿、局内 Slim 挺拔动作/0.62s 侧身切枪、5指握枪、受击闪烁、红蓝战术袖标
     ├── world/
-    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer 建筑精修与彩旗光影 / FacadeAndPropsPolish 三材立面、MultiMesh 80扇3D真窗、倒角箱与篮球架单车 / Materials / Props / BreakableGlassPane / PreviewPlayer / 着色器）
+    │   ├── starview/                   # 《星见学园》地图脚本套件（Controller / Builder / Detailer / FacadeAndPropsPolish / VistaAndRoofs 海滨丘陵坡屋顶外景 / FoliageAndBusUpgrade 法线球化树冠与校车 / Materials 统一赛璐璐转化 / starview_toon_triplanar / starview_toon_prop / starview_foliage_cel / starview_distant_vista）
     │   ├── Dust2Stylizer.gd            # 加载 de_dust2.glb、剔除天空盒碰撞、刷清透明亮晴空校园/砂岩材质、实景海报墙面挂载、8v8出生点、BOT路点图
     │   ├── RangeController.gd          # 高对比战术靶场（深蓝灰防滑地坪/深午夜蓝背墙/4把实景武器桌+E换枪/压枪墙/左上紧凑统计微条/B键控台含「真人假人/纸片靶」与「100AC/0AC」护甲开关）
     │   ├── RangeTarget.gd              # 靶场双形态目标（默认 1:1 原创三姐妹真人假人实时骨骼 Head/Chest/Limb 受击盒 + 传统十环纸片靶切换、100AC/0AC 护甲穿透、3D 部位与扣甲浮字）

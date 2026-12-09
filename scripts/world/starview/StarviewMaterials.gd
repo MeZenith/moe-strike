@@ -10,7 +10,10 @@ extends RefCounted
 ## - 地下通道：明亮白蓝/白橙地铁风瓷砖墙 + 防滑浅灰水磨石 + 发光白灯带
 
 const TRIPLANAR_SHADER_PATH: String = "res://scripts/world/starview/starview_toon_triplanar.gdshader"
+const PROP_TOON_SHADER_PATH: String = "res://scripts/world/starview/starview_toon_prop.gdshader"
 const MATERIAL_RES_DIR: String = "res://assets/maps/starview_academy/materials/"
+
+static var _prop_shader_cache: Shader = null
 
 var _ba_shader: Shader = null
 var _cache: Dictionary = {}
@@ -79,11 +82,7 @@ func get_mat(mat_id: String) -> Material:
 			mat = _make_std_mat(Color(0.22, 0.27, 0.35), 0.78, 0.12)
 		"light_strip":
 			# 地下通道柔和明亮白灯带（自发光）
-			var lm := _make_std_mat(Color(0.96, 0.99, 1.0), 0.15, 0.0)
-			lm.emission_enabled = true
-			lm.emission = Color(0.88, 0.96, 1.0)
-			lm.emission_energy_multiplier = 2.2
-			mat = lm
+			mat = make_toon_prop_mat(Color(0.96, 0.99, 1.0), 0.25, 0.0, Color(0.88, 0.96, 1.0), 2.2)
 		"crate_academy":
 			# 卡拉彼丘现代科技战术箱（暖白 + 深藏青边 + 青蓝标线）
 			mat = _make_ba_mat(_gen_crate_tex(Color(0.90, 0.92, 0.95), Color(0.14, 0.62, 0.94)), Color(0.98, 0.98, 1.0), 0.84, Vector2.ONE, true)
@@ -143,18 +142,10 @@ func get_mat(mat_id: String) -> Material:
 		"orange_hoop":
 			mat = _make_std_mat(Color(0.96, 0.40, 0.14), 0.34, 0.25)
 		"skyline_tower":
-			# 远景现代学园都市摩天高楼（淡青蓝空气透视剪影，一秒拉出宏大世界观！）
-			var sk := _make_std_mat(Color(0.62, 0.78, 0.94), 0.90, 0.0)
-			sk.emission_enabled = true
-			sk.emission = Color(0.56, 0.75, 0.94)
-			sk.emission_energy_multiplier = 0.28
-			mat = sk
+			# 远景现代学园都市摩天高楼（淡青蓝空气透视剪影）
+			mat = make_toon_prop_mat(Color(0.62, 0.78, 0.94), 0.90, 0.0, Color(0.56, 0.75, 0.94), 0.28)
 		"skyline_tower_accent":
-			var ska := _make_std_mat(Color(0.48, 0.68, 0.88), 0.88, 0.0)
-			ska.emission_enabled = true
-			ska.emission = Color(0.45, 0.68, 0.90)
-			ska.emission_energy_multiplier = 0.22
-			mat = ska
+			mat = make_toon_prop_mat(Color(0.48, 0.68, 0.88), 0.88, 0.0, Color(0.45, 0.68, 0.90), 0.22)
 		_:
 			mat = _make_std_mat(Color(0.90, 0.91, 0.93), 0.84, 0.0)
 
@@ -186,12 +177,157 @@ func _make_ba_mat(tex: Texture2D, tint: Color, gain: float, uv_scale: Vector2, u
 	return fallback
 
 
-func _make_std_mat(col: Color, rough: float, metal: float) -> StandardMaterial3D:
+func _make_std_mat(col: Color, rough: float, metal: float) -> Material:
+	return make_toon_prop_mat(col, rough, metal)
+
+
+## 构建与星见主墙面同一套暖阳/冷紫蓝阴影曲线的二次元道具着色材质
+static func make_toon_prop_mat(
+		col: Color,
+		rough: float = 0.72,
+		metal: float = 0.0,
+		emit_col: Color = Color.BLACK,
+		emit_energy: float = 0.0,
+		tex: Texture2D = null,
+		contrast: float = 0.72,
+		midpoint: float = 0.62,
+		sat: float = 0.88,
+		gain: float = 1.0
+) -> Material:
+	if _prop_shader_cache == null and ResourceLoader.exists(PROP_TOON_SHADER_PATH):
+		_prop_shader_cache = load(PROP_TOON_SHADER_PATH) as Shader
+	if _prop_shader_cache != null:
+		var sm := ShaderMaterial.new()
+		sm.shader = _prop_shader_cache
+		sm.set_shader_parameter("albedo_color", col)
+		sm.set_shader_parameter("roughness_value", rough)
+		sm.set_shader_parameter("metallic_value", metal)
+		sm.set_shader_parameter("specular_value", 0.14 if rough < 0.45 else 0.06)
+		sm.set_shader_parameter("emission_color", emit_col)
+		sm.set_shader_parameter("emission_energy", emit_energy)
+		if tex != null:
+			sm.set_shader_parameter("albedo_texture", tex)
+			sm.set_shader_parameter("use_albedo_texture", true)
+			sm.set_shader_parameter("detail_contrast", contrast)
+			sm.set_shader_parameter("detail_midpoint", midpoint)
+			sm.set_shader_parameter("texture_saturation", sat)
+			sm.set_shader_parameter("albedo_gain", gain)
+		return sm
+
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = metal
+	if tex != null:
+		m.albedo_texture = tex
+	if emit_energy > 0.001:
+		m.emission_enabled = true
+		m.emission = emit_col
+		m.emission_energy_multiplier = emit_energy
 	return m
+
+
+## 将场景子树下所有不透明 StandardMaterial3D（含 GLB 道具与 MultiMesh 合批网格）统一转接为干净的二次元赛璐璐材质
+static func restyle_node_tree_to_toon(
+		root: Node,
+		skip_keywords: PackedStringArray = [],
+		tex_contrast: float = 0.68,
+		tex_midpoint: float = 0.64
+) -> int:
+	if root == null:
+		return 0
+	var converted: int = 0
+	var mat_cache: Dictionary = {}
+	var dup_mesh_cache: Dictionary = {}
+	var targets: Array[Node] = [root]
+	targets.append_array(root.find_children("*", "GeometryInstance3D", true, false))
+
+	for n in targets:
+		if not (n is GeometryInstance3D):
+			continue
+		if n is GPUParticles3D:
+			continue
+		var path_low: String = (String(root.get_path_to(n)) + "/" + n.name).to_lower()
+		var skip := false
+		for kw in skip_keywords:
+			if kw != "" and path_low.contains(kw):
+				skip = true
+				break
+		if skip:
+			continue
+
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.material_override is StandardMaterial3D:
+				var ov := _convert_std_to_toon(mi.material_override as StandardMaterial3D, mat_cache, tex_contrast, tex_midpoint)
+				if ov != null:
+					mi.material_override = ov
+					converted += 1
+			elif mi.mesh != null:
+				var surf_cnt: int = mi.mesh.get_surface_count()
+				for s in range(surf_cnt):
+					var cur_mat: Material = mi.get_active_material(s)
+					if cur_mat is StandardMaterial3D:
+						var rep := _convert_std_to_toon(cur_mat as StandardMaterial3D, mat_cache, tex_contrast, tex_midpoint)
+						if rep != null:
+							mi.set_surface_override_material(s, rep)
+							converted += 1
+		elif n is MultiMeshInstance3D:
+			var mmi := n as MultiMeshInstance3D
+			if mmi.material_override is StandardMaterial3D:
+				var mov := _convert_std_to_toon(mmi.material_override as StandardMaterial3D, mat_cache, tex_contrast, tex_midpoint)
+				if mov != null:
+					mmi.material_override = mov
+					converted += 1
+			elif mmi.multimesh != null and mmi.multimesh.mesh != null:
+				var src_mesh: Mesh = mmi.multimesh.mesh
+				if not dup_mesh_cache.has(src_mesh):
+					var cloned: Mesh = src_mesh.duplicate() as Mesh
+					var changed_any := false
+					for s in range(cloned.get_surface_count()):
+						var smat: Material = cloned.surface_get_material(s)
+						if smat is StandardMaterial3D:
+							var rep := _convert_std_to_toon(smat as StandardMaterial3D, mat_cache, tex_contrast, tex_midpoint)
+							if rep != null:
+								cloned.surface_set_material(s, rep)
+								changed_any = true
+								converted += 1
+					dup_mesh_cache[src_mesh] = cloned if changed_any else src_mesh
+				mmi.multimesh.mesh = dup_mesh_cache[src_mesh] as Mesh
+	return converted
+
+
+static func _convert_std_to_toon(
+		sm: StandardMaterial3D,
+		cache: Dictionary,
+		tex_contrast: float,
+		tex_midpoint: float
+) -> Material:
+	if sm == null:
+		return null
+	# 保留透明玻璃、半透遮罩或双面镂空网面不强改，以免穿透感失真
+	if sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		return null
+	if sm.cull_mode == BaseMaterial3D.CULL_DISABLED and sm.albedo_texture != null:
+		return null
+	if cache.has(sm):
+		return cache[sm] as Material
+	var emit_c: Color = sm.emission if sm.emission_enabled else Color.BLACK
+	var emit_e: float = sm.emission_energy_multiplier if sm.emission_enabled else 0.0
+	var out := make_toon_prop_mat(
+		sm.albedo_color,
+		sm.roughness,
+		sm.metallic,
+		emit_c,
+		emit_e,
+		sm.albedo_texture,
+		tex_contrast,
+		tex_midpoint,
+		0.86,
+		1.0
+	)
+	cache[sm] = out
+	return out
 
 
 func _make_glass_mat(col: Color, emit_col: Color, emit_energy: float) -> StandardMaterial3D:
