@@ -27,6 +27,8 @@ var mag_ammo: int = 0
 var reserve_ammo: int = 0
 var drop_cooldown: float = 0.65   # 丢出后 0.65s 内原丢弃者不能捡回
 var dropper_peer_id: int = 0
+## M2-5A：服务端分配的唯一掉落 ID（>0）。拾取仲裁 / 按 ID 销毁都以它为准，防止两把同款枪被复制
+var drop_id: int = 0
 
 # ---- 内部状态 ----
 var _velocity: Vector3 = Vector3.ZERO
@@ -99,6 +101,40 @@ static func clear_all() -> void:
 		if d != null and is_instance_valid(d):
 			d.queue_free()
 	_live_drops.clear()
+
+
+## M2-5A：按服务端唯一 ID 查找当前存活掉落物（找不到返回 null）
+static func find_by_id(id: int) -> Node3D:
+	if id <= 0:
+		return null
+	for d in _live_drops:
+		if d == null or not is_instance_valid(d):
+			continue
+		if int(d.get("drop_id")) == id:
+			return d
+	return null
+
+
+## M2-5A 拾取原子仲裁：把该 ID 的掉落物从全局登记表里摘掉（同一把枪只能被摘一次）
+static func take_by_id(id: int) -> bool:
+	if id <= 0:
+		return false
+	for i in range(_live_drops.size()):
+		var d: Variant = _live_drops[i]
+		if d == null or not is_instance_valid(d):
+			continue
+		if int(d.get("drop_id")) == id:
+			_live_drops.remove_at(i)
+			return true
+	return false
+
+
+## M2-5A：服务端广播后各客户端按 ID 销毁本地镜像（客户端不自行复制武器状态）
+static func despawn_by_id(id: int) -> void:
+	var drop: Node3D = find_by_id(id)
+	if drop != null and is_instance_valid(drop):
+		_live_drops.erase(drop)
+		drop.queue_free()
 
 
 ## 被拾取：从登记表移除并销毁自身

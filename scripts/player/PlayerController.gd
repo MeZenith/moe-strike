@@ -1484,7 +1484,12 @@ func _drop_c4() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _request_drop_c4(pos: Vector3, vel: Vector3) -> void:
-	if not multiplayer.is_server() or not has_c4():
+	if not multiplayer.is_server():
+		return
+	# M2-5A：只允许本人替自己丢包，严禁客户端冒充别人把 C4 扔到任意坐标
+	if multiplayer.get_remote_sender_id() != peer_id:
+		return
+	if not has_c4():
 		return
 	owned_slots["c4"] = false
 	GameManager.request_drop_c4(peer_id, pos, vel)
@@ -1579,6 +1584,9 @@ func _finish_c4_action() -> void:
 func _request_c4_action(action: String, site: String) -> void:
 	if not multiplayer.is_server():
 		return
+	# M2-5A：RPC 身份强校验，杜绝客户端冒充别人下包 / 拆包
+	if multiplayer.get_remote_sender_id() != peer_id:
+		return
 	if not is_alive:
 		return
 	if action == "plant":
@@ -1601,6 +1609,9 @@ func _get_drop_spawn_position() -> Vector3:
 func _request_drop_weapon(wid: String, slot: String, mag: int, reserve: int, init_vel: Vector3) -> void:
 	if not multiplayer.is_server():
 		return
+	# M2-5A：RPC 身份强校验，只允许本人丢自己的枪
+	if multiplayer.get_remote_sender_id() != peer_id:
+		return
 	if not owned_slots.has(slot) or String(owned_slots.get(slot, "")) != wid:
 		return
 	_spawn_dropped_weapon_local(wid, slot, mag, reserve, init_vel, peer_id)
@@ -1608,7 +1619,7 @@ func _request_drop_weapon(wid: String, slot: String, mag: int, reserve: int, ini
 	_switch_after_drop()
 
 
-## 自动拾取：存活且距离 < 1.45m、且对应槽位为空时自动拾取（已有同槽位武器则不抢）
+## 自动拾取：本端只做「体感预检 + 发起请求」，真正归属由服务端原子仲裁决定（防复制枪械）
 func try_auto_pickup(drop_node: Node3D) -> bool:
 	if not is_alive or drop_node == null or not is_instance_valid(drop_node):
 		return false
@@ -1624,14 +1635,29 @@ func try_auto_pickup(drop_node: Node3D) -> bool:
 	var wid := String(drop_node.get("weapon_id"))
 	if WeaponDB.get_weapon(wid).is_empty():
 		return false
-	owned_slots[slot] = wid
-	ammo_in_mag[wid] = int(drop_node.get("mag_ammo"))
-	ammo_reserve[wid] = int(drop_node.get("reserve_ammo"))
-	_equip_weapon(wid)
-	drop_node.pick_up()
-	_sync_slots_to_defuse()
-	_persist_pickup_to_defuse_ledger(slot, wid)
+	var drop_id := int(drop_node.get("drop_id"))
+	if drop_id <= 0:
+		return false   # 未登记 ID 的掉落物不能被拾取，避免绕过服务端仲裁
+	# M2-5A：客户端只发请求；服务端（房主）直接走权威仲裁
+	if multiplayer.is_server() or multiplayer.multiplayer_peer == null:
+		return bool(GameManager.server_request_pickup_weapon(drop_id))
+	GameManager.server_request_pickup_weapon.rpc_id(1, drop_id)
 	return true
+
+
+## 服务端 / 拾取回执：把武器真正装进背包并切枪（客户端本地账本由服务端裁决后驱动）
+func apply_pickup_weapon(wid: String, slot: String, mag: int, reserve: int) -> void:
+	if slot != "primary" and slot != "secondary":
+		return
+	if WeaponDB.get_weapon(wid).is_empty():
+		return
+	var current := String(owned_slots.get(slot, ""))
+	if not current.is_empty() and current != wid:
+		return   # 槽位已被别的枪占住：服务端仲裁结果与本端不一致时以本端现有枪为准
+	owned_slots[slot] = wid
+	ammo_in_mag[wid] = maxi(0, mag)
+	ammo_reserve[wid] = maxi(0, reserve)
+	_equip_weapon(wid)
 
 
 ## 丢枪 / 拾枪后把真实槽位回写给爆破账本（服务端权威）

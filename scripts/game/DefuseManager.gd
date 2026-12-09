@@ -102,6 +102,9 @@ var bot_attack_site: String = "A"
 ## M2-4A：当前独占拆包的保卫者 BOT peer_id（0 = 无人拆包）。
 ## 保证同一时间只有 1 个蓝方 BOT 读秒，其余在旁架枪掩护。
 var bot_defuser_id: int = 0
+
+## M2-5A：终局后是否自动返回大厅（专用服走「无限连开」，不读这个开关）
+var auto_return_to_lobby: bool = true
 ## M2-4B：本回合本地真人是否成功下包 / 拆包（回合结算时一次性写进生涯战绩）
 var _local_round_planted: bool = false
 var _local_round_defused: bool = false
@@ -282,8 +285,14 @@ func tick(delta: float) -> void:
 				_advance_after_round()
 		Phase.MATCH_END:
 			_match_end_elapsed += delta
-			if _match_end_elapsed >= MATCH_END_TIME and not NetworkManager.is_headless_mode():
-				# 终局 5 秒后自动返回大厅（无头测试不触发，避免打断断言）
+			if _match_end_elapsed < MATCH_END_TIME:
+				return
+			# M2-5A：专用服无限连开，绝不因为「没人点返回大厅」卡死在终局横幅
+			if NetworkManager.is_dedicated_server:
+				_match_end_elapsed = 0.0
+				start_match()
+			elif auto_return_to_lobby and not NetworkManager.is_headless_mode():
+				# 房主模式：终局 5 秒后自动返回大厅（无头测试不触发，避免打断断言）
 				NetworkManager.leave_match_to_lobby()
 
 
@@ -669,6 +678,10 @@ func request_buy_item(peer_id: int, item_id: String) -> Dictionary:
 		"money": get_money(peer_id),
 		"loadout": get_loadout(peer_id),
 	}
+	# M2-5A：权威守卫 —— 客户端本地不得凭空扣钱发枪，只能走 RPC 让服务端裁决
+	if not _is_authority():
+		result["reason"] = "not_authority"
+		return result
 	if not running or match_over:
 		result["reason"] = "match_inactive"
 		return result
@@ -714,7 +727,8 @@ func request_buy_item(peer_id: int, item_id: String) -> Dictionary:
 		eco["has_armor"] = true
 		eco["has_helmet"] = want_helmet or bool(eco.get("has_helmet", false))
 		info["armor"] = 100
-		NetworkManager.broadcast_player_list()
+		# M2-5A：护甲变化只是数值变化，用增量包同步，不再广播整份花名册
+		NetworkManager.sync_player_vitals(peer_id)
 	elif UTIL_ITEMS.has(item_id):
 		var it3: Dictionary = UTIL_ITEMS[item_id]
 		if int(info.get("team", 0)) != int(it3.get("team_only", 0)):
@@ -947,3 +961,69 @@ func _record_local_career_match(winner: int) -> void:
 	var my_team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
 	GameManager.flush_career_stats()
 	SettingsManager.record_career_match(my_team == winner)
+
+
+# ==============================================================================
+# M2-5A 买枪服务端权威入口（客户端只能发 RPC，房主直调）
+# ==============================================================================
+
+const C4BombScript := preload("res://scripts/game/C4Bomb.gd")
+
+
+## [任意端 -> 服务端] 客户端买枪请求：服务端裁决后把结果定向回推请求方
+@rpc("any_peer", "call_local", "reliable")
+func rpc_request_buy(item_id: String) -> void:
+	if not _is_authority():
+		return
+	var pid: int = multiplayer.get_remote_sender_id()
+	if pid <= 0:
+		# 单机 / call_local 兜底：本机就是服务端
+		pid = multiplayer.get_unique_id()
+	var res: Dictionary = request_buy_item(pid, item_id)
+	GameManager.client_buy_result.rpc_id(pid, pid, item_id,
+			bool(res.get("ok", false)), String(res.get("reason", "")), int(res.get("money", 0)))
+
+
+## UI 统一入口：房主/单机直接权威执行，联机客户端一律走 RPC 交给服务端
+## 返回的字典只对房主有意义；客户端拿到 reason == "pending" 表示「请求已提交，等回执」
+func request_buy_from_ui(item_id: String) -> Dictionary:
+	if _is_authority():
+		return request_buy_item(_local_human_id() if _local_human_id() != 0 else multiplayer.get_unique_id(), item_id)
+	if multiplayer.multiplayer_peer != null:
+		rpc_request_buy.rpc_id(1, item_id)
+	var me: int = _local_human_id()
+	return {
+		"ok": false,
+		"reason": "pending",
+		"item_id": item_id,
+		"money": get_money(me),
+		"loadout": get_loadout(me),
+	}
+
+
+## 服务端：拾取仲裁成功后把服务端账本里的槽位落定（客户端不自行改账本）
+func apply_server_pickup(peer_id: int, slot: String, wid: String) -> void:
+	var lo: Dictionary = _ensure_loadout(peer_id)
+	lo[slot] = wid
+	loadout_changed.emit(peer_id, lo.duplicate(true))
+
+
+## 服务端：真人断线清理 —— 持包者立刻掉包，否则本回合永远没人有包会卡死
+func on_player_disconnected(peer_id: int) -> void:
+	if NetworkManager.is_bot_id(peer_id):
+		return
+	if running and not bomb_planted and (c4_carrier == peer_id or has_c4(peer_id)):
+		var at: Vector3 = Vector3.ZERO
+		var has_pos: bool = false
+		if GameManager.player_nodes.has(peer_id):
+			var node: Variant = GameManager.player_nodes[peer_id]
+			if node is Node3D and is_instance_valid(node):
+				at = (node as Node3D).global_position
+				has_pos = true
+		if not has_pos:
+			at = GameManager.get_spawn_transform(NetworkManager.TEAM_RED, 0).origin
+		clear_c4_carrier(peer_id)
+		# C4Bomb.State.DROPPED == 0：掉在原地等待下一位潜伏者来捡
+		GameManager.spawn_c4_bomb(C4BombScript.State.DROPPED, at + Vector3.UP * 0.35, 0.0, "", peer_id)
+	economy.erase(peer_id)
+	loadouts.erase(peer_id)

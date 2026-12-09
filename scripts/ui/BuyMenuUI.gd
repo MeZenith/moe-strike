@@ -1,4 +1,4 @@
-﻿extends CanvasLayer
+extends CanvasLayer
 ## M2-2A 暗夜学园战术玻璃「B 键军械库」（纯代码构建，不依赖任何 .tscn）
 ##
 ## 视觉与 Sprint C1/C2 的暗夜藏青玻璃完全同源：
@@ -64,6 +64,10 @@ func setup(manager: Node, peer_id: int) -> void:
 	if _manager != null and _manager.has_signal("economy_changed"):
 		if not _manager.economy_changed.is_connected(_on_economy_changed):
 			_manager.economy_changed.connect(_on_economy_changed)
+	# M2-5A：联机客户端买枪结果由服务端 RPC 回推，这里接住并刷新提示
+	if GameManager != null and GameManager.has_signal("buy_result_received"):
+		if not GameManager.buy_result_received.is_connected(_on_buy_result_received):
+			GameManager.buy_result_received.connect(_on_buy_result_received)
 	refresh()
 
 
@@ -176,15 +180,32 @@ func _on_item_pressed(item_id: String) -> void:
 	if _manager == null:
 		return
 	_selected = item_id
-	var result: Dictionary = _manager.request_buy_item(_peer_id, item_id)
+	# M2-5A：房主直接权威购买；联机客户端由 request_buy_from_ui 自动改发 RPC，回执再刷新 UI
+	var result: Dictionary = _manager.request_buy_from_ui(item_id)
 	refresh()
-	if _hint_lbl != null:
-		if bool(result.get("ok", false)):
-			_hint_lbl.text = "已购入「%s」· 余额 %s" % [_label_of(item_id), _format_money(int(result.get("money", 0)))]
-			_hint_lbl.add_theme_color_override("font_color", MONEY_GREEN)
-		else:
-			_hint_lbl.text = "购买失败：%s" % _reason_text(String(result.get("reason", "")))
-			_hint_lbl.add_theme_color_override("font_color", SAKURA_PINK)
+	_apply_result(item_id, result)
+
+
+## 统一渲染购买结果（房主同步返回 / 客户端 RPC 回执共用）
+func _apply_result(item_id: String, result: Dictionary) -> void:
+	if _hint_lbl == null:
+		return
+	var reason := String(result.get("reason", ""))
+	if bool(result.get("ok", false)):
+		_hint_lbl.text = "已购入「%s」· 余额 %s" % [_label_of(item_id), _format_money(int(result.get("money", 0)))]
+		_hint_lbl.add_theme_color_override("font_color", MONEY_GREEN)
+	elif reason == "pending":
+		_hint_lbl.text = "已提交购买请求，等待主机确认…"
+		_hint_lbl.add_theme_color_override("font_color", MONEY_GREEN)
+	else:
+		_hint_lbl.text = "购买失败：%s" % _reason_text(reason)
+		_hint_lbl.add_theme_color_override("font_color", SAKURA_PINK)
+
+
+## 服务端买枪裁决回执（联机客户端）
+func _on_buy_result_received(item_id: String, ok: bool, reason: String, money: int) -> void:
+	refresh()
+	_apply_result(item_id, {"ok": ok, "reason": reason, "money": money})
 
 
 func _label_of(item_id: String) -> String:

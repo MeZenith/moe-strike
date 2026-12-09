@@ -20,6 +20,8 @@ signal shot_fx_received(data: Dictionary)
 signal match_state_updated
 signal local_player_spawned(player: Node)
 signal combat_summary_received(summary: Dictionary)
+## M2-5A：联机客户端收到服务端买枪裁决后通知 UI 刷新（房主由直调返回值处理）
+signal buy_result_received(item_id: String, ok: bool, reason: String, money: int)
 
 ## 团队总击杀比分：{0: 蓝方分, 1: 红方分}
 var team_scores: Dictionary = {0: 0, 1: 0}
@@ -35,6 +37,10 @@ var _last_kick_msec: Dictionary = {}
 var _spawn_counter: Dictionary = {0: 0, 1: 0}
 var _sync_timer: float = 0.0
 var _player_scene_cache: PackedScene = null
+## M2-5A 重生世代令牌：register_world / unregister_world 各 +1，异步重生回调必须核对世代
+var _match_generation: int = 0
+## M2-5A 掉落武器唯一 ID 自增器（服务端分配，客户端只读）
+var _next_drop_id: int = 0
 
 # ==============================================================================
 # M2-2A 经典爆破模式（5v5 抢7）—— 仅 defuse 模式挂载，TDM / 靶场保持 null
@@ -109,6 +115,8 @@ func _process(delta: float) -> void:
 ## 世界场景就绪后注册进来，立刻按当前花名册同步玩家节点
 func register_world(world: Node3D) -> void:
 	world_root = world
+	# M2-5A：每次进场 / 退房都推进世代令牌，旧重生计时器回调会因世代不符而作废
+	_match_generation += 1
 	player_nodes.clear()
 	_last_fire_msec.clear()
 	_last_kick_msec.clear()
@@ -129,11 +137,16 @@ func register_world(world: Node3D) -> void:
 	_reconcile_players_in_world()
 	# 模式分家：爆破 / TDM / 靶场 三者严格互斥地初始化各自的控制器
 	_init_mode_controller()
+	# M2-5A：非房主的地图加载完成后补拉一次对局快照（服务端首推常常早于本端地图加载）
+	if not multiplayer.is_server() and NetworkManager.in_match and multiplayer.multiplayer_peer != null:
+		server_request_state_sync.rpc_id(1)
 
 
 ## 卸载世界场景时解绑
 func unregister_world() -> void:
 	clear_all_grenades()
+	# M2-5A：退房同样推进世代，杜绝退房重开后旧计时器把玩家传回上一张图的坐标
+	_match_generation += 1
 	world_root = null
 	player_nodes.clear()
 	DroppedWeaponScript.clear_all()
@@ -574,7 +587,10 @@ func _apply_authoritative_damage(
 			is_headshot
 		)
 		client_on_player_died.rpc(victim_id, attacker_id, is_headshot)
-		NetworkManager.broadcast_player_list()
+		# M2-5A：阵亡与击杀都走增量包（花名册结构没变，只是 alive/kills/deaths 变了）
+		NetworkManager.sync_player_vitals(victim_id)
+		if attacker_id != victim_id:
+			NetworkManager.sync_player_vitals(attacker_id)
 
 		# M2-1：阵亡掉落——在尸体上方 0.9m 抛出主武器（无主武器时掉非默认副武器沙鹰）
 		_drop_weapons_on_death(victim_id, hit_pos if hit_pos != Vector3.ZERO else from_pos)
@@ -592,7 +608,8 @@ func _apply_authoritative_damage(
 			# 靶场 / 无控制器：照旧 3 秒权威重生
 			_schedule_respawn(victim_id)
 	else:
-		NetworkManager.broadcast_player_list()
+		# M2-5A 带宽瘦身：普通命中只推 ~40 字节增量包，绝不每次扣血都广播 3KB 全量花名册
+		NetworkManager.sync_player_vitals(victim_id)
 
 
 # ==============================================================================
@@ -656,19 +673,23 @@ func flush_career_stats() -> int:
 ## 生成一把地面掉落武器（服务端权威；联机时广播给所有客户端）
 func spawn_dropped_weapon(wid: String, slot: String, mag: int, reserve: int,
 		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> Node3D:
-	var drop: Node3D = _create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
+	# M2-5A：服务端分配唯一 drop_id，后续拾取仲裁与按 ID 销毁都以它为准
+	_next_drop_id += 1
+	var did: int = _next_drop_id
+	var drop: Node3D = _create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id, did)
 	if _can_rpc():
-		client_spawn_dropped_weapon.rpc(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
+		client_spawn_dropped_weapon.rpc(wid, slot, mag, reserve, world_pos, init_vel, dropper_id, did)
 	return drop
 
 
 ## 本地真正实例化掉落物并登记进全局上限表
 func _create_drop_local(wid: String, slot: String, mag: int, reserve: int,
-		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> Node3D:
+		world_pos: Vector3, init_vel: Vector3, dropper_id: int, drop_id: int = 0) -> Node3D:
 	var parent: Node = world_root if world_root != null else get_tree().current_scene
 	if parent == null:
 		return null
 	var drop: Node3D = DroppedWeaponScript.new()
+	drop.set("drop_id", drop_id)
 	parent.add_child(drop)
 	drop.global_position = world_pos
 	if drop.has_method("setup"):
@@ -719,8 +740,12 @@ func _drop_weapons_on_death(peer_id: int, death_pos: Vector3) -> void:
 
 
 func _schedule_respawn(peer_id: int) -> void:
+	var gen: int = _match_generation
 	var timer := get_tree().create_timer(RESPAWN_DELAY)
 	timer.timeout.connect(func() -> void:
+		# M2-5A：退房 / 重开后世代已变，旧计时器必须直接作废，绝不把玩家传回旧地图坐标
+		if gen != _match_generation:
+			return
 		if not multiplayer.is_server() or world_root == null:
 			return
 		if not NetworkManager.players.has(peer_id):
@@ -745,8 +770,89 @@ func _schedule_respawn(peer_id: int) -> void:
 ## M2-1：把服务端权威生成的掉落武器同步到各客户端（本机由 spawn_dropped_weapon 直接创建）
 @rpc("authority", "call_remote", "reliable")
 func client_spawn_dropped_weapon(wid: String, slot: String, mag: int, reserve: int,
-		world_pos: Vector3, init_vel: Vector3, dropper_id: int) -> void:
-	_create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id)
+		world_pos: Vector3, init_vel: Vector3, dropper_id: int, drop_id: int = 0) -> void:
+	_create_drop_local(wid, slot, mag, reserve, world_pos, init_vel, dropper_id, drop_id)
+
+
+# ==============================================================================
+# M2-5A 武器拾取：服务端唯一仲裁（彻底消灭联机双人复制枪械）
+# ==============================================================================
+
+const PICKUP_REQUEST_RANGE: float = 2.2   # 服务端二次校验的拾取距离（客户端那 1.45m 只是体感）
+
+
+## [任意端 -> 服务端] 请求拾取某把掉在地上的枪
+## 服务端原子校验：存活 + 距离 < 2.2m + 对应槽位为空 + 该 drop_id 仍存在 + 冷却已过
+@rpc("any_peer", "call_local", "reliable")
+func server_request_pickup_weapon(drop_id: int, requester: int = 0) -> bool:
+	if multiplayer.multiplayer_peer != null and not multiplayer.is_server():
+		return false
+	# 远端调用永远以真实发送者为准（requester 只允许在服务端本地直调时兜底，防止冒充抢枪）
+	var remote: int = multiplayer.get_remote_sender_id()
+	var sender: int = remote
+	if sender == 0:
+		sender = requester if requester != 0 else multiplayer.get_unique_id()
+	if drop_id <= 0 or not NetworkManager.players.has(sender):
+		return false
+	var info: Dictionary = NetworkManager.players[sender]
+	if not bool(info.get("alive", false)):
+		return false
+	var node: Node = player_nodes.get(sender)
+	if node == null or not is_instance_valid(node) or not (node is Node3D):
+		return false
+	var drop: Node3D = DroppedWeaponScript.find_by_id(drop_id)
+	if drop == null or not is_instance_valid(drop):
+		return false
+	if not node.has_method("apply_pickup_weapon"):
+		return false
+	if (node as Node3D).global_position.distance_to(drop.global_position) >= PICKUP_REQUEST_RANGE:
+		return false
+	var slot: String = String(drop.get("equip_slot"))
+	if slot != "primary" and slot != "secondary":
+		return false
+	if node.has_method("get_slot_weapon") and not String(node.get_slot_weapon(slot)).is_empty():
+		return false
+	var wid: String = String(drop.get("weapon_id"))
+	if WeaponDB.get_weapon(wid).is_empty():
+		return false
+	if drop.has_method("can_be_picked_by") and not drop.can_be_picked_by(sender):
+		return false
+
+	# ---- 原子仲裁：从全局掉落表摘除这一把，摘不到说明已被别人抢走 ----
+	if not DroppedWeaponScript.take_by_id(drop_id):
+		return false
+	var mag: int = int(drop.get("mag_ammo"))
+	var reserve: int = int(drop.get("reserve_ammo"))
+	if is_instance_valid(drop):
+		drop.queue_free()
+	if _can_rpc():
+		client_despawn_dropped_weapon.rpc(drop_id)
+	else:
+		client_despawn_dropped_weapon(drop_id)
+
+	# 服务端先落权威状态，再按 ID 回推给请求方
+	node.call("apply_pickup_weapon", wid, slot, mag, reserve)
+	if defuse != null and defuse.has_method("apply_server_pickup"):
+		defuse.call("apply_server_pickup", sender, slot, wid)
+	if _can_rpc():
+		client_confirm_pickup_weapon.rpc_id(sender, sender, wid, slot, mag, reserve)
+	return true
+
+
+## [服务端 -> 全体] 按 drop_id 销毁各客户端本地镜像
+@rpc("authority", "call_remote", "reliable")
+func client_despawn_dropped_weapon(drop_id: int) -> void:
+	DroppedWeaponScript.despawn_by_id(drop_id)
+
+
+## [服务端 -> 拾取者] 确认拾取结果（客户端据此把武器真正装进背包并切枪）
+@rpc("authority", "call_remote", "reliable")
+func client_confirm_pickup_weapon(peer_id: int, wid: String, slot: String, mag: int, reserve: int) -> void:
+	if not player_nodes.has(peer_id) or not is_instance_valid(player_nodes[peer_id]):
+		return
+	var node: Node = player_nodes[peer_id]
+	if node.has_method("apply_pickup_weapon"):
+		node.apply_pickup_weapon(wid, slot, mag, reserve)
 
 
 @rpc("authority", "call_local", "unreliable")
@@ -1575,9 +1681,71 @@ func client_sync_defuse_phase(phase: int, round_number: int, time_left: float, r
 	match_state_updated.emit()
 
 
+# ==============================================================================
+# M2-5A 中途加入快照 / 买枪裁决回推 / 断线清理
+# ==============================================================================
+
+## 定向补发一整套对局快照：阶段 / 回合 / 倒计时 / 比分 + 个人借贷 + 场上 C4
+func push_current_state_to(peer_id: int) -> void:
+	if not multiplayer.is_server() or defuse == null:
+		return
+	var d: Node = defuse
+	# ---- 阶段 / 比分 / 倒计时（只发给这一位，不惊动全场）----
+	if _can_rpc():
+		client_sync_defuse_phase.rpc_id(peer_id, int(d.phase), int(d.round_number),
+				float(d.phase_time_left), d.get_round_wins(), String(d.get_phase_name()))
+	else:
+		client_sync_defuse_phase(int(d.phase), int(d.round_number),
+				float(d.phase_time_left), d.get_round_wins(), String(d.get_phase_name()))
+	# ---- 个人经济与背包 ----
+	push_defuse_loadout_to(peer_id, d.get_loadout(peer_id), d.get_money(peer_id))
+	# ---- 场上 C4：已掉落或已安装都得让新进房的客户端看得见 ----
+	if active_c4 != null and is_instance_valid(active_c4):
+		if _can_rpc():
+			client_spawn_c4.rpc_id(peer_id, int(active_c4.get("state")), active_c4.global_position,
+					float(active_c4.get("time_left")), String(active_c4.get("site")),
+					int(active_c4.get("dropper_peer_id")))
+		else:
+			client_spawn_c4(int(active_c4.get("state")), active_c4.global_position,
+					float(active_c4.get("time_left")), String(active_c4.get("site")),
+					int(active_c4.get("dropper_peer_id")))
+
+
+## 只推给单个玩家的背包 + 余额（中途加入 / 买枪回执）
+func push_defuse_loadout_to(peer_id: int, loadout: Dictionary, money: int = -1) -> void:
+	if _can_rpc():
+		client_apply_defuse_loadout.rpc_id(peer_id, loadout, money)
+	else:
+		client_apply_defuse_loadout(peer_id, loadout, money)
+
+
+## 客户端：地图真正就绪后主动补拉一次快照（服务端首推可能早于地图加载）
+@rpc("any_peer", "call_local", "reliable")
+func server_request_state_sync() -> void:
+	if not multiplayer.is_server():
+		return
+	var sender: int = multiplayer.get_remote_sender_id()
+	if sender <= 0:
+		sender = multiplayer.get_unique_id()
+	push_current_state_to(sender)
+
+
+## 买枪裁决回推（房主直调 request_buy_item 时由 DefuseManager 自己弹提示，不必绕回来）
+@rpc("authority", "call_remote", "reliable")
+func client_buy_result(peer_id: int, item_id: String, ok: bool, reason: String, money: int) -> void:
+	if defuse != null and defuse.has_method("apply_remote_economy") and money >= 0:
+		defuse.apply_remote_economy(peer_id, money)
+	buy_result_received.emit(item_id, ok, reason, money)
+
+
+## M2-5A：真人断线清理（持包掉包 / 经济与背包账单回收），由 NetworkManager 断线回调驱动
+func on_player_disconnected(peer_id: int) -> void:
+	if defuse != null and defuse.has_method("on_player_disconnected"):
+		defuse.on_player_disconnected(peer_id)
+
+
 ## 半场攻守互换后刷新所有角色的敌我材质与头顶标识
-func refresh_team_visuals() -> void:
-	for pid in player_nodes.keys():
+func refresh_team_visuals() -> void:	for pid in player_nodes.keys():
 		var node: Node = player_nodes[pid]
 		if not is_instance_valid(node):
 			continue
@@ -1596,6 +1764,9 @@ func refresh_team_visuals() -> void:
 # ==============================================================================
 
 const C4BombScript := preload("res://scripts/game/C4Bomb.gd")
+
+## M2-5A：服务端拆包距离硬校验（客户端 2.4m 交互距离之外再留 0.4m 抖动余量）
+const C4_DEFUSE_RANGE: float = 2.8
 
 ## 当前场上唯一的 C4 实体（掉落态或已安装态）；每回合开始与退回大厅时清空
 var active_c4: Node3D = null
@@ -1683,8 +1854,16 @@ func request_plant_c4(peer_id: int, site: String) -> bool:
 		return false
 	if not defuse.has_c4(peer_id):
 		return false
+	# M2-5A：玩家节点必须真实存在，绝不再把 C4 装到 Vector3.ZERO
 	var node: Node = player_nodes.get(peer_id)
-	var at: Vector3 = node.global_position if node is Node3D else Vector3.ZERO
+	if node == null or not is_instance_valid(node) or not (node is Node3D):
+		return false
+	# 包点校验：脚下的包点必须就是请求里的 site，杜绝客户端随便传个 "A" 就地装包
+	if world_root != null and world_root.has_method("get_bomb_site_at"):
+		var here: String = String(world_root.get_bomb_site_at((node as Node3D).global_position))
+		if here.is_empty() or here != site:
+			return false
+	var at: Vector3 = (node as Node3D).global_position
 	defuse.clear_c4_carrier(peer_id)
 	spawn_c4_bomb(C4BombScript.State.PLANTED, at + Vector3.UP * 0.12, 0.0, site, peer_id)
 	defuse.on_bomb_planted(site, peer_id)
@@ -1696,6 +1875,19 @@ func request_defuse_c4(peer_id: int) -> bool:
 	if not multiplayer.is_server() or defuse == null:
 		return false
 	if not bool(defuse.bomb_planted):
+		return false
+	# M2-5A：必须是存活蓝方，且真的站在已安装的 C4 旁边（< 2.8m），杜绝远程拆包
+	if not NetworkManager.players.has(peer_id):
+		return false
+	var info: Dictionary = NetworkManager.players[peer_id]
+	if not bool(info.get("alive", false)) or int(info.get("team", NetworkManager.TEAM_BLUE)) != NetworkManager.TEAM_BLUE:
+		return false
+	var node: Node = player_nodes.get(peer_id)
+	if node == null or not is_instance_valid(node) or not (node is Node3D):
+		return false
+	if active_c4 == null or not is_instance_valid(active_c4):
+		return false
+	if (node as Node3D).global_position.distance_to(active_c4.global_position) > C4_DEFUSE_RANGE:
 		return false
 	clear_active_c4()
 	defuse.on_bomb_defused(peer_id)

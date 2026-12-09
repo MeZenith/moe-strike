@@ -40,10 +40,12 @@ var local_team: int = TEAM_BLUE
 var in_match: bool = false
 ## 当前是否处于单人离线「靶场训练场」模式
 var is_training_range: bool = false
-## 建房配置（驱动 BOT 自动补位系统：mode / team_size / enable_bots / bot_difficulty）
+## 建房配置（驱动 BOT 自动补位系统：mode / team_size / max_players / enable_bots / bot_difficulty）
+## M2-5A：服务端建房后必须把这份配置随 client_enter_match 下发，否则非房主客户端会退回默认 tdm
 var match_config: Dictionary = {
 	"mode": "tdm",
 	"team_size": 5,
+	"max_players": 10,
 	"enable_bots": true,
 	"bot_difficulty": 1,
 }
@@ -83,13 +85,66 @@ func get_cli_port() -> int:
 	return DEFAULT_PORT
 
 
+## 读取 `--key=value` 形式的命令行参数（找不到返回空字符串）
+func get_cli_value(key: String) -> String:
+	var prefix: String = "--%s=" % key
+	var args: PackedStringArray = OS.get_cmdline_args()
+	args.append_array(OS.get_cmdline_user_args())
+	for arg in args:
+		if arg.begins_with(prefix):
+			return arg.trim_prefix(prefix).strip_edges()
+	return ""
+
+
+## M2-5A 专用服配置：默认爆破 10 人房，可被 CLI 覆盖
+## 支持 --mode=defuse|tdm / --port=27015 / --max-players=10 / --bots=true|false / --bot-difficulty=1
+func _apply_dedicated_config(port: int) -> int:
+	match_config = {
+		"mode": "defuse",
+		"team_size": 5,
+		"max_players": 10,
+		"enable_bots": true,
+		"bot_difficulty": 1,
+	}
+
+	var cli_mode: String = get_cli_value("mode").to_lower()
+	if cli_mode == "defuse" or cli_mode == "tdm":
+		match_config["mode"] = cli_mode
+
+	var cli_max: int = get_cli_value("max-players").to_int()
+	if cli_max >= 2:
+		match_config["max_players"] = clampi(cli_max, 2, MAX_CLIENTS)
+	match_config["team_size"] = clampi(int(match_config.get("max_players", 10)) / 2, 1, 8)
+
+	var cli_bots: String = get_cli_value("bots").to_lower()
+	if cli_bots == "true" or cli_bots == "1":
+		match_config["enable_bots"] = true
+	elif cli_bots == "false" or cli_bots == "0":
+		match_config["enable_bots"] = false
+
+	var cli_diff: int = get_cli_value("bot-difficulty").to_int()
+	if cli_diff >= 0 and get_cli_value("bot-difficulty") != "":
+		match_config["bot_difficulty"] = clampi(cli_diff, 0, 3)
+
+	var resolved_port: int = port if port != DEFAULT_PORT else get_cli_port()
+	print("[NetworkManager] 专用服配置：mode=%s max_players=%d team_size=%d bots=%s difficulty=%d" % [
+		String(match_config.get("mode", "defuse")),
+		int(match_config.get("max_players", 10)),
+		int(match_config.get("team_size", 5)),
+		str(bool(match_config.get("enable_bots", true))),
+		int(match_config.get("bot_difficulty", 1)),
+	])
+	return resolved_port
+
+
 ## 启动纯专用服务端（不生成房主角色，适合云服务器或独立窗口）
 func start_dedicated_server(port: int = DEFAULT_PORT) -> Error:
 	disconnect_network()
+	var resolved_port: int = _apply_dedicated_config(port)
 	var peer := ENetMultiplayerPeer.new()
-	var err: Error = peer.create_server(port, MAX_CLIENTS)
+	var err: Error = peer.create_server(resolved_port, MAX_CLIENTS)
 	if err != OK:
-		var msg := "启动专用服务端失败（端口 %d 可能被占用），错误码：%d" % [port, err]
+		var msg := "启动专用服务端失败（端口 %d 可能被占用），错误码：%d" % [resolved_port, err]
 		push_error("[NetworkManager] " + msg)
 		status_message.emit(msg)
 		return err
@@ -98,8 +153,8 @@ func start_dedicated_server(port: int = DEFAULT_PORT) -> Error:
 	is_dedicated_server = true
 	in_match = true
 	players.clear()
-	print("[NetworkManager] 专用权威服务端已启动，监听端口：%d（最大 %d 人）" % [port, MAX_CLIENTS])
-	status_message.emit("专用服务端已启动：端口 %d" % port)
+	print("[NetworkManager] 专用权威服务端已启动，监听端口：%d（最大 %d 人）" % [resolved_port, MAX_CLIENTS])
+	status_message.emit("专用服务端已启动：端口 %d" % resolved_port)
 	server_started.emit()
 	match_started.emit()
 	return OK
@@ -347,6 +402,9 @@ func _on_peer_connected(id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	print("[NetworkManager] 节点断开：peer_id = %d" % id)
 	if multiplayer.is_server() and players.has(id):
+		# M2-5A：先把断线者身上的 C4 / 经济 / 账本清干净，避免持包者掉线导致回合卡死无人有包
+		if GameManager != null and GameManager.has_method("on_player_disconnected"):
+			GameManager.on_player_disconnected(id)
 		players.erase(id)
 		sync_bots_to_match_config()
 		broadcast_player_list()
@@ -384,6 +442,13 @@ func server_register_player(player_name: String, team: int, character_id: String
 	if not multiplayer.is_server():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id()
+	# M2-5A 防重入：已在花名册里的 peer 直接忽略，禁止联机中途重发注册来刷血 / 换队 / 重置战绩
+	if players.has(sender_id):
+		# 但仍然补发一次对局配置与状态快照，避免客户端因丢包一直停在大厅配置
+		client_enter_match.rpc_id(sender_id, match_config.duplicate(true))
+		if GameManager != null and GameManager.has_method("push_current_state_to"):
+			GameManager.push_current_state_to(sender_id)
+		return
 	var safe_team: int = clampi(team, TEAM_BLUE, TEAM_RED)
 	var safe_name: String = _sanitize_name(player_name)
 	var rec: Dictionary = _make_player_record(sender_id, safe_name, safe_team, false)
@@ -397,7 +462,11 @@ func server_register_player(player_name: String, team: int, character_id: String
 	# 真人加入后自动平衡 BOT（替换同队多余 BOT），并把完整花名册广播给所有人
 	sync_bots_to_match_config()
 	broadcast_player_list()
-	client_enter_match.rpc_id(sender_id)
+	# M2-5A：先把本局的 mode / team_size 等建房配置下发，客户端据此初始化正确的模式控制器
+	client_enter_match.rpc_id(sender_id, match_config.duplicate(true))
+	# 中途加入：补发一次完整状态快照（阶段 / 回合 / 倒计时 / 比分 / 金钱 / 背包 / 已下包 C4）
+	if GameManager != null and GameManager.has_method("push_current_state_to"):
+		GameManager.push_current_state_to(sender_id)
 
 
 ## [服务端 -> 全体] 同步最新权威玩家花名册
@@ -407,9 +476,45 @@ func client_sync_players(synced_players: Dictionary) -> void:
 	player_list_changed.emit()
 
 
-## [服务端 -> 指定客户端] 指示客户端加载战场进入对局
+## M2-5A 带宽瘦身：普通命中只发这条 ~40 字节的增量包，绝不每次扣血都广播 3KB 全量花名册
+@rpc("authority", "call_local", "unreliable_ordered")
+func client_sync_player_vitals(peer_id: int, hp: int, armor: int, alive: bool, kills: int, deaths: int) -> void:
+	if not players.has(peer_id):
+		return
+	var rec: Dictionary = players[peer_id]
+	rec["hp"] = maxi(0, hp)
+	rec["armor"] = maxi(0, armor)
+	rec["alive"] = alive
+	rec["kills"] = kills
+	rec["deaths"] = deaths
+	player_list_changed.emit()
+
+
+## 服务端把某个玩家的血量 / 护甲 / 存活 / 击杀 / 死亡增量推给所有客户端（单机直接跳过）
+func sync_player_vitals(peer_id: int) -> void:
+	if not players.has(peer_id):
+		return
+	if multiplayer.multiplayer_peer == null or multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
+		return
+	if not multiplayer.is_server():
+		return
+	var rec: Dictionary = players[peer_id]
+	client_sync_player_vitals.rpc(
+		peer_id,
+		int(rec.get("hp", 100)),
+		int(rec.get("armor", 0)),
+		bool(rec.get("alive", true)),
+		int(rec.get("kills", 0)),
+		int(rec.get("deaths", 0))
+	)
+
+
+## [服务端 -> 指定客户端] 下发本局建房配置，并指示客户端加载战场进入对局
+## M2-5A：配置必须先落进 match_config，再置 in_match，否则客户端会用默认 tdm 跑爆破房
 @rpc("authority", "reliable")
-func client_enter_match() -> void:
+func client_enter_match(config: Dictionary = {}) -> void:
+	if not config.is_empty():
+		match_config = config.duplicate(true)
 	if not in_match:
 		in_match = true
 		match_started.emit()
