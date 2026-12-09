@@ -73,7 +73,6 @@ var crosshair_dot: bool = false
 var crosshair_show_lines: bool = true # 显示准星外线（关闭外线 + 开启中心点 = 纯圆点准星）
 var crosshair_outline: bool = true # 默认开启 1px 深色描边，明亮地图绝不发虚
 var crosshair_dynamic: bool = true
-var crosshair_follow_recoil: bool = true  # 准星跟随弹道/后坐力偏移（瓦罗兰特/CS2 随动）
 var camera_motion_preset: int = 0         # 0=标准（竞技爽感）, 1=柔和, 2=极简护眼
 
 # === 画面与性能 ===
@@ -174,7 +173,6 @@ func load_settings() -> void:
 	crosshair_show_lines = bool(cfg.get_value("controls", "crosshair_show_lines", true))
 	crosshair_outline = bool(cfg.get_value("controls", "crosshair_outline", true))
 	crosshair_dynamic = bool(cfg.get_value("controls", "crosshair_dynamic", true))
-	crosshair_follow_recoil = bool(cfg.get_value("controls", "crosshair_follow_recoil", true))
 	camera_motion_preset = clampi(int(cfg.get_value("controls", "camera_motion_preset", 0)), 0, 2)
 
 	window_mode = clampi(int(cfg.get_value("video", "window_mode", 0)), 0, 2)
@@ -353,7 +351,6 @@ func save_settings() -> void:
 	cfg.set_value("controls", "crosshair_show_lines", crosshair_show_lines)
 	cfg.set_value("controls", "crosshair_outline", crosshair_outline)
 	cfg.set_value("controls", "crosshair_dynamic", crosshair_dynamic)
-	cfg.set_value("controls", "crosshair_follow_recoil", crosshair_follow_recoil)
 	cfg.set_value("controls", "camera_motion_preset", camera_motion_preset)
 
 	cfg.set_value("video", "window_mode", window_mode)
@@ -406,7 +403,6 @@ func reset_defaults() -> void:
 	crosshair_show_lines = true
 	crosshair_outline = true
 	crosshair_dynamic = true
-	crosshair_follow_recoil = true
 	camera_motion_preset = 0
 	window_mode = 0
 	resolution_idx = 0

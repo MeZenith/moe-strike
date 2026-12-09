@@ -62,7 +62,6 @@ var _loading_ui: bool = false
 ## 预览盒棋格边长（px）
 const PREVIEW_CELL: float = 14.0
 var _bold_font: Font = null
-var _ch_follow_chk: CheckButton = null
 var _motion_preset_opt: OptionButton = null
 var _keybind_rows: VBoxContainer = null
 
@@ -305,8 +304,6 @@ func refresh_from_manager() -> void:
 	ch_lines_chk.button_pressed = SettingsManager.crosshair_show_lines
 	ch_outline_chk.button_pressed = SettingsManager.crosshair_outline
 	ch_dyn_chk.button_pressed = SettingsManager.crosshair_dynamic
-	if _ch_follow_chk != null:
-		_ch_follow_chk.button_pressed = SettingsManager.crosshair_follow_recoil
 	if _motion_preset_opt != null:
 		_motion_preset_opt.selected = clampi(SettingsManager.camera_motion_preset, 0, 2)
 
@@ -332,7 +329,7 @@ func refresh_from_manager() -> void:
 	_refresh_preview_state()
 
 
-## 在「操作与准星」页动态补齐「准星随动」与「镜头体感震动」设置行（免改 .tscn）
+## 在「操作与准星」页动态补齐「镜头体感震动」档位（免改 .tscn）
 func _build_feel_controls_in_crosshair_tab() -> void:
 	if ch_dyn_chk == null or ch_dyn_chk.get_parent() == null:
 		return
@@ -344,24 +341,14 @@ func _build_feel_controls_in_crosshair_tab() -> void:
 	row.add_theme_constant_override("separation", 18)
 	tab_vbox.add_child(row)
 
-	_ch_follow_chk = CheckButton.new()
-	_ch_follow_chk.text = "准星跟随弹道（后坐力随动）"
-	_ch_follow_chk.button_pressed = SettingsManager.crosshair_follow_recoil
-	_ch_follow_chk.toggled.connect(func(on: bool) -> void:
-		if not _loading_ui:
-			SettingsManager.crosshair_follow_recoil = on
-			SettingsManager.save_settings()
-	)
-	row.add_child(_ch_follow_chk)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(spacer)
-
 	var lbl := Label.new()
 	lbl.text = "镜头体感震动"
 	lbl.add_theme_color_override("font_color", TEXT_MAIN)
 	row.add_child(lbl)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
 
 	_motion_preset_opt = OptionButton.new()
 	_motion_preset_opt.custom_minimum_size = Vector2(165, 0)

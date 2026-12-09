@@ -146,7 +146,6 @@ var _respawn_left: float = 0.0
 var _recoil_pitch: float = 0.0
 var _recoil_yaw_kick: float = 0.0
 var _recoil_hold_timer: float = 0.0        # 开火期间暂停视角回正，避免压枪与自动回正打架
-var _spray_follow_deg: Vector2 = Vector2.ZERO  # 残留弹道偏移（度），供 HUD 准星随动开关投影
 var _feel: RefCounted = FEEL_KINESTHETICS_SCRIPT.new()
 var _spray_count: int = 0
 var _spray_decay_timer: float = 0.0     # 停火后平滑衰减连发计数（保证单点第一发零惩罚）
@@ -717,13 +716,10 @@ func _process_local_player(delta: float) -> void:
 		var recover_rate: float = 12.5 if _spray_count == 0 else 9.5
 		_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * recover_rate))
 		_recoil_yaw_kick = lerpf(_recoil_yaw_kick, 0.0, minf(1.0, delta * 10.5))
-		_spray_follow_deg = _spray_follow_deg.lerp(Vector2.ZERO, minf(1.0, delta * 11.5))
 		if absf(_recoil_pitch) < 0.0005:
 			_recoil_pitch = 0.0
 		if absf(_recoil_yaw_kick) < 0.0005:
 			_recoil_yaw_kick = 0.0
-		if _spray_follow_deg.length_squared() < 0.0001:
-			_spray_follow_deg = Vector2.ZERO
 	# 连发计数按时间恢复：全自动连发期间不误衰减；松手停火后快速清零，保证单点第一发零惩罚
 	if _spray_decay_timer > 0.0:
 		_spray_decay_timer -= delta
@@ -1880,10 +1876,8 @@ func _execute_primary_fire() -> void:
 			deg_to_rad(-4.5),
 			deg_to_rad(4.5)
 		)
-		_spray_follow_deg = pt_now * crouch_recoil_mult
 	else:
 		_recoil_yaw_kick = clampf(_recoil_yaw_kick + randf_range(-r_yaw * 0.35, r_yaw * 0.35), deg_to_rad(-3.0), deg_to_rad(3.0))
-		_spray_follow_deg = Vector2.ZERO
 	head_pivot.rotation.y = _recoil_yaw_kick
 
 	# 向权威服务端提交开火判定！
@@ -2113,7 +2107,6 @@ func _try_flying_kick() -> void:
 	_recoil_pitch = 0.0
 	_recoil_yaw_kick = 0.0
 	_recoil_hold_timer = 0.0
-	_spray_follow_deg = Vector2.ZERO
 	if head_pivot != null:
 		head_pivot.rotation.y = 0.0
 	if _feel != null:
@@ -2337,7 +2330,6 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 	_recoil_pitch = 0.0
 	_recoil_yaw_kick = 0.0
 	_recoil_hold_timer = 0.0
-	_spray_follow_deg = Vector2.ZERO
 	if head_pivot != null:
 		head_pivot.rotation.y = 0.0
 	if _feel != null:
@@ -2784,7 +2776,6 @@ func on_authoritative_respawn(spawn_xform: Transform3D, loadout: Dictionary = {}
 	_recoil_pitch = 0.0
 	_recoil_yaw_kick = 0.0
 	_recoil_hold_timer = 0.0
-	_spray_follow_deg = Vector2.ZERO
 	_view_punch_deg = Vector3.ZERO
 	if head_pivot != null:
 		head_pivot.rotation.y = 0.0
@@ -2969,8 +2960,6 @@ func _emit_hud_state() -> void:
 		"kick_cd": kick_cooldown_left,
 		"kick_max_cd": float(WeaponDB.FLYING_KICK["cooldown"]),
 		"spread": current_spread_px,
-		"recoil_follow_deg": _spray_follow_deg,
-		"fov": camera.fov if camera != null else 70.0,
 		"respawn_left": _respawn_left,
 		"third_person": _is_third_person,
 		"c4_held": has_c4(),

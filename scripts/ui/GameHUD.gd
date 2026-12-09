@@ -109,7 +109,6 @@ var _badge_tween: Tween = null
 var _kill_sfx_player: AudioStreamPlayer = null
 var _crosshair_canvas: Control = null # CF 经典 A/B/C 型自绘准星画布（带 1px 深色描边）
 var _current_ch_gap: float = 6.0      # 当前动态扩散像素间距
-var _crosshair_recoil_px: Vector2 = Vector2.ZERO
 var _hitmarker_canvas: Control = null # 动态命中标记自绘画布（准星正中心 4 条斜向短线）
 var _hitmarker_tween: Tween = null
 var _hitmarker_is_headshot: bool = false
@@ -643,15 +642,6 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	# 狙击枪（AWP / M200 · 幻樱）腰射未开镜时不显示中心准星（正统 CS/CF 硬核狙击体验）
 	var is_sniper_no_hip_crosshair: bool = bool(WeaponDB.get_weapon(wid).get("has_scope", false))
 	crosshair_root.visible = alive and (scope_lv == 0) and not is_tp and not is_sniper_no_hip_crosshair
-	# 准星随动偏移：将剩余弹道偏移角投影到屏幕像素（开关关闭时严密锁死在中心）
-	var follow_on: bool = SettingsManager.crosshair_follow_recoil if SettingsManager != null else true
-	if follow_on and crosshair_root.visible:
-		var rec_deg: Vector2 = state.get("recoil_follow_deg", Vector2.ZERO) as Vector2
-		var fov_deg: float = maxf(20.0, float(state.get("fov", 70.0)))
-		var px_per_deg: float = get_viewport_rect().size.y / fov_deg
-		_crosshair_recoil_px = Vector2(rec_deg.x * px_per_deg, -rec_deg.y * px_per_deg)
-	else:
-		_crosshair_recoil_px = Vector2.ZERO
 	_update_crosshair_gap(spread)
 
 	# 爆破模式永远不显示「已被击败 · X 秒后重返战场」横幅（阵亡改为观战视角）
@@ -668,7 +658,7 @@ func _on_player_hud_state(state: Dictionary) -> void:
 func _update_crosshair_gap(gap: float) -> void:
 	_current_ch_gap = clampf(gap, 4.0, 44.0)
 	if _crosshair_canvas != null:
-		_crosshair_canvas.position = Vector2(-100.0, -100.0) + _crosshair_recoil_px
+		_crosshair_canvas.position = Vector2(-100.0, -100.0)
 		_crosshair_canvas.queue_redraw()
 
 
