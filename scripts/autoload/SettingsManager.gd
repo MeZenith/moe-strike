@@ -97,6 +97,24 @@ var last_ip: String = "127.0.0.1"
 var last_port: int = 27015
 var preferred_team: int = 0
 
+# === 个人档案：三姐妹头像与生涯战绩（M2-4B）===
+## 三张真实角色海报（与军械库同一套素材图），id 即 avatar_id 的合法取值
+const AVATAR_DEFS: Array[Dictionary] = [
+	{"id": "lingxue", "name": "凌雪", "path": "res://assets/ui/char_portraits/lingxue.jpg", "accent": Color(0.55, 0.88, 1.0, 1.0)},
+	{"id": "taonai", "name": "桃奈", "path": "res://assets/ui/char_portraits/taonai.jpg", "accent": Color(1.0, 0.62, 0.86, 1.0)},
+	{"id": "qinglan", "name": "青岚", "path": "res://assets/ui/char_portraits/qinglan.jpg", "accent": Color(0.62, 0.90, 0.78, 1.0)},
+]
+const DEFAULT_AVATAR_ID: String = "lingxue"
+## 生涯战绩字段清单：读写与缺省补齐都走这一份，旧存档缺字段一律按 0 兜底
+const CAREER_FIELDS: Array[String] = [
+	"matches", "wins", "rounds_played", "kills", "deaths", "headshots", "total_damage", "plants", "defuses",
+]
+
+## 当前选中的三姐妹头像 id："lingxue" | "taonai" | "qinglan"
+var avatar_id: String = DEFAULT_AVATAR_ID
+## 本地真人生涯战绩累计（对局/胜场/回合/击杀/阵亡/爆头/总伤害/下包/拆包）
+var career_stats: Dictionary = {}
+
 # === 全局轻量 UI 音效播放器池（严格走 UI 混音总线，快点按钮不互相打断）===
 var _ui_sfx_pool: Array[AudioStreamPlayer] = []
 var _ui_sfx_cursor: int = 0
@@ -111,6 +129,7 @@ func _ready() -> void:
 
 ## 从 user://settings.cfg 读取已保存的玩家设置（不存在时用默认值）
 func load_settings() -> void:
+	_ensure_career_stats()
 	var cfg := ConfigFile.new()
 	if cfg.load(SETTINGS_PATH) != OK:
 		if player_name.is_empty():
@@ -154,6 +173,9 @@ func load_settings() -> void:
 	last_ip = String(cfg.get_value("profile", "last_ip", "127.0.0.1"))
 	last_port = clampi(int(cfg.get_value("profile", "last_port", 27015)), 1, 65535)
 	preferred_team = clampi(int(cfg.get_value("profile", "preferred_team", 0)), 0, 1)
+	avatar_id = _sanitize_avatar_id(String(cfg.get_value("profile", "avatar_id", DEFAULT_AVATAR_ID)))
+	for key in CAREER_FIELDS:
+		career_stats[key] = maxi(0, int(cfg.get_value("career", key, 0)))
 	_ensure_player_uid(cfg)
 
 
@@ -204,6 +226,9 @@ func save_settings() -> void:
 	cfg.set_value("profile", "last_ip", last_ip)
 	cfg.set_value("profile", "last_port", last_port)
 	cfg.set_value("profile", "preferred_team", preferred_team)
+	cfg.set_value("profile", "avatar_id", avatar_id)
+	for key in CAREER_FIELDS:
+		cfg.set_value("career", key, int(career_stats.get(key, 0)))
 
 	cfg.save(SETTINGS_PATH)
 	apply_video_and_audio()
@@ -448,4 +473,138 @@ func bind_button_sfx(btn: BaseButton, click_key: String = "click", _play_hover: 
 ## 滑块拖动已静音（保留空签名兼容旧调用，彻底杜绝拖动连珠炮噪音）
 func bind_slider_sfx(_slider: Slider) -> void:
 	pass
+
+
+# ==============================================================================
+# M2-4B 个人档案：三姐妹头像 + 生涯战绩
+# ==============================================================================
+
+## 补齐生涯战绩的全部字段（旧存档缺字段 / 首次启动时一律按 0 初始化，杜绝 null 参与运算）
+func _ensure_career_stats() -> void:
+	if not (career_stats is Dictionary):
+		career_stats = {}
+	for key in CAREER_FIELDS:
+		career_stats[key] = maxi(0, int(career_stats.get(key, 0)))
+
+
+## 把任意输入收敛到合法头像 id（非法值一律回落到凌雪，避免 UI 加载空路径）
+func _sanitize_avatar_id(val: String) -> String:
+	var v: String = val.strip_edges().to_lower()
+	for def in AVATAR_DEFS:
+		if String(def["id"]) == v:
+			return v
+	return DEFAULT_AVATAR_ID
+
+
+## 三姐妹头像定义表（供个人档案弹窗按顺序渲染三张海报卡）
+func get_avatar_defs() -> Array[Dictionary]:
+	return AVATAR_DEFS
+
+
+## 指定头像 id 对应的真实海报资源路径（id 缺省时取当前选中项）
+func get_avatar_path(id: String = "") -> String:
+	var target: String = _sanitize_avatar_id(id if not id.is_empty() else avatar_id)
+	for def in AVATAR_DEFS:
+		if String(def["id"]) == target:
+			return String(def["path"])
+	return String(AVATAR_DEFS[0]["path"])
+
+
+## 指定头像 id 对应的中文名（凌雪 / 桃奈 / 青岚）
+func get_avatar_name(id: String = "") -> String:
+	var target: String = _sanitize_avatar_id(id if not id.is_empty() else avatar_id)
+	for def in AVATAR_DEFS:
+		if String(def["id"]) == target:
+			return String(def["name"])
+	return String(AVATAR_DEFS[0]["name"])
+
+
+## 切换三姐妹头像并立刻落盘（个人档案弹窗点选海报时调用）
+func set_avatar(id: String) -> bool:
+	var target: String = _sanitize_avatar_id(id)
+	var changed: bool = target != avatar_id
+	avatar_id = target
+	save_settings()
+	return changed
+
+
+## 累计一局/一回合内的战斗数据（由 GameManager 批量调用，绝不每次命中都落盘）
+func record_career_combat(kills_add: int = 0, deaths_add: int = 0, hs_add: int = 0, dmg_add: int = 0) -> void:
+	_ensure_career_stats()
+	career_stats["kills"] = int(career_stats["kills"]) + maxi(0, kills_add)
+	career_stats["deaths"] = int(career_stats["deaths"]) + maxi(0, deaths_add)
+	# 爆头数永远不超过击杀数，避免累计口径漂移后 HS% 超过 100
+	career_stats["headshots"] = mini(int(career_stats["kills"]), int(career_stats["headshots"]) + maxi(0, hs_add))
+	career_stats["total_damage"] = int(career_stats["total_damage"]) + maxi(0, dmg_add)
+	save_settings()
+
+
+## 累计一回合（并顺带记下本回合是否成功下包 / 拆包）
+func record_career_round(planted: bool = false, defused: bool = false) -> void:
+	_ensure_career_stats()
+	career_stats["rounds_played"] = int(career_stats["rounds_played"]) + 1
+	if planted:
+		career_stats["plants"] = int(career_stats["plants"]) + 1
+	if defused:
+		career_stats["defuses"] = int(career_stats["defuses"]) + 1
+	save_settings()
+
+
+## 累计一场完赛（won=true 时胜场 +1）
+func record_career_match(won: bool) -> void:
+	_ensure_career_stats()
+	career_stats["matches"] = int(career_stats["matches"]) + 1
+	if won:
+		career_stats["wins"] = int(career_stats["wins"]) + 1
+	save_settings()
+
+
+## 生涯战绩汇总（全部指标已按 UI 口径格式化：胜率 %、K/D 两位小数、爆头率 %、ADR）
+func get_career_summary() -> Dictionary:
+	_ensure_career_stats()
+	var matches: int = int(career_stats["matches"])
+	var wins: int = int(career_stats["wins"])
+	var rounds: int = int(career_stats["rounds_played"])
+	var kills: int = int(career_stats["kills"])
+	var deaths: int = int(career_stats["deaths"])
+	var headshots: int = int(career_stats["headshots"])
+	var dmg: int = int(career_stats["total_damage"])
+	# ADR：优先按回合均摊；一回合都没打过的纯净号按已完赛场次兜底
+	var adr_denom: int = rounds if rounds > 0 else matches
+	return {
+		"matches": matches,
+		"wins": wins,
+		"win_rate_pct": _career_pct(wins, matches),
+		"kills": kills,
+		"deaths": deaths,
+		"kd_ratio": _career_ratio(kills, deaths),
+		"headshots": headshots,
+		"headshot_pct": _career_pct(headshots, kills),
+		"total_damage": dmg,
+		"rounds_played": rounds,
+		"adr": _career_average(dmg, adr_denom),
+		"plants": int(career_stats["plants"]),
+		"defuses": int(career_stats["defuses"]),
+	}
+
+
+## 百分数（保留 1 位小数）：先整数四舍五入再除，保证 40.0 / 100.0 这类期望值在浮点比较下精确成立
+func _career_pct(num: int, den: int) -> float:
+	if den <= 0:
+		return 0.0
+	return float(int(round(float(num) * 1000.0 / float(den)))) / 10.0
+
+
+## 比值（保留 2 位小数，用于 K/D）
+func _career_ratio(num: int, den: int) -> float:
+	if den <= 0:
+		return 0.0
+	return float(int(round(float(num) * 100.0 / float(den)))) / 100.0
+
+
+## 均值（保留 1 位小数，用于回合均伤 ADR）
+func _career_average(num: int, den: int) -> float:
+	if den <= 0:
+		return 0.0
+	return float(int(round(float(num) * 10.0 / float(den)))) / 10.0
 

@@ -102,6 +102,9 @@ var bot_attack_site: String = "A"
 ## M2-4A：当前独占拆包的保卫者 BOT peer_id（0 = 无人拆包）。
 ## 保证同一时间只有 1 个蓝方 BOT 读秒，其余在旁架枪掩护。
 var bot_defuser_id: int = 0
+## M2-4B：本回合本地真人是否成功下包 / 拆包（回合结算时一次性写进生涯战绩）
+var _local_round_planted: bool = false
+var _local_round_defused: bool = false
 
 
 func _ready() -> void:
@@ -310,6 +313,9 @@ func _begin_round() -> void:
 	# M2-4A：每回合重掷红方 BOT 的团队主攻点，并释放上一回合的拆包独占锁
 	bot_attack_site = "A" if randf() < 0.5 else "B"
 	bot_defuser_id = 0
+	# M2-4B：本回合本地真人的下包 / 拆包贡献先清零，回合结算时再统一入账
+	_local_round_planted = false
+	_local_round_defused = false
 
 	for pid_var in NetworkManager.players.keys():
 		var pid: int = int(pid_var)
@@ -365,6 +371,8 @@ func _end_round(winner: int, reason: String) -> void:
 		"loser_reward": loser_reward,
 		"winner_reward": WIN_REWARD,
 	}
+	# M2-4B：回合结算给本地真人 +1 回合，并把本回合战斗数据与下包/拆包一次性落盘
+	_record_local_career_round()
 	_sync_scores()
 	_broadcast_phase()
 	round_ended.emit(last_result.duplicate(true))
@@ -449,6 +457,8 @@ func _enter_match_end() -> void:
 		"winner": winner,
 		"wins": round_wins.duplicate(true),
 	}
+	# M2-4B：整局终局结算——本地真人所在阵营是否获胜计入生涯场次/胜场
+	_record_local_career_match(winner)
 	_broadcast_phase()
 	match_ended.emit(info)
 
@@ -523,6 +533,9 @@ func on_bomb_planted(site: String = "B", planter_id: int = 0) -> void:
 	bomb_site = site
 	phase = Phase.BOMB_PLANTED
 	phase_time_left = BOMB_TIME
+	# M2-4B：本地真人成功下包，记进本回合贡献（回合结算时统一落盘）
+	if planter_id != 0 and planter_id == _local_human_id():
+		_local_round_planted = true
 	if planter_id != 0:
 		_add_money(planter_id, PLANT_REWARD)
 	bomb_updated.emit(true, bomb_site, phase_time_left)
@@ -534,6 +547,9 @@ func on_bomb_defused(defuser_id: int = 0) -> void:
 	if not running or match_over or not bomb_planted:
 		return
 	bomb_planted = false
+	# M2-4B：本地真人成功拆包，记进本回合贡献（紧随其后的 _end_round 会统一落盘）
+	if defuser_id != 0 and defuser_id == _local_human_id():
+		_local_round_defused = true
 	if defuser_id != 0:
 		_add_money(defuser_id, DEFUSE_REWARD)
 	bomb_updated.emit(false, bomb_site, 0.0)
@@ -886,3 +902,48 @@ func apply_remote_economy(peer_id: int, money: int) -> void:
 	var eco: Dictionary = _ensure_economy(peer_id)
 	eco["money"] = clampi(money, 0, MAX_MONEY)
 	economy_changed.emit(peer_id, int(eco["money"]))
+
+
+# ==============================================================================
+# M2-4B 本地真人生涯战绩入账（回合 / 下包 / 拆包 / 整局胜负）
+# ==============================================================================
+
+## 本机真人玩家的 peer_id（BOT、未注册或纯 BOT 服务端一律返回 0）
+func _local_human_id() -> int:
+	if NetworkManager == null:
+		return 0
+	var my_id: int = multiplayer.get_unique_id()
+	if not NetworkManager.players.has(my_id):
+		return 0
+	if NetworkManager.is_bot_id(my_id):
+		return 0
+	return my_id
+
+
+## 回合结算：本地真人 +1 回合并顺带结算本回合的下包 / 拆包贡献（战斗数据先由 GameManager 汇总落盘）
+func _record_local_career_round() -> void:
+	if SettingsManager == null or NetworkManager.is_training_range:
+		return
+	if _local_human_id() == 0:
+		_local_round_planted = false
+		_local_round_defused = false
+		return
+	GameManager.flush_career_stats()
+	SettingsManager.record_career_round(_local_round_planted, _local_round_defused)
+	_local_round_planted = false
+	_local_round_defused = false
+
+
+## 终局结算：本地真人所在阵营是否获胜，计入生涯场次与胜场
+func _record_local_career_match(winner: int) -> void:
+	if SettingsManager == null or NetworkManager.is_training_range:
+		return
+	var my_id: int = _local_human_id()
+	if my_id == 0:
+		return
+	var info: Dictionary = NetworkManager.players[my_id]
+	if not info.has("team"):
+		return
+	var my_team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+	GameManager.flush_career_stats()
+	SettingsManager.record_career_match(my_team == winner)

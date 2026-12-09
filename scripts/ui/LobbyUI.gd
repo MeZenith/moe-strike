@@ -1,4 +1,4 @@
-﻿extends Control
+extends Control
 ## 概念图大厂质感 3D 实景主界面 UI 控制器（LobbyUI）
 ##
 ## 布局结构（严格复刻非对称大厂概念图）：
@@ -121,7 +121,7 @@ func _ready() -> void:
 	_setup_mode_selector()
 	_apply_night_academy_drawer_style()
 	_connect_signals()
-	_setup_inline_rename()
+	_setup_profile_card_interaction()
 	_select_team(_selected_team)
 	_close_all_drawers()
 	_switch_armory_tab("weapons")
@@ -194,20 +194,19 @@ func _connect_signals() -> void:
 	btn_nav_play.pressed.connect(func() -> void: _toggle_drawer(drawer_host, "weapon"))
 	btn_nav_join.pressed.connect(func() -> void: _toggle_drawer(drawer_join, "weapon"))
 
-	# 左下名片一键切阵营 & 昵称联动
-	btn_profile_team.pressed.connect(func() -> void:
-		var next_t: int = NetworkManager.TEAM_RED if _selected_team == NetworkManager.TEAM_BLUE else NetworkManager.TEAM_BLUE
-		_select_team(next_t)
-	)
+	# M2-4B：左下角不再手动切阵营（开局未指定即随机分配），按钮彻底收起
+	btn_profile_team.visible = false
+	btn_profile_team.disabled = true
+	btn_profile_team.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	host_name_edit.text_changed.connect(func(t: String) -> void:
 		join_name_edit.text = t
 		profile_name_lbl.text = t if not t.strip_edges().is_empty() else "萌弹特工"
 	)
 
-	btn_host_blue.pressed.connect(func() -> void: _select_team(NetworkManager.TEAM_BLUE))
-	btn_host_red.pressed.connect(func() -> void: _select_team(NetworkManager.TEAM_RED))
-	btn_join_blue.pressed.connect(func() -> void: _select_team(NetworkManager.TEAM_BLUE))
-	btn_join_red.pressed.connect(func() -> void: _select_team(NetworkManager.TEAM_RED))
+	btn_host_blue.pressed.connect(func() -> void: _pick_team_explicitly(NetworkManager.TEAM_BLUE))
+	btn_host_red.pressed.connect(func() -> void: _pick_team_explicitly(NetworkManager.TEAM_RED))
+	btn_join_blue.pressed.connect(func() -> void: _pick_team_explicitly(NetworkManager.TEAM_BLUE))
+	btn_join_red.pressed.connect(func() -> void: _pick_team_explicitly(NetworkManager.TEAM_RED))
 
 	btn_start_host.pressed.connect(_on_start_host)
 	btn_start_dedi.pressed.connect(_on_start_dedicated)
@@ -346,38 +345,45 @@ func _select_team(team: int) -> void:
 
 
 func _refresh_profile_card() -> void:
+	# M2-4B：昵称以 SettingsManager 为准（个人档案弹窗里改名后即时生效）
 	var pname := host_name_edit.text.strip_edges()
+	if SettingsManager != null:
+		var saved: String = String(SettingsManager.player_name).strip_edges()
+		if not saved.is_empty():
+			pname = saved
 	profile_name_lbl.text = pname if not pname.is_empty() else "阿罗娜小队"
-	var is_blue := (_selected_team == NetworkManager.TEAM_BLUE)
-	btn_profile_team.text = "蔚蓝小队 ⇄" if is_blue else "樱花小队 ⇄"
-	_style_action_btn(btn_profile_team, Color(0.08, 0.56, 0.88, 0.95) if is_blue else Color(0.90, 0.30, 0.62, 0.95), SKY_CYAN if is_blue else SAKURA_PINK)
 	_update_uid_subtitle()
 
-	# 左侧名片头像框随阵营切换亮天蓝/樱粉发光描边
+	# 左侧名片头像框保持亮天蓝霓虹描边（阵营由系统随机分配，不再做蓝/粉切换）
 	var af_sb := StyleBoxFlat.new()
 	af_sb.bg_color = Color(0.14, 0.22, 0.36, 1.0)
-	af_sb.border_color = SKY_CYAN if is_blue else SAKURA_PINK
+	af_sb.border_color = SKY_CYAN
 	af_sb.set_border_width_all(2)
 	af_sb.set_corner_radius_all(6)
 	af_sb.set_content_margin_all(4)
 	avatar_frame.add_theme_stylebox_override("panel", af_sb)
 
-	# 名片头像融入角色立绘（随自选角色联动，居中裁切显示）
+	# 名片头像：优先使用个人档案里选定的三姐妹海报
 	_refresh_avatar_portrait()
 
 
-## 刷新左下名片的角色立绘：优先用角色专属立绘，缺失时降级为程序化剪影头像
+## 刷新左下名片的头像：优先读个人档案选定的三姐妹海报，缺失时降级为角色立绘/程序化剪影
 func _refresh_avatar_portrait() -> void:
 	if not is_instance_valid(avatar_icon):
 		return
-	var cid: String = "lingxue"
-	if SkinDB != null:
-		cid = SkinDB.get_equipped_character_id()
 	var tex: Texture2D = null
-	if SkinDB != null:
-		tex = SkinDB.get_character_portrait_texture(cid)
+	if SettingsManager != null:
+		var path: String = SettingsManager.get_avatar_path()
+		if ResourceLoader.exists(path):
+			tex = load(path) as Texture2D
 	if tex == null:
-		tex = _make_placeholder_portrait(cid)
+		var cid: String = "lingxue"
+		if SkinDB != null:
+			cid = SkinDB.get_equipped_character_id()
+		if SkinDB != null:
+			tex = SkinDB.get_character_portrait_texture(cid)
+		if tex == null:
+			tex = _make_placeholder_portrait(cid)
 	avatar_icon.texture = tex
 
 
@@ -431,128 +437,97 @@ func _make_placeholder_portrait(char_id: String) -> Texture2D:
 	return tex
 
 
-# ==================== 左下角名片：内联改名 + 持久化 UID 副标题 ====================
+# ==================== 左下角名片：点击开个人档案 + 阵营随机分配 ====================
 
-## 把「角色名 + 改名按钮」包进一行 HBox，保持原纵排顺序不变（纯代码补装，不动 .tscn）
-func _setup_inline_rename() -> void:
-	if not is_instance_valid(profile_name_lbl):
-		return
-	var info_col: Node = profile_name_lbl.get_parent()
-	if info_col == null or info_col.has_node("NameRow"):
-		return
-	var row := HBoxContainer.new()
-	row.name = "NameRow"
-	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 6)
-	info_col.add_child(row)
-	info_col.move_child(row, profile_name_lbl.get_index())
-	info_col.remove_child(profile_name_lbl)
-	profile_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	profile_name_lbl.clip_text = true
-	row.add_child(profile_name_lbl)
+const PROFILE_MODAL_SCRIPT_PATH := "res://scripts/ui/ProfileModal.gd"
 
-	var edit_btn := Button.new()
-	edit_btn.name = "InlineRenameBtn"
-	edit_btn.text = "改名"
-	edit_btn.tooltip_text = "修改昵称（最多 16 字）"
-	edit_btn.custom_minimum_size = Vector2(44, 20)
-	edit_btn.focus_mode = Control.FOCUS_NONE
-	edit_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	edit_btn.add_theme_font_size_override("font_size", 11)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.10, 0.18, 0.30, 0.55)
-	sb.border_color = Color(0.30, 0.62, 0.88, 0.45)
-	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(5)
-	sb.content_margin_left = 6
-	sb.content_margin_right = 6
-	sb.content_margin_top = 1
-	sb.content_margin_bottom = 1
-	var sbh: StyleBoxFlat = sb.duplicate() as StyleBoxFlat
-	sbh.bg_color = Color(0.12, 0.34, 0.52, 0.75)
-	sbh.border_color = SKY_CYAN
-	edit_btn.add_theme_stylebox_override("normal", sb)
-	edit_btn.add_theme_stylebox_override("hover", sbh)
-	edit_btn.add_theme_stylebox_override("pressed", sbh)
-	edit_btn.add_theme_stylebox_override("focus", sbh)
-	edit_btn.add_theme_color_override("font_color", Color(0.70, 0.82, 0.94, 0.90))
-	edit_btn.add_theme_color_override("font_hover_color", SKY_CYAN)
-	edit_btn.add_theme_color_override("font_pressed_color", SKY_CYAN)
-	edit_btn.pressed.connect(_begin_inline_rename)
-	row.add_child(edit_btn)
-	_attach_hover_lift(edit_btn, -1.0)
+var _profile_modal: Control = null
+## 只有在开房/加入抽屉里手动点过蓝红按钮才算「手动指定阵营」，否则开局随机
+var _team_picked_explicitly: bool = false
 
 
-## 点击「改名」：就地切换成紧凑深色 LineEdit（复用同一实例，不反复建节点）
-func _begin_inline_rename() -> void:
-	if not is_instance_valid(profile_name_lbl):
+## 给左下角 ProfileCard 整张卡片挂点击与悬停反馈：它就是「个人档案」入口（行内改名已下线）
+func _setup_profile_card_interaction() -> void:
+	if not is_instance_valid(profile_card):
 		return
-	var row: Node = profile_name_lbl.get_parent()
-	if row == null:
-		return
-	var le: LineEdit = row.get_node_or_null("InlineRenameEdit") as LineEdit
-	if le == null:
-		le = LineEdit.new()
-		le.name = "InlineRenameEdit"
-		le.max_length = 16
-		le.custom_minimum_size = Vector2(108, 22)
-		le.add_theme_font_size_override("font_size", 14)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.06, 0.11, 0.19, 0.96)
-		sb.border_color = Color(0.22, 0.74, 0.97, 0.85)
-		sb.set_border_width_all(1)
-		sb.set_corner_radius_all(5)
-		sb.content_margin_left = 5
-		sb.content_margin_right = 5
-		sb.content_margin_top = 2
-		sb.content_margin_bottom = 2
-		le.add_theme_stylebox_override("normal", sb)
-		le.add_theme_stylebox_override("focus", sb)
-		le.add_theme_color_override("font_color", Color(0.94, 0.97, 1.0, 1.0))
-		le.add_theme_color_override("caret_color", SKY_CYAN)
-		le.text_submitted.connect(func(_t: String) -> void: _commit_inline_rename())
-		le.focus_exited.connect(func() -> void: _commit_inline_rename())
-		row.add_child(le)
-	le.text = String(profile_name_lbl.text).strip_edges()
-	le.visible = true
-	profile_name_lbl.visible = false
-	var btn := row.get_node_or_null("InlineRenameBtn") as Button
-	if btn != null:
-		btn.visible = false
-	le.grab_focus()
-	le.select_all()
+	profile_card.mouse_filter = Control.MOUSE_FILTER_STOP
+	profile_card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	profile_card.tooltip_text = "点击查看个人档案与生涯战绩"
+	if not profile_card.gui_input.is_connected(_on_profile_card_input):
+		profile_card.gui_input.connect(_on_profile_card_input)
+	if not profile_card.mouse_entered.is_connected(_on_profile_card_mouse_entered):
+		profile_card.mouse_entered.connect(_on_profile_card_mouse_entered)
+	if not profile_card.mouse_exited.is_connected(_on_profile_card_mouse_exited):
+		profile_card.mouse_exited.connect(_on_profile_card_mouse_exited)
+	_refresh_profile_card()
 
 
-## 回车或失焦落库：写回 SettingsManager.player_name + 存盘，并同步名牌与两张输入框
-func _commit_inline_rename() -> void:
-	if not is_instance_valid(profile_name_lbl):
+func _on_profile_card_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			_open_profile_modal()
+
+
+func _on_profile_card_mouse_entered() -> void:
+	if not is_instance_valid(profile_card):
 		return
-	var row: Node = profile_name_lbl.get_parent()
-	if row == null:
+	var tw := profile_card.create_tween()
+	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(profile_card, "modulate", Color(1.10, 1.13, 1.20, 1.0), 0.14)
+
+
+func _on_profile_card_mouse_exited() -> void:
+	if not is_instance_valid(profile_card):
 		return
-	var le: LineEdit = row.get_node_or_null("InlineRenameEdit") as LineEdit
-	if le == null or not le.visible:
-		return
-	var new_name: String = le.text.strip_edges()
-	if new_name.length() > 16:
-		new_name = new_name.substr(0, 16)
-	le.visible = false
-	profile_name_lbl.visible = true
-	var btn := row.get_node_or_null("InlineRenameBtn") as Button
-	if btn != null:
-		btn.visible = true
-	if new_name.is_empty():
-		return
-	profile_name_lbl.text = new_name
+	var tw := profile_card.create_tween()
+	tw.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(profile_card, "modulate", Color(1, 1, 1, 1), 0.14)
+
+
+## 打开个人档案弹窗（首次点击才实例化，之后复用同一份）
+func _open_profile_modal() -> void:
+	if not is_instance_valid(_profile_modal):
+		var script_res: Script = load(PROFILE_MODAL_SCRIPT_PATH) as Script
+		if script_res == null:
+			return
+		_profile_modal = script_res.new() as Control
+		if _profile_modal == null:
+			return
+		_profile_modal.name = "ProfileModal"
+		add_child(_profile_modal)
+		if _profile_modal.has_signal("profile_updated"):
+			_profile_modal.connect("profile_updated", _on_profile_updated)
+	if _profile_modal.has_method("open"):
+		_profile_modal.call("open")
+
+
+## 档案弹窗里改了头像/昵称：名片立刻跟着换，并同步两张昵称输入框
+func _on_profile_updated() -> void:
 	if SettingsManager != null:
-		SettingsManager.player_name = new_name
-		SettingsManager.save_settings()
-	# 同步「创建房间 / 加入房间」抽屉里的昵称框，三处永不打架
-	if is_instance_valid(host_name_edit) and host_name_edit.text != new_name:
-		host_name_edit.text = new_name
-	if is_instance_valid(join_name_edit) and join_name_edit.text != new_name:
-		join_name_edit.text = new_name
-	_update_uid_subtitle()
+		var saved: String = String(SettingsManager.player_name).strip_edges()
+		if not saved.is_empty():
+			if is_instance_valid(host_name_edit) and host_name_edit.text != saved:
+				host_name_edit.text = saved
+			if is_instance_valid(join_name_edit) and join_name_edit.text != saved:
+				join_name_edit.text = saved
+	_refresh_profile_card()
+
+
+## 抽屉里的蓝/红按钮：算用户手动指定，本次开局不再随机
+func _pick_team_explicitly(team: int) -> void:
+	_team_picked_explicitly = true
+	_select_team(team)
+
+
+## 开局阵营：手动点过就尊重选择，否则随机分（randi() % 2）
+func _resolve_match_team() -> int:
+	if _team_picked_explicitly:
+		return _selected_team
+	_selected_team = randi() % 2
+	if _menu_stage != null and _menu_stage.has_method("set_preview_team"):
+		_menu_stage.set_preview_team(_selected_team)
+	return _selected_team
 
 
 ## 把名片里写死的「LV.45 · 战术特工」改读持久化学园编号
@@ -597,13 +572,15 @@ func _on_start_host() -> void:
 		"enable_bots": host_bot_chk.button_pressed,
 		"bot_difficulty": host_bot_diff_opt.selected,
 	}
+	# M2-4B：未在抽屉里手动选边时，创建战局阵营由系统随机分配
+	var team: int = _resolve_match_team()
 	if SettingsManager != null:
 		SettingsManager.player_name = pname
 		SettingsManager.last_port = port
-		SettingsManager.preferred_team = _selected_team
+		SettingsManager.preferred_team = team
 		SettingsManager.save_settings()
 	_show_toast("正在创建权威房主战局...")
-	NetworkManager.start_host_and_play(port, pname, _selected_team)
+	NetworkManager.start_host_and_play(port, pname, team)
 
 
 func _on_start_dedicated() -> void:
@@ -628,14 +605,16 @@ func _on_do_join() -> void:
 	var ip: String = join_ip_edit.text.strip_edges()
 	var port: int = _parse_port(join_port_edit)
 	var pname: String = join_name_edit.text.strip_edges()
+	# M2-4B：加入战局同样默认随机阵营（手动点过蓝/红则尊重选择）
+	var team: int = _resolve_match_team()
 	if SettingsManager != null:
 		SettingsManager.player_name = pname
 		SettingsManager.last_ip = ip if not ip.is_empty() else "127.0.0.1"
 		SettingsManager.last_port = port
-		SettingsManager.preferred_team = _selected_team
+		SettingsManager.preferred_team = team
 		SettingsManager.save_settings()
 	_show_toast("正在连接 %s:%d ..." % [ip, port])
-	NetworkManager.join_server(ip, port, pname, _selected_team)
+	NetworkManager.join_server(ip, port, pname, team)
 
 
 func _open_settings() -> void:

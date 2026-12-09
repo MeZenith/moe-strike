@@ -143,6 +143,8 @@ func unregister_world() -> void:
 
 
 func _on_returned_to_lobby() -> void:
+	# M2-4B：退回大厅时把当局剩余战斗数据补账落盘，绝不把还没结算的击杀带进下一局
+	flush_career_stats()
 	unregister_world()
 
 
@@ -527,8 +529,13 @@ func _apply_authoritative_damage(
 	if not bool(victim.get("alive", false)):
 		return
 
-	victim["hp"] = maxi(0, int(victim.get("hp", 100)) - hp_dmg)
+	var hp_before: int = int(victim.get("hp", 100))
+	victim["hp"] = maxi(0, hp_before - hp_dmg)
 	victim["armor"] = maxi(0, int(victim.get("armor", 0)) - armor_dmg)
+
+	# M2-4B：本地真人的生涯伤害按真实扣血量累计（溢出伤害不计入，只入缓冲区不落盘）
+	if hp_before > 0:
+		_record_local_career_damage(attacker_id, mini(hp_dmg, hp_before))
 
 	var zone_tag: String = "head" if is_headshot else hit_zone
 	client_on_damage_feedback.rpc(attacker_id, victim_id, hp_dmg, is_headshot, from_pos, hit_pos, zone_tag, weapon_id)
@@ -547,6 +554,9 @@ func _apply_authoritative_damage(
 		victim["alive"] = false
 		victim["deaths"] = int(victim.get("deaths", 0)) + 1
 		attacker["kills"] = int(attacker.get("kills", 0)) + 1
+		# M2-4B：本地真人的击杀 / 爆头 / 阵亡入缓冲，回合结束统一落盘
+		_record_local_career_kill(attacker_id, is_headshot)
+		_record_local_career_death(victim_id)
 
 		var atk_team: int = int(attacker.get("team", NetworkManager.TEAM_BLUE))
 		var defuse_live: bool = defuse != null
@@ -583,6 +593,60 @@ func _apply_authoritative_damage(
 			_schedule_respawn(victim_id)
 	else:
 		NetworkManager.broadcast_player_list()
+
+
+# ==============================================================================
+# M2-4B 本地真人生涯战绩（当局缓冲，回合结束 / 退回大厅时批量落盘）
+# ==============================================================================
+
+## 当局累计缓冲区：命中只进内存，绝不每次扣血都写磁盘，回合结算或退回大厅时一次性入账
+var _career_pending: Dictionary = {"kills": 0, "deaths": 0, "headshots": 0, "damage": 0}
+
+
+## 该 peer 是否就是「本机真人玩家」（BOT 与远端真人都不算，生涯数据只记自己）
+func _career_is_local_human(peer_id: int) -> bool:
+	if peer_id == 0 or NetworkManager == null:
+		return false
+	if NetworkManager.is_bot_id(peer_id):
+		return false
+	return peer_id == multiplayer.get_unique_id()
+
+
+## 命中即累计伤害（仅入缓冲）
+func _record_local_career_damage(attacker_id: int, dmg: int) -> void:
+	if dmg <= 0 or not _career_is_local_human(attacker_id):
+		return
+	_career_pending["damage"] = int(_career_pending.get("damage", 0)) + dmg
+
+
+## 击杀 / 爆头累计（仅入缓冲）
+func _record_local_career_kill(attacker_id: int, is_headshot: bool) -> void:
+	if not _career_is_local_human(attacker_id):
+		return
+	_career_pending["kills"] = int(_career_pending.get("kills", 0)) + 1
+	if is_headshot:
+		_career_pending["headshots"] = int(_career_pending.get("headshots", 0)) + 1
+
+
+## 阵亡累计（仅入缓冲）
+func _record_local_career_death(victim_id: int) -> void:
+	if not _career_is_local_human(victim_id):
+		return
+	_career_pending["deaths"] = int(_career_pending.get("deaths", 0)) + 1
+
+
+## 把当局缓冲一次性写进 SettingsManager 并落盘；返回本次入账的数值合计（0 表示无新增，直接跳过写盘）
+func flush_career_stats() -> int:
+	var k: int = int(_career_pending.get("kills", 0))
+	var d: int = int(_career_pending.get("deaths", 0))
+	var hs: int = int(_career_pending.get("headshots", 0))
+	var dmg: int = int(_career_pending.get("damage", 0))
+	_career_pending = {"kills": 0, "deaths": 0, "headshots": 0, "damage": 0}
+	if k == 0 and d == 0 and hs == 0 and dmg == 0:
+		return 0
+	if SettingsManager != null:
+		SettingsManager.record_career_combat(k, d, hs, dmg)
+	return k + d + hs + dmg
 
 
 # ==============================================================================
