@@ -54,8 +54,19 @@ if command -v ufw >/dev/null 2>&1; then
 	# 首次启用 ufw 前先保住 SSH，避免把自己关在门外
 	if ! ufw status 2>/dev/null | grep -q "Status: active"; then
 		ufw allow OpenSSH 2>/dev/null || ufw allow 22/tcp
+		# 这台机器上可能已经跑着别的东西（x-ui / xray / nginx / 面板）。
+		# ufw 一开就是"默认拒绝入站"，不先放行就会把它们全部掐死。
+		# 采集启用前已经在监听公网地址的 TCP 端口，逐个放行。
+		PRE_PORTS="$(ss -lntH 2>/dev/null | awk '$4 ~ /^(0\.0\.0\.0|\*|\[::\]):/ {n=split($4,a,":"); print a[n]}' | sort -un)"
+		for p in $PRE_PORTS; do
+			case "$p" in
+				''|*[!0-9]*) continue ;;
+				22) continue ;;
+			esac
+			ufw allow "$p/tcp" >/dev/null
+		done
 		ufw --force enable
-		info "ufw 已启用（SSH + UDP 27015/27016 已放行）"
+		info "ufw 已启用（SSH + UDP 27015/27016 + 原有服务端口 $PRE_PORTS 已放行）"
 	else
 		info "ufw 原本已启用，仅追加两条 UDP 规则"
 	fi
