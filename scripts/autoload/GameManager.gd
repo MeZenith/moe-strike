@@ -1,4 +1,4 @@
-﻿extends Node
+extends Node
 ## 权威对局管理器（Autoload 单例）
 ##
 ## 职责：
@@ -19,6 +19,7 @@ signal damage_feedback_received(data: Dictionary)
 signal shot_fx_received(data: Dictionary)
 signal match_state_updated
 signal local_player_spawned(player: Node)
+signal combat_summary_received(summary: Dictionary)
 
 ## 团队总击杀比分：{0: 蓝方分, 1: 红方分}
 var team_scores: Dictionary = {0: 0, 1: 0}
@@ -499,6 +500,10 @@ func _apply_authoritative_damage(
 	var zone_tag: String = "head" if is_headshot else hit_zone
 	client_on_damage_feedback.rpc(attacker_id, victim_id, hp_dmg, is_headshot, from_pos, hit_pos, zone_tag, weapon_id)
 
+	# M2-2A 返工：爆破模式记录本回合战损明细（命中发数 / 部位 / 伤害 / 是否致命）
+	if defuse != null:
+		_record_damage(attacker_id, victim_id, weapon_id, hp_dmg, zone_tag, int(victim["hp"]) <= 0)
+
 	# 若受击方是 BOT 且尚未倒下，立刻通知其 BotAI 警觉并回头反击
 	if NetworkManager.is_bot_id(victim_id) and int(victim["hp"]) > 0 and player_nodes.has(victim_id):
 		var vnode: Node = player_nodes[victim_id]
@@ -538,6 +543,7 @@ func _apply_authoritative_damage(
 		if defuse_live:
 			# M2-2A：爆破模式阵亡不自动复活，胜负与赏金交给 DefuseManager 判定
 			defuse.on_player_killed(victim_id, attacker_id, weapon_id)
+			push_combat_summary(victim_id)
 		else:
 			# 启动 3 秒后权威重生计时器
 			_schedule_respawn(victim_id)
@@ -754,6 +760,112 @@ func is_defuse_mode() -> bool:
 	if NetworkManager.is_training_range:
 		return false
 	return String(NetworkManager.match_config.get("mode", "tdm")) == "defuse"
+
+
+# ==============================================================================
+# M2-2A 返工：本回合战损明细（CF 级阵亡回执面板）
+# ==============================================================================
+
+## 本回合伤害账本：victim_id -> { attacker_id -> {damage,hits,head,chest,limb,killed,weapon} }
+var _round_damage_log: Dictionary = {}
+## 已下发的战损回执：peer_id -> summary（HUD 直接读本地镜像）
+var combat_summaries: Dictionary = {}
+
+## 每回合开始清空战损账本
+func reset_round_damage_log() -> void:
+	_round_damage_log.clear()
+	combat_summaries.clear()
+
+
+func _record_damage(attacker_id: int, victim_id: int, weapon_id: String, hp_dmg: int, zone: String, killed: bool) -> void:
+	if hp_dmg <= 0:
+		return
+	if not _round_damage_log.has(victim_id):
+		_round_damage_log[victim_id] = {}
+	var by_attacker: Dictionary = _round_damage_log[victim_id]
+	if not by_attacker.has(attacker_id):
+		by_attacker[attacker_id] = {
+			"damage": 0, "hits": 0, "head": 0, "chest": 0, "limb": 0, "killed": false, "weapon": weapon_id,
+		}
+	var rec: Dictionary = by_attacker[attacker_id]
+	rec["damage"] = int(rec.get("damage", 0)) + hp_dmg
+	rec["hits"] = int(rec.get("hits", 0)) + 1
+	var key: String = "head" if zone == "head" else ("limb" if zone == "limb" else "chest")
+	rec[key] = int(rec.get(key, 0)) + 1
+	rec["weapon"] = weapon_id
+	if killed:
+		rec["killed"] = true
+
+
+func _peer_display_name(peer_id: int) -> String:
+	var info: Dictionary = NetworkManager.players.get(peer_id, {})
+	var nm: String = String(info.get("name", "特工"))
+	if NetworkManager.is_bot_id(peer_id):
+		return "[BOT] %s" % nm
+	return nm
+
+
+## 读取某玩家的本回合战损摘要（受到伤害 / 造成伤害）
+func get_round_combat_summary(peer_id: int) -> Dictionary:
+	var received: Array = []
+	var by_attacker: Dictionary = _round_damage_log.get(peer_id, {})
+	for aid_var in by_attacker.keys():
+		var aid: int = int(aid_var)
+		var rec: Dictionary = by_attacker[aid_var]
+		received.append({
+			"attacker_id": aid,
+			"name": _peer_display_name(aid),
+			"weapon": WeaponDB.get_weapon_label(String(rec.get("weapon", ""))),
+			"damage": int(rec.get("damage", 0)),
+			"hits": int(rec.get("hits", 0)),
+			"head_hits": int(rec.get("head", 0)),
+			"chest_hits": int(rec.get("chest", 0)),
+			"limb_hits": int(rec.get("limb", 0)),
+			"killed_me": bool(rec.get("killed", false)),
+		})
+
+	var dealt: Array = []
+	for vid_var in _round_damage_log.keys():
+		var vid: int = int(vid_var)
+		var victim_map: Dictionary = _round_damage_log[vid_var]
+		if not victim_map.has(peer_id):
+			continue
+		var rec2: Dictionary = victim_map[peer_id]
+		dealt.append({
+			"victim_id": vid,
+			"name": _peer_display_name(vid),
+			"weapon": WeaponDB.get_weapon_label(String(rec2.get("weapon", ""))),
+			"damage": int(rec2.get("damage", 0)),
+			"hits": int(rec2.get("hits", 0)),
+			"head_hits": int(rec2.get("head", 0)),
+			"chest_hits": int(rec2.get("chest", 0)),
+			"limb_hits": int(rec2.get("limb", 0)),
+			"killed": bool(rec2.get("killed", false)),
+		})
+
+	received.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["damage"]) > int(b["damage"]))
+	dealt.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a["damage"]) > int(b["damage"]))
+	return {"received": received, "dealt": dealt}
+
+
+## 阵亡时把战损回执推给客户端（联机走 RPC，单机直接落地）
+func push_combat_summary(victim_id: int) -> void:
+	var summary: Dictionary = get_round_combat_summary(victim_id)
+	summary["peer_id"] = victim_id
+	if _can_rpc():
+		client_combat_summary.rpc(victim_id, summary)
+	else:
+		_apply_combat_summary(victim_id, summary)
+
+
+@rpc("authority", "call_local", "reliable")
+func client_combat_summary(peer_id: int, summary: Dictionary) -> void:
+	_apply_combat_summary(peer_id, summary)
+
+
+func _apply_combat_summary(peer_id: int, summary: Dictionary) -> void:
+	combat_summaries[peer_id] = summary
+	combat_summary_received.emit(summary)
 
 
 func get_defuse_manager() -> Node:

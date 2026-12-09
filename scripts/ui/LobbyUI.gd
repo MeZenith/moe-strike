@@ -1311,11 +1311,11 @@ func _setup_mode_selector() -> void:
 
 	host_mode_opt = OptionButton.new()
 	host_mode_opt.name = "HostModeOpt"
-	host_mode_opt.add_item("经典爆破 (5v5 抢7)", 0)
-	host_mode_opt.add_item("团队竞技 (TDM)", 1)
+	host_mode_opt.add_item("爆破模式", 0)
+	host_mode_opt.add_item("团队竞技", 1)
 	host_mode_opt.selected = 0
 	host_mode_opt.custom_minimum_size = Vector2(0, 26)
-	host_mode_opt.tooltip_text = "经典爆破：先赢 7 回合获胜，第 6 回合攻守互换；团队竞技：传统团队死斗"
+	host_mode_opt.tooltip_text = "爆破模式：先赢 7 回合获胜，第 6 回合攻守互换；团队竞技：传统团队死斗"
 	grid.add_child(host_mode_opt)
 	grid.move_child(host_mode_opt, 1)
 
@@ -1340,14 +1340,14 @@ func _apply_night_academy_drawer_style() -> void:
 			if lbl == null:
 				continue
 			if lbl.text.contains("de_dust2") or lbl.text.contains("粉红沙漠灰"):
-				lbl.text = "模式：由下方下拉框选择   ·   地图：星见学园 (Starview Academy)"
+				lbl.text = "地图：星见学园 (Starview Academy)"
 			if lbl.name == "Header":
 				lbl.add_theme_font_size_override("font_size", 20)
 				lbl.add_theme_color_override("font_color", NIGHT_TEXT)
 				lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.45))
 				lbl.add_theme_constant_override("shadow_offset_x", 0)
 				lbl.add_theme_constant_override("shadow_offset_y", 1)
-			elif lbl.text.begins_with("模式："):
+			elif lbl.text.begins_with("地图："):
 				lbl.add_theme_color_override("font_color", NIGHT_TEXT_MUTED)
 			else:
 				lbl.add_theme_color_override("font_color", NIGHT_TEXT_COOL)

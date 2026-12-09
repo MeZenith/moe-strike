@@ -1,4 +1,4 @@
-﻿extends CharacterBody3D
+extends CharacterBody3D
 ## 玩家主控制器（PlayerController）
 ##
 ## 串联：
@@ -249,7 +249,21 @@ func is_local_player() -> bool:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not is_local_player() or not is_alive:
+	if not is_local_player():
+		return
+
+	# M2-2A：爆破模式死亡观战——左键 / 右键循环切换存活队友
+	if not is_alive and GameManager.is_defuse_mode():
+		if event.is_action_pressed("fire"):
+			_cycle_spectate_target(1)
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("alt_fire"):
+			_cycle_spectate_target(-1)
+			get_viewport().set_input_as_handled()
+			return
+
+	if not is_alive:
 		return
 
 	# F3 开发者热键：一键切换「第一人称 / 第三人称自由绕身观察」
@@ -467,6 +481,9 @@ func notify_bot_damaged(attacker_id: int) -> void:
 
 func _process_local_player(delta: float) -> void:
 	if not is_alive:
+		# 死亡状态：爆破模式自动接管观战镜头，其余模式保持原样（TDM 照常倒计时复活）
+		if GameManager.is_defuse_mode():
+			_update_spectate(delta)
 		_hud_accum += delta
 		if _hud_accum >= 0.08:
 			_hud_accum = 0.0
@@ -1602,6 +1619,8 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 	if is_local_player():
 		view_model.visible = false
 		_play_player_sound("death")
+		if GameManager.is_defuse_mode():
+			_reset_spectate_state()
 		_emit_hud_state()
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("death")
@@ -1731,7 +1750,172 @@ func _on_buy_menu_closed() -> void:
 	if not _is_third_person:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+
+# ==============================================================================
+# M2-2A 返工：爆破模式死亡观战（队友肩后第三人称战术视角）
+# 仅 defuse 模式生效；TDM 与靶场完全不走这条路
+# ==============================================================================
+
+const SPECTATE_DELAY: float = 0.8
+const SPECTATE_DISTANCE: float = 2.4
+const SPECTATE_HEIGHT: float = 0.42
+const SPECTATE_SIDE: float = 0.55
+
+var _spectate_target_id: int = 0
+var _spectate_timer: float = SPECTATE_DELAY
+var _spectate_active: bool = false
+var _camera_rest_transform: Transform3D = Transform3D.IDENTITY
+
+
+## 死亡时重置观战计时：0.8 秒后自动接管镜头
+func _reset_spectate_state() -> void:
+	_spectate_target_id = 0
+	_spectate_timer = SPECTATE_DELAY
+	_spectate_active = false
+
+
+## 当前观战信息（供 HUD 底部状态条渲染）
+func get_spectate_info() -> Dictionary:
+	if not _spectate_active or _spectate_target_id == 0:
+		return {}
+	var info: Dictionary = NetworkManager.players.get(_spectate_target_id, {})
+	if info.is_empty():
+		return {}
+	return {
+		"target_id": _spectate_target_id,
+		"name": String(info.get("name", "特工")),
+		"hp": int(info.get("hp", 0)),
+		"armor": int(info.get("armor", 0)),
+		"weapon": WeaponDB.get_weapon_label(String(info.get("weapon_id", ""))),
+	}
+
+
+## 同队且存活的队友 peer_id 列表（升序，含 BOT）
+func _alive_teammates() -> Array:
+	var out: Array = []
+	var my_team: int = _resolve_local_viewer_team()
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		if pid == _local_peer_id():
+			continue
+		var info: Dictionary = NetworkManager.players[pid_var]
+		if int(info.get("team", -1)) != my_team:
+			continue
+		if not bool(info.get("alive", false)):
+			continue
+		if not GameManager.player_nodes.has(pid):
+			continue
+		var node: Node = GameManager.player_nodes[pid]
+		if node == null or not is_instance_valid(node):
+			continue
+		out.append(pid)
+	out.sort()
+	return out
+
+
+func _is_spectate_target_alive(pid: int) -> bool:
+	if pid == 0 or not NetworkManager.players.has(pid):
+		return false
+	if not bool((NetworkManager.players[pid] as Dictionary).get("alive", false)):
+		return false
+	if not GameManager.player_nodes.has(pid):
+		return false
+	var node: Node = GameManager.player_nodes[pid]
+	return node != null and is_instance_valid(node)
+
+
+## step=0 取第一位存活队友；step=±1 在当前基础上前后轮换
+func _pick_spectate_target(step: int) -> void:
+	var mates: Array = _alive_teammates()
+	if mates.is_empty():
+		_spectate_target_id = 0
+		return
+	if _spectate_target_id == 0 or not mates.has(_spectate_target_id):
+		_spectate_target_id = int(mates[0])
+		return
+	var idx: int = mates.find(_spectate_target_id)
+	idx = int(fposmod(float(idx + step), float(mates.size())))
+	_spectate_target_id = int(mates[idx])
+
+
+## 左/右键循环切换观战目标
+func _cycle_spectate_target(step: int) -> void:
+	_spectate_timer = 0.0
+	_pick_spectate_target(step)
+
+
+## 每物理帧：延迟接管 / 目标阵亡自动跳人 / 平滑跟随
+func _update_spectate(delta: float) -> void:
+	if not GameManager.is_defuse_mode():
+		if _spectate_active:
+			_exit_spectate()
+		return
+	if _spectate_timer > 0.0:
+		_spectate_timer = maxf(0.0, _spectate_timer - delta)
+		if _spectate_timer > 0.0:
+			return
+		_pick_spectate_target(0)
+	if _spectate_target_id == 0:
+		_pick_spectate_target(0)
+		if _spectate_target_id == 0:
+			return
+	if not _is_spectate_target_alive(_spectate_target_id):
+		_pick_spectate_target(1)
+		if _spectate_target_id == 0:
+			_exit_spectate()
+			return
+	_follow_spectate_target(delta)
+
+
+func _follow_spectate_target(delta: float) -> void:
+	var node: Node3D = GameManager.player_nodes.get(_spectate_target_id) as Node3D
+	if node == null or not is_instance_valid(node):
+		return
+	if not _spectate_active:
+		_spectate_active = true
+		_camera_rest_transform = camera.transform
+		if is_instance_valid(view_model):
+			view_model.visible = false
+
+	var eye: Vector3 = node.global_position + Vector3.UP * 1.52
+	var fwd: Vector3 = -node.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() < 0.0001:
+		fwd = Vector3.FORWARD
+	fwd = fwd.normalized()
+	var right: Vector3 = fwd.cross(Vector3.UP).normalized()
+	var desired: Vector3 = eye - fwd * SPECTATE_DISTANCE + right * SPECTATE_SIDE + Vector3.UP * SPECTATE_HEIGHT
+
+	# 防穿墙：眼位到相机之间若撞墙，把相机拉到墙面之前
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if space != null:
+		var q := PhysicsRayQueryParameters3D.create(eye, desired)
+		q.collision_mask = 1
+		q.exclude = [get_rid()]
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty():
+			var wall: Vector3 = hit.get("position", desired)
+			desired = wall + (eye - desired).normalized() * 0.28
+
+	var next_pos: Vector3 = camera.global_position.lerp(desired, clampf(delta * 10.0, 0.0, 1.0))
+	camera.global_position = next_pos
+	var look_at_pos: Vector3 = eye + fwd * 1.2
+	if next_pos.distance_squared_to(look_at_pos) > 0.01:
+		camera.look_at(look_at_pos, Vector3.UP)
+
+
+## 退出观战：相机回到第一人称原位（复活时调用）
+func _exit_spectate() -> void:
+	_spectate_target_id = 0
+	_spectate_timer = SPECTATE_DELAY
+	if not _spectate_active:
+		return
+	_spectate_active = false
+	if is_instance_valid(camera):
+		camera.transform = _camera_rest_transform
+
 func on_authoritative_respawn(spawn_xform: Transform3D) -> void:
+	_exit_spectate()
 	global_transform = spawn_xform
 	_net_target_pos = spawn_xform.origin
 	yaw = rotation.y

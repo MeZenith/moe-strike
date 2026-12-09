@@ -1,4 +1,4 @@
-﻿extends Control
+extends Control
 ## CF（穿越火线）经典布局 × 蔚蓝档案全透明无黑框极简 HUD
 ##
 ## 视觉原则：
@@ -114,6 +114,13 @@ var _defuse_round_lbl: Label = null
 var _defuse_banner: PanelContainer = null
 var _defuse_banner_lbl: Label = null
 var _defuse_hud_timer: float = 0.0
+# M2-2A 返工：死亡观战状态条 / 阵亡战损回执
+var _spectate_panel: PanelContainer = null
+var _spectate_lbl: Label = null
+var _combat_in_title: Label = null
+var _combat_in_lbl: Label = null
+var _combat_out_title: Label = null
+var _combat_out_lbl: Label = null
 var _enemy_fire_reveal: Dictionary = {}   # peer_id -> { "until": float, "pos": Vector3, "start": float }
 var _enemy_spotted_until: Dictionary = {} # peer_id -> float
 var _radar_los_timer: float = 0.0
@@ -435,8 +442,10 @@ func _on_player_hud_state(state: Dictionary) -> void:
 	crosshair_root.visible = alive and (scope_lv == 0) and not is_tp and not is_sniper_no_hip_crosshair
 	_update_crosshair_gap(spread)
 
-	death_banner.visible = not alive
-	if not alive:
+	# 爆破模式永远不显示「已被击败 · X 秒后重返战场」横幅（阵亡改为观战视角）
+	var show_death_banner: bool = not alive and not GameManager.is_defuse_mode()
+	death_banner.visible = show_death_banner
+	if show_death_banner:
 		_kill_streak = 0   # 阵亡清零本命连杀计数
 		death_lbl.text = "已被击败 · %.1f 秒后重返战场" % respawn_left
 	# 阵亡时收起命中标记，避免死亡画面上残留跳动标记
@@ -545,20 +554,25 @@ func _setup_defuse_hud() -> void:
 		vital_box.add_child(_defuse_money_lbl)
 		vital_box.move_child(_defuse_money_lbl, 0)
 
-	# 回合小字：顶部比分栏正下方
-	if top_center != null and _defuse_money_lbl != null:
+	# 回合小字：直接挂在 HUD 根节点，锚定顶部正中并压在比分栏下方（绝不与比分条重叠）
+	if _defuse_money_lbl != null:
 		_defuse_round_lbl = Label.new()
 		_defuse_round_lbl.name = "DefuseRound"
 		_defuse_round_lbl.text = ""
 		_defuse_round_lbl.anchor_left = 0.0
 		_defuse_round_lbl.anchor_right = 1.0
-		_defuse_round_lbl.offset_top = 54.0
-		_defuse_round_lbl.offset_bottom = 76.0
+		_defuse_round_lbl.anchor_top = 0.0
+		_defuse_round_lbl.anchor_bottom = 0.0
+		_defuse_round_lbl.offset_top = 66.0
+		_defuse_round_lbl.offset_bottom = 90.0
 		_defuse_round_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_defuse_round_lbl.add_theme_font_size_override("font_size", 14)
 		_defuse_round_lbl.add_theme_color_override("font_color", HUD_MUTED)
+		_defuse_round_lbl.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.72))
+		_defuse_round_lbl.add_theme_constant_override("shadow_offset_x", 0)
+		_defuse_round_lbl.add_theme_constant_override("shadow_offset_y", 1)
 		_defuse_round_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		top_center.add_child(_defuse_round_lbl)
+		add_child(_defuse_round_lbl)
 
 	# 回合结算 / 终局横幅（居中中上部）
 	var holder := CenterContainer.new()
@@ -591,6 +605,183 @@ func _setup_defuse_hud() -> void:
 	_defuse_banner.add_child(_defuse_banner_lbl)
 	_defuse_banner.visible = false
 
+	_build_spectate_bar()
+	_build_combat_card()
+
+
+## 观战状态条：屏幕底部正中（仅观战时显示）
+func _build_spectate_bar() -> void:
+	var holder := CenterContainer.new()
+	holder.name = "SpectateRoot"
+	holder.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	holder.offset_top = -104.0
+	holder.offset_bottom = -56.0
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(holder)
+
+	_spectate_panel = PanelContainer.new()
+	_spectate_panel.name = "SpectateBar"
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.094, 0.169, 0.88)
+	sb.border_color = HUD_SKY_SOFT
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(8)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.4)
+	sb.shadow_size = 12
+	sb.set_content_margin_all(10)
+	_spectate_panel.add_theme_stylebox_override("panel", sb)
+	_spectate_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	holder.add_child(_spectate_panel)
+
+	_spectate_lbl = Label.new()
+	_spectate_lbl.name = "SpectateLabel"
+	_spectate_lbl.text = ""
+	_spectate_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spectate_lbl.add_theme_font_size_override("font_size", 15)
+	_spectate_lbl.add_theme_color_override("font_color", HUD_TEXT)
+	_spectate_panel.add_child(_spectate_lbl)
+	_spectate_panel.visible = false
+
+
+## 阵亡战损回执卡片：右侧偏中下（受击樱花粉 / 输出天空蓝）
+func _build_combat_card() -> void:
+	var panel := PanelContainer.new()
+	panel.name = "CombatCard"
+	panel.anchor_left = 1.0
+	panel.anchor_right = 1.0
+	panel.anchor_top = 0.42
+	panel.anchor_bottom = 0.42
+	panel.offset_left = -330.0
+	panel.offset_right = -24.0
+	panel.offset_top = 0.0
+	panel.offset_bottom = 0.0
+	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.055, 0.094, 0.169, 0.90)
+	sb.border_color = HUD_SKY_SOFT
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(10)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	sb.shadow_size = 16
+	sb.set_content_margin_all(14)
+	panel.add_theme_stylebox_override("panel", sb)
+	add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.name = "CombatVBox"
+	box.add_theme_constant_override("separation", 6)
+	panel.add_child(box)
+
+	var title := Label.new()
+	title.name = "CombatTitle"
+	title.text = "阵亡战损回执"
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", HUD_TEXT)
+	box.add_child(title)
+
+	_combat_in_title = Label.new()
+	_combat_in_title.name = "CombatInTitle"
+	_combat_in_title.text = "受到伤害"
+	_combat_in_title.add_theme_font_size_override("font_size", 13)
+	_combat_in_title.add_theme_color_override("font_color", HUD_SAKURA)
+	box.add_child(_combat_in_title)
+
+	_combat_in_lbl = Label.new()
+	_combat_in_lbl.name = "CombatInBody"
+	_combat_in_lbl.text = ""
+	_combat_in_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_combat_in_lbl.custom_minimum_size = Vector2(288, 0)
+	_combat_in_lbl.add_theme_font_size_override("font_size", 12)
+	_combat_in_lbl.add_theme_color_override("font_color", HUD_TEXT)
+	box.add_child(_combat_in_lbl)
+
+	_combat_out_title = Label.new()
+	_combat_out_title.name = "CombatOutTitle"
+	_combat_out_title.text = "造成伤害"
+	_combat_out_title.add_theme_font_size_override("font_size", 13)
+	_combat_out_title.add_theme_color_override("font_color", HUD_SKY)
+	box.add_child(_combat_out_title)
+
+	_combat_out_lbl = Label.new()
+	_combat_out_lbl.name = "CombatOutBody"
+	_combat_out_lbl.text = ""
+	_combat_out_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_combat_out_lbl.custom_minimum_size = Vector2(288, 0)
+	_combat_out_lbl.add_theme_font_size_override("font_size", 12)
+	_combat_out_lbl.add_theme_color_override("font_color", HUD_TEXT)
+	box.add_child(_combat_out_lbl)
+
+	panel.visible = false
+
+
+## 观战状态条刷新（仅爆破模式阵亡观战期间显示）
+func _refresh_spectate_bar() -> void:
+	if _spectate_panel == null or _spectate_lbl == null:
+		return
+	if _local_player == null or not is_instance_valid(_local_player) or not GameManager.is_defuse_mode():
+		_spectate_panel.visible = false
+		return
+	var info: Dictionary = _local_player.call("get_spectate_info") if _local_player.has_method("get_spectate_info") else {}
+	if info.is_empty():
+		_spectate_panel.visible = false
+		return
+	_spectate_lbl.text = "正在观战：%s　·　HP %d | AC %d　·　%s　·　[左/右键切换视角]" % [
+		String(info.get("name", "特工")),
+		int(info.get("hp", 0)),
+		int(info.get("armor", 0)),
+		String(info.get("weapon", "空手")),
+	]
+	_spectate_panel.visible = true
+
+
+## 战损回执卡片刷新（阵亡后显示，新回合清空）
+func _refresh_combat_card() -> void:
+	if _combat_in_lbl == null or _combat_out_lbl == null:
+		return
+	var my_id: int = multiplayer.get_unique_id()
+	if not GameManager.is_defuse_mode() or not GameManager.combat_summaries.has(my_id):
+		_combat_in_lbl.get_parent().get_parent().visible = false
+		return
+	var summary: Dictionary = GameManager.combat_summaries.get(my_id, {})
+	var received: Array = summary.get("received", [])
+	var dealt: Array = summary.get("dealt", [])
+
+	var in_lines: Array = []
+	for entry in received:
+		var e: Dictionary = entry
+		var parts: Array = []
+		if int(e.get("head_hits", 0)) > 0:
+			parts.append("头×%d" % int(e.get("head_hits", 0)))
+		if int(e.get("chest_hits", 0)) > 0:
+			parts.append("胸×%d" % int(e.get("chest_hits", 0)))
+		if int(e.get("limb_hits", 0)) > 0:
+			parts.append("肢×%d" % int(e.get("limb_hits", 0)))
+		var tail: String = "" if parts.is_empty() else "（%d发：%s）" % [int(e.get("hits", 0)), " ".join(parts)]
+		var fatal: String = " [致命]" if bool(e.get("killed_me", false)) else ""
+		in_lines.append("%s · -%d HP%s%s" % [String(e.get("name", "?")), int(e.get("damage", 0)), tail, fatal])
+	_combat_in_lbl.text = "\n".join(in_lines) if not in_lines.is_empty() else "本回合无人击中你"
+
+	var out_lines: Array = []
+	for entry2 in dealt:
+		var e2: Dictionary = entry2
+		var parts2: Array = []
+		if int(e2.get("head_hits", 0)) > 0:
+			parts2.append("头×%d" % int(e2.get("head_hits", 0)))
+		if int(e2.get("chest_hits", 0)) > 0:
+			parts2.append("胸×%d" % int(e2.get("chest_hits", 0)))
+		if int(e2.get("limb_hits", 0)) > 0:
+			parts2.append("肢×%d" % int(e2.get("limb_hits", 0)))
+		var tail2: String = "" if parts2.is_empty() else "（%d发：%s）" % [int(e2.get("hits", 0)), " ".join(parts2)]
+		var kill_note: String = " [击杀]" if bool(e2.get("killed", false)) else ""
+		out_lines.append("%s · -%d HP%s%s" % [
+			String(e2.get("name", "?")), int(e2.get("damage", 0)), tail2, kill_note,
+		])
+	_combat_out_lbl.text = "\n".join(out_lines) if not out_lines.is_empty() else "本回合暂未造成伤害"
+
+	_combat_in_lbl.get_parent().get_parent().visible = true
+
+
 
 func _update_defuse_hud(delta: float) -> void:
 	if _defuse_money_lbl == null:
@@ -619,6 +810,8 @@ func _update_defuse_hud(delta: float) -> void:
 		_defuse_round_lbl.text = hint
 
 	_refresh_defuse_banner(int(mgr.phase), mgr)
+	_refresh_spectate_bar()
+	_refresh_combat_card()
 
 
 func _refresh_defuse_banner(phase: int, mgr: Node) -> void:

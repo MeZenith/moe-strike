@@ -297,6 +297,8 @@ func _begin_round() -> void:
 		GameManager.server_round_respawn(pid, xform, lo.duplicate(true))
 
 	NetworkManager.broadcast_player_list()
+	GameManager.reset_round_damage_log()
+	_auto_buy_for_bots()
 	_broadcast_phase()
 
 
@@ -594,12 +596,38 @@ func _ensure_loadout(peer_id: int) -> Dictionary:
 	return loadouts[peer_id]
 
 
-func _default_loadout_for(_peer_id: int, info: Dictionary) -> Dictionary:
-	var primary: String = String(info.get("weapon_id", "ak47"))
-	var w: Dictionary = WeaponDB.get_weapon(primary)
-	if w.is_empty() or String(w.get("equip_slot", "")) != "primary":
-		primary = "ak47"
-	return {"primary": primary, "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+## 爆破模式默认背包：手枪局不白送主武器，只有 USP-S + 匕首
+func _default_loadout_for(_peer_id: int, _info: Dictionary) -> Dictionary:
+	return {"primary": "", "secondary": "usps", "melee": "knife", "grenades": [], "c4": false}
+
+
+## 冻结期给 BOT 自动配枪：有钱起长枪+全甲，穷则手枪局二选一
+func _auto_buy_for_bots() -> void:
+	if not _is_authority():
+		return
+	for pid_var in NetworkManager.players.keys():
+		var pid: int = int(pid_var)
+		if pid >= 0:
+			continue
+		var info: Dictionary = NetworkManager.players.get(pid, {})
+		if info.is_empty() or not bool(info.get("alive", false)):
+			continue
+		var lo: Dictionary = _ensure_loadout(pid)
+		if String(lo.get("primary", "")) != "":
+			continue
+		var team: int = int(info.get("team", NetworkManager.TEAM_BLUE))
+		var rifle: String = "m4a1" if team == NetworkManager.TEAM_BLUE else "ak47"
+		var money: int = get_money(pid)
+		if money >= 3700:
+			request_buy_item(pid, rifle)
+			request_buy_item(pid, "kevlar_helmet")
+		elif money >= 2700:
+			request_buy_item(pid, rifle)
+		elif money >= 700:
+			if randf() < 0.5:
+				request_buy_item(pid, "deagle")
+			else:
+				request_buy_item(pid, "kevlar")
 
 
 func _add_money(peer_id: int, amount: int) -> void:
