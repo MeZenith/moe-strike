@@ -420,14 +420,14 @@ class SmokeCloud extends Node3D:
 	var _outer_mid_clouds: CPUParticles3D = null
 	var _outer_base_clouds: CPUParticles3D = null
 	var _outer_mat: StandardMaterial3D = null
-	var _base_scale: Vector3 = Vector3(1.0, 0.68, 1.0)
+	var _base_scale: Vector3 = Vector3(1.0, 0.75, 1.0)
 
 	func build() -> void:
 		if DisplayServer.get_name() == "headless":
 			return
-		# 1. 内层核心：仅 1 颗高细分光滑单球（绝无多球拼接折痕），中心 100% 实心遮挡
+		# 1. 内层核心：仅 1 颗高细分光滑单球（贴合 radius 封住视线，绝无多球拼接折痕）
 		var dome_mesh := SphereMesh.new()
-		var core_r: float = radius * 0.88
+		var core_r: float = radius * 0.96
 		dome_mesh.radius = core_r
 		dome_mesh.height = core_r * 2.0
 		dome_mesh.radial_segments = 44
@@ -435,12 +435,12 @@ class SmokeCloud extends Node3D:
 
 		_core_dome = MeshInstance3D.new()
 		_core_dome.mesh = dome_mesh
-		_core_dome.position = Vector3(0.0, 0.72, 0.0)
+		_core_dome.position = Vector3(0.0, 0.88, 0.0)
 		_core_dome.scale = _base_scale
 		_core_dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_core_mat = FxUtil.make_shader_mat(FxUtil.SHADER_SMOKE, {
 			"seed_offset": 1.37,
-			"disp_amp": 0.36,
+			"disp_amp": 0.40,
 			"disp_speed": 0.60,
 			"expand_scale": 0.15,
 			"dissolve_amount": 0.0,
@@ -455,7 +455,7 @@ class SmokeCloud extends Node3D:
 		# 2. 外层蓬松云团粒子（共 34 颗大尺寸软边 Billboard 云朵，完全打散包裹球形边界）
 		_outer_mat = FxUtil.get_soft_cloud_mat()
 		var cloud_quad := QuadMesh.new()
-		cloud_quad.size = Vector2(3.3, 3.3)
+		cloud_quad.size = Vector2(3.8, 3.8)
 
 		var sc_curve := Curve.new()
 		sc_curve.add_point(Vector2(0.0, 0.55))
@@ -473,15 +473,15 @@ class SmokeCloud extends Node3D:
 		cloud_ramp.offsets = PackedFloat32Array([0.0, 0.18, 0.72, 1.0])
 
 		_outer_mid_clouds = _make_cloud_ring_emitter(
-			20, 2.2, radius * 0.86, radius * 0.46, 1.9,
-			Vector3(0.0, 1.70, 0.0), cloud_quad, sc_curve, cloud_ramp, 0.90, 1.38
+			20, 2.2, radius * 0.92, radius * 0.52, 2.2,
+			Vector3(0.0, 1.95, 0.0), cloud_quad, sc_curve, cloud_ramp, 0.92, 1.42
 		)
 		add_child(_outer_mid_clouds)
 		_outer_mid_clouds.emitting = true
 
 		_outer_base_clouds = _make_cloud_ring_emitter(
-			14, 2.0, radius * 0.94, radius * 0.66, 0.55,
-			Vector3(0.0, 0.50, 0.0), cloud_quad, sc_curve, cloud_ramp, 0.85, 1.28
+			14, 2.0, radius * 1.02, radius * 0.72, 0.65,
+			Vector3(0.0, 0.58, 0.0), cloud_quad, sc_curve, cloud_ramp, 0.88, 1.32
 		)
 		add_child(_outer_base_clouds)
 		_outer_base_clouds.emitting = true
