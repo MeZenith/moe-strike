@@ -222,15 +222,22 @@ func _build_seaside_ocean_and_hills(parent: Node3D) -> void:
 	terrain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	bg.add_child(terrain)
 
-	# 校园外围紧贴墙根的暖白石材挡土台缘（遮住外墙与草地接缝）
-	var curb := MeshInstance3D.new()
-	var curb_box := BoxMesh.new()
-	curb_box.size = Vector3(82.0, 1.4, 76.0)
-	curb.mesh = curb_box
-	curb.material_override = _mat_fascia_white
-	curb.position = Vector3(0.0, -0.85, 0.0)
-	curb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	bg.add_child(curb)
+	# 校园外围紧贴外墙根的 4 条纯外侧石材挡土缘（严格留在 [-38.5..38.0] × [-35.0..36.5] 外部，绝不侵入地下通道或 A 坑！）
+	var outer_curbs: Array[Dictionary] = [
+		{"pos": Vector3(-39.75, -0.85, 0.75), "sz": Vector3(2.5, 1.4, 75.0)},
+		{"pos": Vector3(39.25, -0.85, 0.75),  "sz": Vector3(2.5, 1.4, 75.0)},
+		{"pos": Vector3(-0.25, -0.85, -36.25), "sz": Vector3(82.0, 1.4, 2.5)},
+		{"pos": Vector3(-0.25, -0.85, 37.75),  "sz": Vector3(82.0, 1.4, 2.5)},
+	]
+	for cb in outer_curbs:
+		var curb := MeshInstance3D.new()
+		var curb_box := BoxMesh.new()
+		curb_box.size = cb["sz"] as Vector3
+		curb.mesh = curb_box
+		curb.material_override = _mat_fascia_white
+		curb.position = cb["pos"] as Vector3
+		curb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		bg.add_child(curb)
 
 	# 2) 360 度广阔海面（Y = -12.5m，晴空碎金波光，A大/高架/红方回眸即见夏海！）
 	var ocean := MeshInstance3D.new()
@@ -265,35 +272,46 @@ func _build_seaside_ocean_and_hills(parent: Node3D) -> void:
 func _build_coastal_hill_terrain_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var half_span: float = 220.0
-	var grid_n: int = 44
-	var step: float = (half_span * 2.0) / float(grid_n)
+	# 用 4 块严格围在可玩外墙 [-38.5..38.0] × [-35.0..36.5] 之外的地形分区，数学上 100% 不可能穿进地下通道/A坑
+	var patches: Array[Dictionary] = [
+		{"x0": -220.0, "x1": -38.5,  "z0": -220.0, "z1": 220.0,  "nx": 16, "nz": 36}, # 西外侧山丘
+		{"x0": 38.0,   "x1": 220.0,  "z0": -220.0, "z1": 220.0,  "nx": 16, "nz": 36}, # 东外侧海岸坡
+		{"x0": -38.5,  "x1": 38.0,   "z0": -220.0, "z1": -35.0,  "nx": 10, "nz": 16}, # 北侧背山
+		{"x0": -38.5,  "x1": 38.0,   "z0": 36.5,   "z1": 220.0,  "nx": 10, "nz": 16}, # 南侧临海坡
+	]
+	for pat in patches:
+		var x_a: float = float(pat["x0"])
+		var x_b: float = float(pat["x1"])
+		var z_a: float = float(pat["z0"])
+		var z_b: float = float(pat["z1"])
+		var nx: int = int(pat["nx"])
+		var nz: int = int(pat["nz"])
+		for gz in range(nz):
+			var tz0: float = float(gz) / float(nz)
+			var tz1: float = float(gz + 1) / float(nz)
+			var z0: float = lerpf(z_a, z_b, tz0)
+			var z1: float = lerpf(z_a, z_b, tz1)
+			for gx in range(nx):
+				var tx0: float = float(gx) / float(nx)
+				var tx1: float = float(gx + 1) / float(nx)
+				var x0: float = lerpf(x_a, x_b, tx0)
+				var x1: float = lerpf(x_a, x_b, tx1)
+				var p00 := Vector3(x0, _eval_hill_height(x0, z0), z0)
+				var p10 := Vector3(x1, _eval_hill_height(x1, z0), z0)
+				var p11 := Vector3(x1, _eval_hill_height(x1, z1), z1)
+				var p01 := Vector3(x0, _eval_hill_height(x0, z1), z1)
 
-	for gz in range(grid_n):
-		for gx in range(grid_n):
-			var x0: float = -half_span + float(gx) * step
-			var z0: float = -half_span + float(gz) * step
-			var x1: float = x0 + step
-			var z1: float = z0 + step
-			# 跳过校园可玩内部中心格子（避免任何微穿帮）
-			if absf((x0 + x1) * 0.5) < 35.0 and absf((z0 + z1) * 0.5) < 32.0:
-				continue
-			var p00 := Vector3(x0, _eval_hill_height(x0, z0), z0)
-			var p10 := Vector3(x1, _eval_hill_height(x1, z0), z0)
-			var p11 := Vector3(x1, _eval_hill_height(x1, z1), z1)
-			var p01 := Vector3(x0, _eval_hill_height(x0, z1), z1)
+				var c00 := _terrain_vertex_color(p00)
+				var c10 := _terrain_vertex_color(p10)
+				var c11 := _terrain_vertex_color(p11)
+				var c01 := _terrain_vertex_color(p01)
 
-			var c00 := _terrain_vertex_color(p00)
-			var c10 := _terrain_vertex_color(p10)
-			var c11 := _terrain_vertex_color(p11)
-			var c01 := _terrain_vertex_color(p01)
-
-			st.set_color(c00); st.add_vertex(p00)
-			st.set_color(c10); st.add_vertex(p10)
-			st.set_color(c11); st.add_vertex(p11)
-			st.set_color(c00); st.add_vertex(p00)
-			st.set_color(c11); st.add_vertex(p11)
-			st.set_color(c01); st.add_vertex(p01)
+				st.set_color(c00); st.add_vertex(p00)
+				st.set_color(c10); st.add_vertex(p10)
+				st.set_color(c11); st.add_vertex(p11)
+				st.set_color(c00); st.add_vertex(p00)
+				st.set_color(c11); st.add_vertex(p11)
+				st.set_color(c01); st.add_vertex(p01)
 
 	st.generate_normals()
 	return st.commit()
