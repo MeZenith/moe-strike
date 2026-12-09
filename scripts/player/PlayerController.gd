@@ -41,6 +41,7 @@ const BOT_AI_SCRIPT: Script = preload("res://scripts/player/BotAI.gd")
 ## M2-4A：爆破模式专属战术大脑（与 TDM 的 BotAI 彻底分家，互不影响）
 const DEFUSE_BOT_AI_SCRIPT: Script = preload("res://scripts/player/DefuseBotAI.gd")
 const VRM_AVATAR_HELPER := preload("res://scripts/player/VrmAvatarController.gd")
+const FEEL_KINESTHETICS_SCRIPT := preload("res://scripts/player/FeelKinesthetics.gd")
 ## 10 根贴骨四肢受击胶囊（左右上臂 / 左右前臂+手 / 左右大腿 / 左右小腿 / 左右脚掌鞋尖），全部归属 limb 分区
 var _extra_limb_hitboxes: Array[Dictionary] = []
 
@@ -143,7 +144,10 @@ var _reload_timer: float = 0.0
 var _kick_active_timer: float = 0.0
 var _respawn_left: float = 0.0
 var _recoil_pitch: float = 0.0
-var _recoil_yaw: float = 0.0
+var _recoil_yaw_kick: float = 0.0
+var _recoil_hold_timer: float = 0.0        # 开火期间暂停视角回正，避免压枪与自动回正打架
+var _spray_follow_deg: Vector2 = Vector2.ZERO  # 残留弹道偏移（度），供 HUD 准星随动开关投影
+var _feel: RefCounted = FEEL_KINESTHETICS_SCRIPT.new()
 var _spray_count: int = 0
 var _spray_decay_timer: float = 0.0     # 停火后平滑衰减连发计数（保证单点第一发零惩罚）
 var _step_distance: float = 0.0
@@ -353,18 +357,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	# 鼠标视角控制（实时读取 SettingsManager 灵敏度与开镜倍率）
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var sens: float = SettingsManager.get_mouse_rad_per_px(scope_level) if SettingsManager != null else 0.0022
 		var motion := event as InputEventMouseMotion
-		if _is_third_person:
-			# 第三人称观察：鼠标只旋转「绕身相机」，绝不改变角色自身朝向，
-			# 这样开发者可以绕到正面/侧面/背面，检视握枪、换弹、下蹲、跳跃等动作表现
-			_tp_orbit_yaw -= motion.relative.x * sens
-			_tp_orbit_pitch = clampf(_tp_orbit_pitch - motion.relative.y * sens, TP_MIN_PITCH, TP_MAX_PITCH)
-		else:
-			yaw -= motion.relative.x * sens
-			pitch = clampf(pitch - motion.relative.y * sens, deg_to_rad(-88.0), deg_to_rad(88.0))
-			rotation.y = yaw
-			head_pivot.rotation.x = pitch
+		_apply_mouse_look(motion.relative)
 
 	# 第三人称观察：滚轮实时调节绕身观察距离（拉近看细节 / 拉远看全身）
 	if _is_third_person and event is InputEventMouseButton:
@@ -417,6 +411,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		# 松开 E 立刻中断下包 / 拆包进度
 		if not _c4_action.is_empty():
 			cancel_c4_action()
+
+
+## 应用鼠标转向并执行防过头压枪补偿（向下压枪先抵消累积的后坐力抬头角）
+func _apply_mouse_look(relative: Vector2) -> void:
+	var sens: float = SettingsManager.get_mouse_rad_per_px(scope_level) if SettingsManager != null else 0.0022
+	var dyaw_rad: float = -relative.x * sens
+	var dpitch_rad: float = -relative.y * sens
+	if _is_third_person:
+		_tp_orbit_yaw += dyaw_rad
+		_tp_orbit_pitch = clampf(_tp_orbit_pitch + dpitch_rad, TP_MIN_PITCH, TP_MAX_PITCH)
+		return
+	yaw += dyaw_rad
+	if dpitch_rad < 0.0 and _recoil_pitch > 0.0:
+		var pull_down: float = -dpitch_rad
+		var absorb: float = minf(pull_down, _recoil_pitch)
+		_recoil_pitch -= absorb
+		pitch = clampf(pitch - (pull_down - absorb), deg_to_rad(-88.0), deg_to_rad(88.0))
+	else:
+		pitch = clampf(pitch + dpitch_rad, deg_to_rad(-88.0), deg_to_rad(88.0))
+	rotation.y = yaw
+	if head_pivot != null:
+		head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
+	if _feel != null:
+		_feel.call("feed_mouse_delta", dyaw_rad, dpitch_rad)
+	if view_model != null and view_model.has_method("notify_mouse_sway"):
+		view_model.notify_mouse_sway(dyaw_rad, dpitch_rad)
 
 
 ## ==============================================================================
@@ -690,9 +710,20 @@ func _process_local_player(delta: float) -> void:
 				view_model.play_zoom()
 			_emit_hud_state()
 
-	# 后坐力视角平滑回正（单点停火后迅速回正，方便高频急停爆头）
-	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 10.5))
-	_recoil_yaw = lerpf(_recoil_yaw, 0.0, minf(1.0, delta * 10.5))
+	# 后坐力视角恢复：连发开火期暂停回正（由玩家手动压枪控制），松手停火后再干净复位
+	if _recoil_hold_timer > 0.0:
+		_recoil_hold_timer = maxf(0.0, _recoil_hold_timer - delta)
+	else:
+		var recover_rate: float = 12.5 if _spray_count == 0 else 9.5
+		_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * recover_rate))
+		_recoil_yaw_kick = lerpf(_recoil_yaw_kick, 0.0, minf(1.0, delta * 10.5))
+		_spray_follow_deg = _spray_follow_deg.lerp(Vector2.ZERO, minf(1.0, delta * 11.5))
+		if absf(_recoil_pitch) < 0.0005:
+			_recoil_pitch = 0.0
+		if absf(_recoil_yaw_kick) < 0.0005:
+			_recoil_yaw_kick = 0.0
+		if _spray_follow_deg.length_squared() < 0.0001:
+			_spray_follow_deg = Vector2.ZERO
 	# 连发计数按时间恢复：全自动连发期间不误衰减；松手停火后快速清零，保证单点第一发零惩罚
 	if _spray_decay_timer > 0.0:
 		_spray_decay_timer -= delta
@@ -733,7 +764,13 @@ func _process_local_player(delta: float) -> void:
 		velocity.x = 0.0
 		velocity.z = 0.0
 
+	var pre_land_vel_y: float = velocity.y
 	move_and_slide()
+	if not was_on_floor and is_on_floor() and pre_land_vel_y < -2.2:
+		if _feel != null:
+			_feel.call("trigger_landing_impact", -pre_land_vel_y, _is_crouching)
+		if view_model != null and view_model.has_method("notify_landing"):
+			view_model.notify_landing(-pre_land_vel_y, _is_crouching)
 	_was_on_floor_prev = was_on_floor
 	_was_crouching_prev = _is_crouching
 
@@ -788,9 +825,16 @@ func _process_local_player(delta: float) -> void:
 	_cam_fov_base = lerpf(_cam_fov_base, target_fov, minf(1.0, delta * ads_speed))
 	if is_scoping and absf(_cam_fov_base - target_fov) <= 0.2:
 		_cam_fov_base = target_fov   # 收尾一步吸死，避免慢悠悠爬最后一度
-	# 击杀瞬间的 FOV 微收（-1.4°）叠加在基准值之上并迅速回弹，形成干脆的顿挫感
+	var motion_scale: float = SettingsManager.get_camera_motion_scale() if SettingsManager != null and SettingsManager.has_method("get_camera_motion_scale") else 1.0
+	var horiz_vel := Vector3(velocity.x, 0.0, velocity.z)
+	var right_vec: Vector3 = global_transform.basis.x
+	var kin_raw: Variant = _feel.call("step_camera_kinesthetics", delta, horiz_vel, right_vec, is_on_floor(), motion_scale) if _feel != null else {}
+	var kin: Dictionary = kin_raw as Dictionary if kin_raw is Dictionary else {}
+	var fov_kick_deg: float = float(kin.get("fov_offset_deg", 0.0))
+
+	# 击杀瞬间的 FOV 微收与开火/击杀弹簧呼吸共同叠加在基准值之上并迅速回弹
 	_kill_fov_offset = lerpf(_kill_fov_offset, 0.0, minf(1.0, delta * 22.0))
-	camera.fov = clampf(_cam_fov_base - _kill_fov_offset, 1.0, 179.0)
+	camera.fov = clampf(_cam_fov_base - _kill_fov_offset - fov_kick_deg, 1.0, 179.0)
 
 	# 击杀 0.04s 极微镜头顿挫震动：只做取景偏移，不改变相机世界坐标与射线原点，联机判定绝对公平
 	if _kill_shake_timer > 0.0:
@@ -804,25 +848,30 @@ func _process_local_player(delta: float) -> void:
 		camera.v_offset = 0.0
 
 	head_pivot.rotation.x = clampf(pitch + _recoil_pitch, deg_to_rad(-88.0), deg_to_rad(88.0))
-	# 拉栓/换弹轻微镜头顿挫（仅作用于第一人称 Camera3D 本地旋转并平滑回正）
-	_view_punch_deg = _view_punch_deg.lerp(Vector3.ZERO, minf(1.0, delta * 12.0))
+	head_pivot.rotation.y = _recoil_yaw_kick
+	# 落地缓冲、横移微倾与开火/拉栓二阶弹簧冲击（仅作用于本地第一人称 Camera3D）
+	_view_punch_deg = _view_punch_deg.lerp(Vector3.ZERO, minf(1.0, delta * 14.0))
+	var kin_pitch: float = float(kin.get("punch_pitch_deg", 0.0))
+	var kin_roll: float = float(kin.get("punch_roll_deg", 0.0))
 	if not _is_third_person and camera != null:
-		camera.rotation_degrees = Vector3(_view_punch_deg.x, 0.0, _view_punch_deg.z)
+		camera.position.y = float(kin.get("eye_offset_y", 0.0))
+		camera.rotation_degrees = Vector3(_view_punch_deg.x + kin_pitch, 0.0, _view_punch_deg.z + kin_roll)
 
-	# 动态准星扩散像素估算（直观反映真实 CS1.6 精度：静止紧缩、蹲姿更紧、跑动与第 4 发后张开）
+	# 动态准星扩散像素估算（同步瓦罗兰特 0.90 m/s 急停死区 + 第 4 发后张开）
 	var base_sp: float = float(w.get("spread_base", 0.2))
 	var crouch_ui_mult: float = 0.72 if (_is_crouching and is_on_floor()) else 1.0
-	var move_ui: float = (horiz_speed * 1.85) if horiz_speed > 0.6 else 0.0
+	var move_ui: float = clampf((horiz_speed - 0.90) * 2.1, 0.0, 9.0) if horiz_speed > 0.90 else 0.0
 	var spray_ui: float = float(_spray_count) * (0.65 if _spray_count < 3 else 1.45)
 	var air_ui: float = 8.0 if not is_on_floor() else 0.0
 	var dyn_sp: float = (1.6 + base_sp * 2.0 + move_ui + spray_ui + air_ui) * crouch_ui_mult
 	current_spread_px = clampf(dyn_sp * 2.5, 4.0, 48.0)
 
-	# 驱动第一人称枪模摆动与第三人称 VRM 动画
+	# 驱动第一人称枪模摆动、二阶弹簧回弹与鼠标/横移拖拽惯性
 	if view_model.has_method("update_sway"):
 		# 第三人称观察模式下第一人称枪模整体隐藏（改看角色手里的实体枪）；手持投掷物时显示真实 3D 投掷物
 		view_model.visible = (scope_level == 0) and not _is_third_person
-		view_model.update_sway(horiz_speed, is_on_floor(), delta)
+		var vm_sway_scale: float = clampf(0.45 + 0.55 * motion_scale, 0.35, 1.0)
+		view_model.update_sway(horiz_speed, is_on_floor(), delta, horiz_vel.dot(right_vec), vm_sway_scale)
 	_update_vrm_anim(velocity, is_on_floor(), _is_crouching, want_fire)
 
 	# 第三人称观察：每帧刷新绕身相机（环绕角度 / 距离 / 防穿墙拉近）
@@ -1811,23 +1860,31 @@ func _execute_primary_fire() -> void:
 	if vrm_avatar != null and vrm_avatar.has_method("play_action"):
 		vrm_avatar.play_action("fire")
 
-	# 叠加真实后坐力上抬与可控压枪偏摆（蹲姿享有 0.78 倍后坐力减免！）
+	# 叠加真实后坐力上抬与可控压枪偏摆（70% 真实视角上抬+左右摆动 / 30% 弹道余量，蹲姿 0.78 倍减免）
+	if not is_melee:
+		_recoil_hold_timer = fire_rate + 0.085
 	var crouch_recoil_mult: float = 0.78 if (_is_crouching and is_on_floor()) else 1.0
 	var r_pitch: float = float(w.get("recoil_pitch", 0.012)) * crouch_recoil_mult
 	var r_yaw: float = float(w.get("recoil_yaw", 0.004)) * crouch_recoil_mult
-	# 前 3 发轻抬不飘，第 4 发开始进入饱满连发压枪节奏
-	var pitch_scale: float = 0.78 if shot_index < 3 else (1.0 + minf(float(shot_index - 2) * 0.06, 0.55))
-	_recoil_pitch = minf(_recoil_pitch + r_pitch * pitch_scale, 0.22 * crouch_recoil_mult)
-	# 水平视角晃动跟随压枪曲线方向（不再无序乱甩）
+	var pitch_scale: float = 0.85 if shot_index < 3 else (1.0 + minf(float(shot_index - 2) * 0.055, 0.42))
+	_recoil_pitch = minf(_recoil_pitch + r_pitch * pitch_scale, 0.26 * crouch_recoil_mult)
+	# 水平视角偏摆记在 _recoil_yaw_kick 上，松手后干净回正不永久歪头
 	var pattern: Array = w.get("spray_pattern", [])
-	if pattern.size() > 0 and shot_index >= 3:
+	if pattern.size() > 0 and shot_index >= 1:
 		var idx: int = mini(shot_index, pattern.size() - 1)
 		var prev_idx: int = mini(shot_index - 1, pattern.size() - 1)
-		var dx_deg: float = (pattern[idx] as Vector2).x - (pattern[prev_idx] as Vector2).x
-		yaw -= deg_to_rad(dx_deg * 0.45 * crouch_recoil_mult)
+		var pt_now: Vector2 = pattern[idx] as Vector2
+		var dx_deg: float = pt_now.x - (pattern[prev_idx] as Vector2).x
+		_recoil_yaw_kick = clampf(
+			_recoil_yaw_kick - deg_to_rad(dx_deg * 0.60 * crouch_recoil_mult) + randf_range(-r_yaw * 0.22, r_yaw * 0.22),
+			deg_to_rad(-4.5),
+			deg_to_rad(4.5)
+		)
+		_spray_follow_deg = pt_now * crouch_recoil_mult
 	else:
-		yaw += randf_range(-r_yaw * 0.35, r_yaw * 0.35)
-	rotation.y = yaw
+		_recoil_yaw_kick = clampf(_recoil_yaw_kick + randf_range(-r_yaw * 0.35, r_yaw * 0.35), deg_to_rad(-3.0), deg_to_rad(3.0))
+		_spray_follow_deg = Vector2.ZERO
+	head_pivot.rotation.y = _recoil_yaw_kick
 
 	# 向权威服务端提交开火判定！
 	GameManager.server_request_fire.rpc_id(1, origin, shoot_dir, current_weapon_id, false, was_scoped_shot)
@@ -1890,7 +1947,8 @@ func _calc_spread_direction(w: Dictionary, shot_index: int = 0, aim_basis: Basis
 
 	var horiz_spd := Vector2(velocity.x, velocity.z).length()
 	var on_floor_now: bool = is_on_floor()
-	var is_still: bool = on_floor_now and horiz_spd < 0.7
+	# 瓦罗兰特式急停渐变死区：<= 0.90 m/s 享有 100% 满静止首发精度，0.90 ~ 2.40 m/s 平滑递增散布
+	var is_still: bool = on_floor_now and horiz_spd <= 0.90
 	var crouch_spread_mult: float = 0.65 if (_is_crouching and is_still) else 1.0
 	var crouch_pattern_mult: float = 0.78 if (_is_crouching and on_floor_now) else 1.0
 
@@ -1903,24 +1961,28 @@ func _calc_spread_direction(w: Dictionary, shot_index: int = 0, aim_basis: Basis
 		# （M200 · 幻樱 0.02° / AWP 0.05°，蹲姿继续乘 crouch_spread_mult；空中或高速奔跑仍走下方惩罚）
 		spread_deg = (0.02 if current_weapon_id == "m200_huanying" else 0.05) * crouch_spread_mult
 	else:
-		# 1. 跑动/空中散布惩罚（急停或蹲下即可消除）
-		if horiz_spd >= 0.7:
-			spread_deg += float(w.get("spread_move", 3.0)) * clampf(horiz_spd / 5.5, 0.25, 1.35)
+		# 1. 跑动/空中散布惩罚（<= 0.90 m/s 急停死区内 0 惩罚；0.90~2.40 m/s 平滑曲线过渡）
+		if horiz_spd > 0.90:
+			var t_dead: float = clampf((horiz_spd - 0.90) / (2.40 - 0.90), 0.0, 1.0)
+			var smooth_t: float = t_dead * t_dead * (3.0 - 2.0 * t_dead)
+			var high_extra: float = clampf((horiz_spd - 2.40) / 3.4, 0.0, 0.32)
+			spread_deg += float(w.get("spread_move", 3.0)) * (smooth_t + high_extra)
 		if not on_floor_now:
 			spread_deg += float(w.get("spread_air", 8.0))
 
-		# 2. 前 3 发保持极低随机散布；第 4 发开始按经典压枪曲线上扬 + 左右可控摆动
+		# 2. 前 3 发保持极低随机散布；第 4 发开始进入可控压枪余量区间
 		if shot_index == 0:
 			pass   # 第一发零连发惩罚！
 		elif shot_index == 1:
-			spread_deg += 0.07 * crouch_spread_mult
+			spread_deg += 0.05 * crouch_spread_mult
 		elif shot_index == 2:
-			spread_deg += 0.15 * crouch_spread_mult
+			spread_deg += 0.11 * crouch_spread_mult
+		elif shot_index <= 5:
+			spread_deg += (0.16 + float(shot_index - 3) * 0.03) * crouch_pattern_mult
 		else:
-			# 连发小幅随机抖动（可控范围，绝不全屏乱飞）
-			spread_deg += minf(0.24 + float(shot_index - 3) * 0.045, 0.62) * crouch_pattern_mult
+			spread_deg += minf(0.24 + float(shot_index - 5) * 0.04, 0.56) * crouch_pattern_mult
 
-		# 读取武器专属压枪曲线（相对当前准星的偏移量）
+		# 读取武器专属剩余压枪曲线（已校准为配合 70% 镜头上抬的 30% 弹道余量）
 		var pattern: Array = w.get("spray_pattern", [])
 		if pattern.size() > 0 and shot_index > 0:
 			var p_idx: int = mini(shot_index, pattern.size() - 1)
@@ -2048,6 +2110,14 @@ func _try_flying_kick() -> void:
 	scope_level = 0
 	_awp_rescope_level = 0
 	_view_punch_deg = Vector3.ZERO
+	_recoil_pitch = 0.0
+	_recoil_yaw_kick = 0.0
+	_recoil_hold_timer = 0.0
+	_spray_follow_deg = Vector2.ZERO
+	if head_pivot != null:
+		head_pivot.rotation.y = 0.0
+	if _feel != null:
+		_feel.call("reset_all")
 	is_reloading = false
 
 	# 赋予向前上方飞扑初速度（第三人称观察时用角色自身朝向飞扑）
@@ -2191,8 +2261,13 @@ func _on_kill_feed_received(entry: Dictionary) -> void:
 func add_camera_punch(pitch_deg: float, roll_deg: float) -> void:
 	if not is_local_player() or _is_third_person:
 		return
-	_view_punch_deg.x = clampf(_view_punch_deg.x + pitch_deg, -4.0, 4.0)
-	_view_punch_deg.z = clampf(_view_punch_deg.z + roll_deg, -4.0, 4.0)
+	var motion_scale: float = SettingsManager.get_camera_motion_scale() if SettingsManager != null and SettingsManager.has_method("get_camera_motion_scale") else 1.0
+	if _feel != null:
+		var fov_kick: float = clampf(absf(pitch_deg) * 0.42, 0.0, 1.5)
+		_feel.call("trigger_camera_punch", pitch_deg * motion_scale, roll_deg * motion_scale, fov_kick)
+	else:
+		_view_punch_deg.x = clampf(_view_punch_deg.x + pitch_deg * motion_scale, -4.0, 4.0)
+		_view_punch_deg.z = clampf(_view_punch_deg.z + roll_deg * motion_scale, -4.0, 4.0)
 
 
 ## 狙击枪（AWP / M200 · 幻樱）拉栓结束后：若玩家仍按住右键则自动重新开镜
@@ -2259,6 +2334,14 @@ func on_authoritative_died(_is_headshot: bool) -> void:
 	_awp_rescope_level = 0
 	_queued_scope_on_ready = false
 	_view_punch_deg = Vector3.ZERO
+	_recoil_pitch = 0.0
+	_recoil_yaw_kick = 0.0
+	_recoil_hold_timer = 0.0
+	_spray_follow_deg = Vector2.ZERO
+	if head_pivot != null:
+		head_pivot.rotation.y = 0.0
+	if _feel != null:
+		_feel.call("reset_all")
 	is_reloading = false
 	_respawn_left = GameManager.RESPAWN_DELAY
 	velocity = Vector3.ZERO
@@ -2696,6 +2779,15 @@ func on_authoritative_respawn(spawn_xform: Transform3D, loadout: Dictionary = {}
 	yaw = rotation.y
 	_net_target_yaw = yaw
 	pitch = 0.0
+	_recoil_pitch = 0.0
+	_recoil_yaw_kick = 0.0
+	_recoil_hold_timer = 0.0
+	_spray_follow_deg = Vector2.ZERO
+	_view_punch_deg = Vector3.ZERO
+	if head_pivot != null:
+		head_pivot.rotation.y = 0.0
+	if _feel != null:
+		_feel.call("reset_all")
 	velocity = Vector3.ZERO
 	is_alive = true
 	_respawn_left = 0.0
@@ -2875,6 +2967,8 @@ func _emit_hud_state() -> void:
 		"kick_cd": kick_cooldown_left,
 		"kick_max_cd": float(WeaponDB.FLYING_KICK["cooldown"]),
 		"spread": current_spread_px,
+		"recoil_follow_deg": _spray_follow_deg,
+		"fov": camera.fov if camera != null else 70.0,
 		"respawn_left": _respawn_left,
 		"third_person": _is_third_person,
 		"c4_held": has_c4(),

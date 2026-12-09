@@ -106,8 +106,9 @@ res://
     │   ├── NetworkManager.gd           # ENet 服务端/客户端生命周期、--server、花名册同步、1v1/5v5/8v8 BOT 自动补位平衡
     │   └── GameManager.gd              # 权威伤害/爆头/飞踢/BOT开火结算（支持穿透最多 2 块可碎玻璃与靶场护甲穿透）、计分板、击杀播报、3秒重生调度
     ├── player/
-    │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停/地面加速/空速/连跳 + 亲民版 CF 静音鬼跳(0.18s 宽容窗/Jump Buffer/1.22x 移速上限)与跳蹲二段高跳算法
-    │   ├── PlayerController.gd         # 真人输入/CS1.6弹道/亲民静音鬼跳与跳蹲二段上箱/多材质自动脚步声/AWP开镜音效/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/物理帧动态追踪骨骼受击盒/星型同步 + BOT驱动
+    │   ├── FeelKinesthetics.gd         # 第一人称体感动力学与二阶过冲弹簧求解器（枪械顶肩回弹/鼠标甩枪惯性滞后/落地缓冲压缩/A-D横移微倾/瞬时FOV呼吸）
+    │   ├── GoldSrcMovement.gd          # 纯 GDScript GoldSrc 急停(1.25x反拉刹车/11.2地面加速/2.45 STOP_SPEED)/空速/连跳 + 亲民版 CF 静音鬼跳与跳蹲二段高跳算法
+    │   ├── PlayerController.gd         # 真人输入/瓦罗兰特0.90m/s渐变急停死区+70-30压枪防过头补偿/多材质自动脚步声/击杀0.04s微顿挫/F3第三人称调试/1.62m眼高/物理帧动态追踪骨骼受击盒 + BOT驱动
     │   ├── BotAI.gd                    # 服务端权威通用型 BOT AI（墙体防挤保护、0.6s 卡死脱困绕障、0.42~0.72s 反应延迟与 3~5 发短点射、BFS 巡逻）
     │   ├── HitboxArea.gd               # 分区受击盒（HEAD=4.0x / CHEST=1.0x / LIMB=0.75x）
     │   ├── FpBakedAnimHelper.gd        # 第一人称烘焙动画工具（FP_Camera 1:1 逆变换对齐、合并多对象轨道并切分 AWP/AK/M4 待机/拉栓/换弹/M4消音器拆装动画）

@@ -62,10 +62,13 @@ var _loading_ui: bool = false
 ## 预览盒棋格边长（px）
 const PREVIEW_CELL: float = 14.0
 var _bold_font: Font = null
+var _ch_follow_chk: CheckButton = null
+var _motion_preset_opt: OptionButton = null
 
 
 func _ready() -> void:
 	_populate_dropdowns()
+	_build_feel_controls_in_crosshair_tab()
 	_apply_ba_panel_style()
 	_connect_controls()
 	_build_keybind_tab()
@@ -301,6 +304,10 @@ func refresh_from_manager() -> void:
 	ch_lines_chk.button_pressed = SettingsManager.crosshair_show_lines
 	ch_outline_chk.button_pressed = SettingsManager.crosshair_outline
 	ch_dyn_chk.button_pressed = SettingsManager.crosshair_dynamic
+	if _ch_follow_chk != null:
+		_ch_follow_chk.button_pressed = SettingsManager.crosshair_follow_recoil
+	if _motion_preset_opt != null:
+		_motion_preset_opt.selected = clampi(SettingsManager.camera_motion_preset, 0, 2)
 
 	win_mode_opt.selected = SettingsManager.window_mode
 	res_opt.selected = SettingsManager.resolution_idx
@@ -322,6 +329,51 @@ func refresh_from_manager() -> void:
 
 	_loading_ui = false
 	_refresh_preview_state()
+
+
+## 在「操作与准星」页动态补齐「准星随动」与「镜头体感震动」设置行（免改 .tscn）
+func _build_feel_controls_in_crosshair_tab() -> void:
+	if ch_dyn_chk == null or ch_dyn_chk.get_parent() == null:
+		return
+	var tab_vbox: Node = ch_dyn_chk.get_parent().get_parent()
+	if tab_vbox == null or tab_vbox.get_node_or_null("FeelRow8") != null:
+		return
+	var row := HBoxContainer.new()
+	row.name = "FeelRow8"
+	row.add_theme_constant_override("separation", 18)
+	tab_vbox.add_child(row)
+
+	_ch_follow_chk = CheckButton.new()
+	_ch_follow_chk.text = "准星跟随弹道（后坐力随动）"
+	_ch_follow_chk.button_pressed = SettingsManager.crosshair_follow_recoil
+	_ch_follow_chk.toggled.connect(func(on: bool) -> void:
+		if not _loading_ui:
+			SettingsManager.crosshair_follow_recoil = on
+			SettingsManager.save_settings()
+	)
+	row.add_child(_ch_follow_chk)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(spacer)
+
+	var lbl := Label.new()
+	lbl.text = "镜头体感震动"
+	lbl.add_theme_color_override("font_color", TEXT_MAIN)
+	row.add_child(lbl)
+
+	_motion_preset_opt = OptionButton.new()
+	_motion_preset_opt.custom_minimum_size = Vector2(165, 0)
+	_motion_preset_opt.add_item("标准（竞技爽感）")
+	_motion_preset_opt.add_item("柔和（轻量晃动）")
+	_motion_preset_opt.add_item("极简（护眼稳屏）")
+	_motion_preset_opt.selected = clampi(SettingsManager.camera_motion_preset, 0, 2)
+	_motion_preset_opt.item_selected.connect(func(idx: int) -> void:
+		if not _loading_ui:
+			SettingsManager.camera_motion_preset = idx
+			SettingsManager.save_settings()
+	)
+	row.add_child(_motion_preset_opt)
 
 
 func _apply_ba_panel_style() -> void:

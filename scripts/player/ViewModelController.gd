@@ -19,6 +19,7 @@ signal reload_finished()
 const FpBakedAnimHelper := preload("res://scripts/player/FpBakedAnimHelper.gd")
 const FpShellCasingFx := preload("res://scripts/player/FpShellCasingFx.gd")
 const M200FpDriver := preload("res://scripts/player/M200FpDriver.gd")
+const FeelKinestheticsScript := preload("res://scripts/player/FeelKinesthetics.gd")
 
 const LEGACY_WEAPON_SCALE: float = 0.85
 const FP_ANIM_DIR: String = "res://assets/weapons/fp_anims/"
@@ -159,6 +160,11 @@ var _proc_rot_deg: Vector3 = Vector3.ZERO
 var _action_tween: Tween = null
 var _mag_tween: Tween = null
 var _is_inspecting: bool = false
+var _vm_feel: RefCounted = FeelKinestheticsScript.new()
+var _muzzle_light: OmniLight3D = null
+var _muzzle_flash_timer: float = 0.0
+var _muzzle_flash_peak: float = 2.2
+const MUZZLE_FLASH_DURATION: float = 0.048
 
 # M2-3.5 投掷物手持状态（切雷抬手 / 出手挥臂 / 呼吸晃动全部走程序化通道）
 var _is_grenade_fp: bool = false
@@ -213,16 +219,28 @@ func _ensure_nodes() -> void:
 			add_child(fp)
 			_audio_foley_pool.append(fp)
 		_audio_foley = _audio_foley_pool[0]
+	if _muzzle_light == null:
+		_muzzle_light = OmniLight3D.new()
+		_muzzle_light.name = "MuzzleFlashLight"
+		_muzzle_light.shadow_enabled = false
+		_muzzle_light.omni_range = 2.6
+		_muzzle_light.omni_attenuation = 1.6
+		_muzzle_light.light_energy = 0.0
+		_muzzle_light.visible = false
+		add_child(_muzzle_light)
 
 
 func _process(delta: float) -> void:
 	if _weapon_pivot == null:
 		return
-	# 硬朗高刚性回弹（24.5）：做出「干脆顶肩 -> 利落复位」的大厂机械打击感，拒绝软绵绵飘荡
-	var rec_speed: float = 24.5 if _is_baked_fp_anim else 24.0
-	var rot_speed: float = 24.5 if _is_baked_fp_anim else 24.0
-	_recoil_offset = _recoil_offset.lerp(Vector3.ZERO, minf(1.0, delta * rec_speed))
-	_recoil_rot_deg = _recoil_rot_deg.lerp(Vector3.ZERO, minf(1.0, delta * rot_speed))
+	# 枪口动态微光源 48ms 快速衰减（开火照亮枪匣与双臂，绝不常亮）
+	if _muzzle_flash_timer > 0.0 and _muzzle_light != null:
+		_muzzle_flash_timer = maxf(0.0, _muzzle_flash_timer - delta)
+		var k: float = _muzzle_flash_timer / MUZZLE_FLASH_DURATION
+		_muzzle_light.light_energy = _muzzle_flash_peak * k * k
+		if _muzzle_flash_timer <= 0.0:
+			_muzzle_light.visible = false
+			_muzzle_light.light_energy = 0.0
 
 	# 实时轮询烘焙动画帧号，精确对齐声效、黄铜抛壳与镜头微顿挫
 	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
@@ -232,8 +250,19 @@ func _process(delta: float) -> void:
 			_step_baked_frame_cues(_get_current_baked_frame())
 
 
-## 由 PlayerController 每帧驱动第一人称持枪走动晃动（站立静止时不晃，仅行走时叠加轻微 bob）
-func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> void:
+## 外部喂入鼠标转向角速度与落地体重震动，驱动细腻的持枪拖拽惯性
+func notify_mouse_sway(dyaw_rad: float, dpitch_rad: float) -> void:
+	if _vm_feel != null:
+		_vm_feel.call("feed_mouse_delta", dyaw_rad, dpitch_rad)
+
+
+func notify_landing(impact_speed_y: float, is_crouching: bool = false) -> void:
+	if _vm_feel != null:
+		_vm_feel.call("trigger_landing_impact", impact_speed_y, is_crouching)
+
+
+## 由 PlayerController 每帧驱动第一人称持枪走动晃动、二阶弹簧回弹与甩枪惯性（站立静止时不晃）
+func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float, strafe_speed: float = 0.0, sway_scale: float = 1.0) -> void:
 	if _weapon_pivot == null:
 		return
 	var target_bob := Vector3.ZERO
@@ -241,13 +270,17 @@ func update_sway(horizontal_speed: float, is_on_floor: bool, delta: float) -> vo
 	var sway_mult: float = 0.65 if _is_baked_fp_anim else (0.25 if _is_inspecting else 1.0)
 	if is_on_floor and horizontal_speed > 0.35:
 		_bob_time += delta * clampf(horizontal_speed * 2.1, 4.0, 12.0)
-		target_bob.x = sin(_bob_time) * 0.011 * sway_mult
-		target_bob.y = absf(cos(_bob_time)) * -0.013 * sway_mult
+		target_bob.x = sin(_bob_time) * 0.011 * sway_mult * sway_scale
+		target_bob.y = absf(cos(_bob_time)) * -0.013 * sway_mult * sway_scale
 		_bob_pos = _bob_pos.lerp(target_bob, minf(1.0, delta * 18.0))
 	else:
 		_bob_pos = _bob_pos.lerp(Vector3.ZERO, minf(1.0, delta * 18.0))
 		if _bob_pos.length_squared() < 1e-8:
 			_bob_pos = Vector3.ZERO
+
+	var dyn: Dictionary = _vm_feel.call("step_viewmodel_kinesthetics", delta, strafe_speed, is_on_floor, sway_scale) if _vm_feel != null else {}
+	_recoil_offset = dyn.get("pos", Vector3.ZERO) as Vector3
+	_recoil_rot_deg = dyn.get("rot_deg", Vector3.ZERO) as Vector3
 
 	if _is_m200_fp:
 		_base_offset = fp_m200_offset
@@ -597,9 +630,8 @@ func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
 		cancel_inspect()
 	if _is_m200_fp and _m200_driver != null and _m200_driver.is_mounted():
 		_m200_driver.play_fire(remaining_mag)
-		# 轻快干脆的幻神向后顶肩反馈
-		_recoil_offset = Vector3(randf_range(-0.002, 0.002), 0.0025, 0.062)
-		_recoil_rot_deg = Vector3(1.25, randf_range(-0.18, 0.18), randf_range(-0.32, 0.32))
+		_vm_feel.call("trigger_viewmodel_kick", Vector3(randf_range(-0.002, 0.002), 0.0025, 0.062), Vector3(1.6, randf_range(-0.22, 0.22), randf_range(-0.4, 0.4)))
+		_trigger_muzzle_light()
 		return
 	var w := WeaponDB.get_weapon(current_weapon_id)
 	var anims: Dictionary = w.get("anims", {})
@@ -612,8 +644,8 @@ func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
 		elif not _is_procedural:
 			_play_anim(String(anims.get("stab", "stab")) if is_alt else _pick_str(anims.get("slash", ["slash1"])))
 		_play_fire_sound(sounds.get("stab", []) if is_alt else sounds.get("fire", []))
-		_recoil_offset = Vector3(-0.03, -0.02, -0.09)
-		_recoil_rot_deg = Vector3(-12.0, 8.0, 0.0)
+		_vm_feel.call("trigger_viewmodel_kick", Vector3(-0.03, -0.02, -0.09), Vector3(-12.0, 8.0, 0.0))
+		camera_punch_requested.emit(-0.25 if is_alt else -0.12, 0.45 if is_alt else 0.22)
 		return
 
 	if _is_baked_fp_anim:
@@ -621,22 +653,19 @@ func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
 		if current_weapon_id == "m4a1" and not is_silenced:
 			sound_arr = sounds.get("fire_unsilenced", sound_arr)
 		_play_fire_sound(sound_arr)
-		# 【硬朗向后撞肩视觉后坐力】大幅压低枪口上翻 pitch，以干脆利落的 +Z 轴顶肩位移为主
+		_trigger_muzzle_light()
+		# 二阶弹性顶肩脉冲 + 同步向相机发送实打实的开火顿挫，告别滋水枪！
 		if current_weapon_id == "awp":
-			_recoil_offset = Vector3(randf_range(-0.002, 0.002), 0.002, 0.075)
-			_recoil_rot_deg = Vector3(1.5, randf_range(-0.2, 0.2), randf_range(-0.4, 0.4))
+			_vm_feel.call("trigger_viewmodel_kick", Vector3(randf_range(-0.002, 0.002), 0.003, 0.088), Vector3(2.4, randf_range(-0.3, 0.3), randf_range(-0.6, 0.6)))
+			camera_punch_requested.emit(1.45, randf_range(-0.45, 0.45))
 			_play_baked_clip("fp_bolt")
 		elif current_weapon_id == "ak47":
-			var ak_kick_z: float = randf_range(0.055, 0.065)
-			var ak_z: float = minf(_recoil_offset.z * 0.25 + ak_kick_z, 0.075)
-			_recoil_offset = Vector3(randf_range(-0.0025, 0.0025), randf_range(0.0012, 0.0020), ak_z)
-			_recoil_rot_deg = Vector3(randf_range(0.9, 1.2), randf_range(-0.25, 0.25), randf_range(-0.4, 0.4))
+			_vm_feel.call("trigger_viewmodel_kick", Vector3(randf_range(-0.003, 0.003), randf_range(0.0018, 0.0028), randf_range(0.062, 0.072)), Vector3(randf_range(1.75, 2.25), randf_range(-0.35, 0.35), randf_range(-0.75, 0.75)))
+			camera_punch_requested.emit(randf_range(0.48, 0.62), randf_range(-0.38, 0.38))
 		else:
-			# M4A1-S：装消音器更克制紧致，卸消音器略硬一点（全程稳控在 0.040~0.048m 与 0.6°~0.8°）
-			var m4_kick_z: float = randf_range(0.040, 0.045) if is_silenced else randf_range(0.044, 0.048)
-			var m4_z: float = minf(_recoil_offset.z * 0.25 + m4_kick_z, 0.056)
-			_recoil_offset = Vector3(randf_range(-0.0020, 0.0020), randf_range(0.0010, 0.0016), m4_z)
-			_recoil_rot_deg = Vector3(randf_range(0.6, 0.8), randf_range(-0.18, 0.18), randf_range(-0.35, 0.35))
+			var sup_k: float = 1.0 if is_silenced else 1.24
+			_vm_feel.call("trigger_viewmodel_kick", Vector3(randf_range(-0.0022, 0.0022), randf_range(0.0012, 0.0020), randf_range(0.044, 0.052) * sup_k), Vector3(randf_range(1.10, 1.40) * sup_k, randf_range(-0.24, 0.24), randf_range(-0.52, 0.52) * sup_k))
+			camera_punch_requested.emit(0.32 * sup_k, randf_range(-0.24, 0.24) * sup_k)
 		return
 
 	if not _is_procedural:
@@ -647,19 +676,58 @@ func play_fire(is_alt: bool = false, remaining_mag: int = 1) -> void:
 	if current_weapon_id == "m4a1" and not is_silenced:
 		sound_arr = sounds.get("fire_unsilenced", sound_arr)
 	_play_fire_sound(sound_arr)
+	_trigger_muzzle_light()
 
-	# 同步普通/痛枪模型为硬朗向后撞肩手感（压低上仰角、强化 +Z 顶肩）
-	var kick_z: float = 0.075 if current_weapon_id == "awp" else (randf_range(0.055, 0.065) if current_weapon_id == "ak47" else randf_range(0.040, 0.048))
-	var kick_pitch: float = 1.5 if current_weapon_id == "awp" else (randf_range(0.9, 1.2) if current_weapon_id == "ak47" else randf_range(0.6, 0.8))
-	# 副武器（M2-1）：手枪单发干脆，沙鹰后坐更重、USP-S 消音更稳
+	# 同步普通/痛枪/手枪模型的弹簧顶肩 + 相机瞬时顿挫（手炮沙鹰更重、USP 消音清脆）
+	var kick_z: float = 0.088 if current_weapon_id == "awp" else (randf_range(0.062, 0.072) if current_weapon_id == "ak47" else randf_range(0.046, 0.056))
+	var kick_pitch: float = 2.4 if current_weapon_id == "awp" else (randf_range(1.75, 2.25) if current_weapon_id == "ak47" else randf_range(1.15, 1.55))
+	var cam_p: float = 1.45 if current_weapon_id == "awp" else (0.55 if current_weapon_id == "ak47" else 0.36)
+	var cam_r: float = 0.45 if current_weapon_id == "awp" else (0.38 if current_weapon_id == "ak47" else 0.26)
 	if current_weapon_id == "deagle":
-		kick_z = randf_range(0.052, 0.060)
-		kick_pitch = randf_range(2.1, 2.6)
+		kick_z = randf_range(0.066, 0.076)
+		kick_pitch = randf_range(3.3, 4.1)
+		cam_p = 1.25
+		cam_r = 0.65
 	elif current_weapon_id == "usps":
-		kick_z = randf_range(0.026, 0.032)
-		kick_pitch = randf_range(0.9, 1.3)
-	_recoil_offset = Vector3(randf_range(-0.0025, 0.0025), randf_range(0.001, 0.002), kick_z)
-	_recoil_rot_deg = Vector3(kick_pitch, randf_range(-0.25, 0.25), randf_range(-0.4, 0.4))
+		kick_z = randf_range(0.036, 0.044)
+		kick_pitch = randf_range(1.25, 1.65)
+		cam_p = 0.38
+		cam_r = 0.18
+	_vm_feel.call("trigger_viewmodel_kick", Vector3(randf_range(-0.0028, 0.0028), randf_range(0.0014, 0.0028), kick_z), Vector3(kick_pitch, randf_range(-0.35, 0.35), randf_range(-0.85, 0.85)))
+	camera_punch_requested.emit(cam_p, randf_range(-cam_r, cam_r))
+
+
+## 在枪口处点亮 48ms 微型动态光源，瞬间照亮枪身金属件、双臂袖口与近墙面
+func _trigger_muzzle_light() -> void:
+	if _muzzle_light == null or not is_inside_tree():
+		return
+	var col := Color(1.0, 0.72, 0.36)
+	var energy: float = 2.4
+	if current_weapon_id == "m4a1":
+		if is_silenced:
+			col = Color(0.65, 0.90, 1.0)
+			energy = 0.95
+		else:
+			col = Color(1.0, 0.80, 0.50)
+			energy = 2.2
+	elif current_weapon_id == "awp":
+		col = Color(0.80, 0.94, 1.0)
+		energy = 3.0
+	elif current_weapon_id == "m200_huanying":
+		col = Color(1.0, 0.54, 0.82)
+		energy = 2.2
+	elif current_weapon_id == "deagle":
+		col = Color(1.0, 0.84, 0.52)
+		energy = 2.9
+	elif current_weapon_id == "usps":
+		col = Color(0.75, 0.88, 1.0)
+		energy = 0.72
+	_muzzle_light.position = _muzzle_local_pos
+	_muzzle_light.light_color = col
+	_muzzle_flash_peak = energy
+	_muzzle_flash_timer = MUZZLE_FLASH_DURATION
+	_muzzle_light.light_energy = energy
+	_muzzle_light.visible = true
 
 
 ## 换弹动作（M200 走 Reload_Tactical + 0 发空仓无缝接 Bolt_Pull；烘焙双臂 AWP 播放 70~140 帧）
@@ -1084,19 +1152,19 @@ func _play_fire_sound(paths: Array) -> void:
 	if s != null and not _audio_fire_pool.is_empty():
 		var player: AudioStreamPlayer = _audio_fire_pool[_fire_cursor % _audio_fire_pool.size()]
 		_fire_cursor += 1
-		# 本地开火响度回调至自然清脆不刺耳层级（配合 SFX 0.0 dB 总线）：
-		# AWP = +1.5 dB / M200 幻樱 = +0.5 dB / AK-47 = -2.0 dB / M4 非消音 = -2.0 dB / M4 消音 = -3.0 dB / 匕首 = -2.0 dB
-		var base_db: float = -2.0
+		# 本地开火响度校准至扎实清脆的现代竞技 FPS 质感（告别干瘪滋水枪声）：
+		# AWP = +1.8 dB / M200 幻樱 = +1.0 dB / 沙鹰 = +1.0 dB / AK-47 = 0.0 dB / M4 非消音 = 0.0 dB / M4 消音 & USP-S = -1.5 dB
+		var base_db: float = 0.0
 		if current_weapon_id == "awp":
-			base_db = 1.5
-		elif current_weapon_id == "m200_huanying":
-			base_db = 0.5
+			base_db = 1.8
+		elif current_weapon_id == "m200_huanying" or current_weapon_id == "deagle":
+			base_db = 1.0
 		elif current_weapon_id == "ak47":
-			base_db = -2.0
+			base_db = 0.0
 		elif current_weapon_id == "m4a1":
-			base_db = -3.0 if is_silenced else -2.0
-		elif current_weapon_id == "knife":
-			base_db = -2.0
+			base_db = -1.5 if is_silenced else 0.0
+		elif current_weapon_id == "usps" or current_weapon_id == "knife":
+			base_db = -1.5
 		if SettingsManager != null:
 			player.volume_db = SettingsManager.get_sfx_db(base_db)
 		else:

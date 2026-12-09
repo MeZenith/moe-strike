@@ -71,20 +71,19 @@ const WEAPONS := {
 		"reload_time": 2.33,
 		"move_speed": 5.61,      # 持枪移动速度 m/s（CS1.6 221 u/s）
 		"scoped_speed": 0.0,     # 无瞄准镜
-		"recoil_pitch": 0.015,   # 每发基础垂直后坐（弧度）
-		"recoil_yaw": 0.004,     # 每发基础水平抖动（弧度）
-		"spread_base": 0.16,     # 站立静止首发散布（度，真实 CS1.6 精度，35m 稳中头）
+		"recoil_pitch": 0.0235,  # AK-47 厚重上跳（约 1.35°/发真实视角抬升，手感扎实有力量）
+		"recoil_yaw": 0.006,     # 每发基础水平抖动（弧度）
+		"spread_base": 0.14,     # 站立静止首发散布（度，35m 指哪打哪稳中头）
 		"spread_move": 3.4,      # 跑动附加散布（度，鼓励急停点射）
 		"spread_air": 8.5,       # 空中散布（度）
-		# 经典 CS1.6 AK-47 压枪弹道曲线（单位：度，x=左右偏移，y=垂直上扬）
-		# 前 3 发极稳适合爆头点射；第 4~8 发大幅上扬；第 9 发后进入经典「先右后左」T 字压枪节奏
+		# 瓦罗兰特式 AK-47 压枪弹道剩余修正（与 70% 真实镜头抬升配合）：前 5 发稳准紧凑，第 6 发后进入节律左右摆动
 		"spray_pattern": [
-			Vector2(0.00, 0.00), Vector2(0.02, 0.22), Vector2(-0.02, 0.50),
-			Vector2(0.18, 1.15), Vector2(0.45, 1.95), Vector2(0.75, 2.75),
-			Vector2(1.05, 3.35), Vector2(1.20, 3.70), Vector2(0.85, 3.85),
-			Vector2(0.25, 3.90), Vector2(-0.45, 3.85), Vector2(-1.10, 3.80),
-			Vector2(-1.45, 3.75), Vector2(-1.05, 3.80), Vector2(-0.35, 3.85),
-			Vector2(0.45, 3.85), Vector2(1.10, 3.80), Vector2(1.30, 3.75),
+			Vector2(0.00, 0.00), Vector2(0.04, 0.26), Vector2(-0.04, 0.56),
+			Vector2(0.10, 0.92), Vector2(-0.06, 1.22), Vector2(0.18, 1.46),
+			Vector2(0.55, 1.62), Vector2(0.95, 1.72), Vector2(0.60, 1.78),
+			Vector2(-0.15, 1.80), Vector2(-0.85, 1.78), Vector2(-1.30, 1.75),
+			Vector2(-0.90, 1.75), Vector2(-0.20, 1.78), Vector2(0.65, 1.78),
+			Vector2(1.15, 1.76), Vector2(0.75, 1.75), Vector2(-0.10, 1.75),
 		],
 		"has_scope": false,
 		"has_silencer": false,
@@ -133,19 +132,19 @@ const WEAPONS := {
 		"reload_time": 2.33,
 		"move_speed": 5.84,      # 持枪移动速度 m/s（CS1.6 230 u/s）
 		"scoped_speed": 0.0,
-		"recoil_pitch": 0.011,
-		"recoil_yaw": 0.003,
-		"spread_base": 0.12,     # 站立静止首发散布（度，M4 首发比 AK 更稳）
-		"spread_move": 2.8,
+		"recoil_pitch": 0.0155,  # M4A1-S 细腻跟手上跳（约 0.89°/发）
+		"recoil_yaw": 0.0042,
+		"spread_base": 0.11,     # 站立静止首发散布（M4 精度更稳）
+		"spread_move": 2.6,
 		"spread_air": 7.5,
-		# 经典 CS1.6 M4A1 压枪弹道曲线（更柔和可控，前 3 发紧贴准星，第 4 发开始平滑上扬+微摆）
+		# 瓦罗兰特式 M4A1-S 可控连发线（前 6 发极其紧致贴点，后续轻柔左右摆动）
 		"spray_pattern": [
-			Vector2(0.00, 0.00), Vector2(-0.01, 0.16), Vector2(0.02, 0.38),
-			Vector2(-0.14, 0.85), Vector2(-0.35, 1.45), Vector2(-0.55, 2.05),
-			Vector2(-0.70, 2.55), Vector2(-0.45, 2.85), Vector2(0.05, 2.95),
-			Vector2(0.55, 2.95), Vector2(0.95, 2.90), Vector2(0.75, 2.85),
-			Vector2(0.20, 2.90), Vector2(-0.40, 2.90), Vector2(-0.85, 2.85),
-			Vector2(-0.55, 2.85), Vector2(0.05, 2.90), Vector2(0.55, 2.90),
+			Vector2(0.00, 0.00), Vector2(-0.02, 0.16), Vector2(0.02, 0.36),
+			Vector2(-0.08, 0.65), Vector2(-0.22, 0.96), Vector2(-0.36, 1.24),
+			Vector2(-0.48, 1.42), Vector2(-0.18, 1.48), Vector2(0.24, 1.50),
+			Vector2(0.62, 1.50), Vector2(0.84, 1.48), Vector2(0.48, 1.46),
+			Vector2(-0.08, 1.48), Vector2(-0.56, 1.48), Vector2(-0.78, 1.46),
+			Vector2(-0.36, 1.46), Vector2(0.18, 1.48), Vector2(0.58, 1.48),
 		],
 		"has_scope": false,
 		"has_silencer": true,     # 右键装/卸消音器
@@ -381,10 +380,10 @@ const WEAPONS := {
 		"draw_time": 0.42,
 		"move_speed": 6.10,            # 手枪最高机动（高于 AK 的 5.35）
 		"scoped_speed": 0.0,
-		"recoil_pitch": 0.010,         # 消音手枪后坐力极小
-		"recoil_yaw": 0.0035,
-		"spread_base": 0.14,
-		"spread_move": 1.9,
+		"recoil_pitch": 0.0145,        # USP-S 干脆稳健单点上跳
+		"recoil_yaw": 0.004,
+		"spread_base": 0.12,
+		"spread_move": 1.7,
 		"spread_air": 5.6,
 		"spray_pattern": [
 			Vector2(0.00, 0.00), Vector2(0.02, 0.12), Vector2(-0.03, 0.20),
@@ -432,10 +431,10 @@ const WEAPONS := {
 		"draw_time": 0.55,
 		"move_speed": 5.85,            # 重手枪略低于 USP-S
 		"scoped_speed": 0.0,
-		"recoil_pitch": 0.034,         # 大口径单发后坐力
-		"recoil_yaw": 0.010,
-		"spread_base": 0.18,
-		"spread_move": 2.4,
+		"recoil_pitch": 0.044,         # 大口径沙鹰千斤手炮单发爆头上扬（约 2.5°）
+		"recoil_yaw": 0.011,
+		"spread_base": 0.16,
+		"spread_move": 2.5,
 		"spread_air": 7.0,
 		"spray_pattern": [
 			Vector2(0.00, 0.00), Vector2(0.06, 0.34), Vector2(-0.08, 0.52),

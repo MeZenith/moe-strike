@@ -13,19 +13,18 @@ extends RefCounted
 const GRAVITY: float = 20.32
 # 起跳初速约 268.3 u/s，换算后约 6.82 m/s；这个高度正好让连跳有节奏感。
 const JUMP_VELOCITY: float = 6.82
-# 地面加速度。GoldSrc 的 accel 是 10，单位不是 m/s²，而是“每秒把速度往目标推多少比例”。
-const GROUND_ACCEL: float = 13.5
+# 地面加速度：适度收柔到 11.2，配合 2.45 STOP_SPEED 消除滑冰感并保留干脆急停启动
+const GROUND_ACCEL: float = 11.2
 # 空中加速度。它比地面大，但真正制造“空中甩鼠加速”的是下面的 AIR_MAX_WISH_SPEED。
 const AIR_ACCEL: float = 15.0
 # 空中每帧只允许把 30 u/s（0.762 m/s）的“期望速度投影”当作加速目标。
 # 这是连跳/空中转向的灵魂：锁的是沿输入方向的投影，不是总速度。
 const AIR_MAX_WISH_SPEED: float = 0.762
-# 地面摩擦系数。经典 GoldSrc 的 friction = 4。
-const FRICTION: float = 5.6
+# 地面摩擦系数：5.2 配合 2.45 STOP_SPEED 让急停刹车曲线顺滑、有重量感又不拖沓
+const FRICTION: float = 5.2
 # 摩擦计算时的最小控制速度（m/s）。
-# 低速时仍按这个下限扣速度，所以松键/反方向会“啪”一下停住，而不是滑冰。
-# CF 手感：下限抬到 3.0 配合 FRICTION 5.6，急停/小碎步闪身更干脆、零滑冰感。
-const STOP_SPEED: float = 3.0
+# 低速时仍按这个下限扣速度，所以松键/反方向会干脆停住，而不是滑冰。
+const STOP_SPEED: float = 2.45
 # 蹲下移动倍率（约 34%）。
 const CROUCH_MULT: float = 0.34
 # 静步移动倍率（约 52%）。
@@ -140,8 +139,10 @@ func _accelerate(velocity: Vector3, wish_dir: Vector3, wish_speed: float, accel:
 	if add_speed <= 0.0:
 		return velocity
 
-	# 每帧最多补 accel × wish_speed × dt，并夹到还差的那一点，保证不会冲过目标速度。
-	var accel_speed := minf(accel * wish_speed * delta, add_speed)
+	# A/D 急停反拉刹车加成：当前速度与输入方向相反时（current_speed < 0）给予 1.25x 刹车响应
+	var eff_accel: float = accel * (1.25 if current_speed < -0.15 else 1.0)
+	# 每帧最多补 eff_accel × wish_speed × dt，并夹到还差的那一点，保证不会冲过目标速度。
+	var accel_speed := minf(eff_accel * wish_speed * delta, add_speed)
 	velocity.x += accel_speed * wish_dir.x
 	velocity.z += accel_speed * wish_dir.z
 	return velocity

@@ -192,18 +192,19 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 			_spawn_flare(muzzle_pos, _tex_ice_star, Color(0.95, 0.98, 1.0, 1.0), 0.09, 0.20, 0.058, true)
 			_spawn_ring(muzzle_pos + shot_dir * 0.04, shot_dir, Color(0.55, 0.94, 1.0, 0.65), 0.04, 0.24, 0.14)
 		elif weapon_id == "m4a1" and is_silenced:
-			# M4 消音态：极淡冰蓝微气环（柔和低调不晃眼）
-			_spawn_ring(muzzle_pos + shot_dir * 0.04, shot_dir, Color(0.55, 0.90, 1.0, 0.36), 0.05, 0.22, 0.16)
+			# M4 消音态：紧凑冰蓝微气环 + 极短星点，清脆克制不挡视野
+			_spawn_flare(muzzle_pos, _tex_star_flare, Color(0.65, 0.92, 1.0, 0.52), 0.11, 0.22, 0.055, true)
+			_spawn_ring(muzzle_pos + shot_dir * 0.04, shot_dir, Color(0.55, 0.90, 1.0, 0.45), 0.05, 0.26, 0.16)
 		else:
-			# 标准放射星焰贴图随机旋转一闪
-			_spawn_flare(muzzle_pos, _tex_star_flare, skin_col, 0.22, 0.42, 0.075, true)
+			# 标准放射星焰贴图随机旋转一闪，质感更立体饱满
+			_spawn_flare(muzzle_pos, _tex_star_flare, skin_col, 0.28, 0.50, 0.075, true)
 
 		if muzzle_pos.distance_to(hit_pos) > 0.45:
 			if weapon_id == "m200_huanying":
 				_spawn_comet_tracer(muzzle_pos, hit_pos, Color(1.0, 0.52, 0.84, 1.0), 1.55)
 				_spawn_m200_huanying_prism_trail(muzzle_pos, hit_pos, shot_dir)
 			else:
-				_spawn_comet_tracer(muzzle_pos, hit_pos, skin_col, 0.95 if weapon_id == "awp" else 0.78)
+				_spawn_comet_tracer(muzzle_pos, hit_pos, skin_col, 1.22 if weapon_id == "awp" else 1.05)
 				if weapon_id == "awp":
 					_spawn_awp_shockwave_and_vapor(muzzle_pos, hit_pos, shot_dir)
 
@@ -214,13 +215,16 @@ func _on_shot_fx_received(data: Dictionary) -> void:
 			_spawn_gpu_sparks(hit_pos, hit_normal, skin_col)
 			_play_world_impact_sound(hit_pos, hit_normal, weapon_id)
 			if not is_bot_shooter:
-				_spawn_ring(hit_pos + hit_normal * 0.018, hit_normal, Color(skin_col.r, skin_col.g, skin_col.b, 0.62), 0.04, 0.28, 0.20)
+				_spawn_ring(hit_pos + hit_normal * 0.018, hit_normal, Color(skin_col.r, skin_col.g, skin_col.b, 0.68), 0.04, 0.30, 0.20)
 		"body":
 			if weapon_id == "m200_huanying":
 				_spawn_gpu_sparks(hit_pos, hit_normal, Color(1.0, 0.52, 0.84, 1.0))
 				_spawn_ring(hit_pos + hit_normal * 0.02, hit_normal, Color(1.0, 0.48, 0.80, 0.78), 0.06, 0.42, 0.22)
 			else:
-				_spawn_gpu_sparks(hit_pos, hit_normal, Color(0.45, 0.90, 1.0, 0.95) if weapon_id == "m4a1" else skin_col)
+				var body_col: Color = Color(0.45, 0.90, 1.0, 0.95) if weapon_id == "m4a1" else skin_col
+				_spawn_gpu_sparks(hit_pos, hit_normal, body_col)
+				if not is_bot_shooter:
+					_spawn_ring(hit_pos + hit_normal * 0.02, hit_normal, Color(body_col.r, body_col.g, body_col.b, 0.55), 0.05, 0.30, 0.16)
 		"head":
 			if weapon_id == "m200_huanying":
 				# M200 · 幻樱 爆头专属：粉青双色霓虹扩散冲击环 + 樱粉菱形晶石碎裂大爆发！
