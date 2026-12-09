@@ -536,7 +536,9 @@ func notify_bot_damaged(attacker_id: int) -> void:
 
 func _process_local_player(delta: float) -> void:
 	if not is_alive:
-		# 死亡状态：爆破模式自动接管观战镜头，其余模式保持原样（TDM 照常倒计时复活）
+		# 死亡状态：先把开镜残留的 FOV 复位，再接管观战镜头，避免整段观战卡在狙击镜放大
+		_reset_death_camera_fov()
+		# 爆破模式自动接管观战镜头，其余模式保持原样（TDM 照常倒计时复活）
 		if GameManager.is_defuse_mode():
 			_update_spectate(delta)
 		_hud_accum += delta
@@ -638,7 +640,7 @@ func _process_local_player(delta: float) -> void:
 		if Input.is_action_pressed("fire"):
 			if _c4_action.is_empty():
 				_try_start_c4_action()
-		elif _c4_action == "plant":
+		elif _c4_action == "plant" and not Input.is_action_pressed("flying_kick"):
 			cancel_c4_action()
 	if want_fire and _fire_cd <= 0.0 and not is_reloading and _kick_active_timer <= 0.0:
 		_execute_primary_fire()
@@ -1394,6 +1396,7 @@ func try_auto_pickup(drop_node: Node3D) -> bool:
 	_equip_weapon(wid)
 	drop_node.pick_up()
 	_sync_slots_to_defuse()
+	_persist_pickup_to_defuse_ledger(slot, wid)
 	return true
 
 
@@ -1409,6 +1412,27 @@ func _sync_slots_to_defuse() -> void:
 		"melee": String(owned_slots.get("melee", "knife")),
 		"grenades": get_grenade_list(),
 	})
+
+
+## 拾取成功后立刻把武器写回服务端爆破账本（单账本），避免下一次买枪/结算用空槽把刚捡的枪抹掉
+func _persist_pickup_to_defuse_ledger(slot: String, wid: String) -> void:
+	if not multiplayer.is_server() or not GameManager.is_defuse_mode():
+		return
+	if slot != "primary" and slot != "secondary":
+		return
+	var mgr: Node = GameManager.defuse
+	if mgr == null or not is_instance_valid(mgr):
+		return
+	var books_v: Variant = mgr.get("loadouts")
+	if not (books_v is Dictionary):
+		return
+	var books: Dictionary = books_v
+	if not books.has(peer_id):
+		return
+	var lo_v: Variant = books[peer_id]
+	if not (lo_v is Dictionary):
+		return
+	(lo_v as Dictionary)[slot] = wid
 
 
 ## 每帧扫描附近地面武器并尝试自动拾取（只有本地玩家执行，避免多人重复拾取）
@@ -1908,7 +1932,7 @@ func get_muzzle_world_position() -> Vector3:
 ## 由 GameManager 权威通知死亡
 func on_authoritative_died(_is_headshot: bool) -> void:
 	is_alive = false
-	scope_level = 0
+	_reset_death_camera_fov()
 	_awp_rescope_level = 0
 	_queued_scope_on_ready = false
 	_view_punch_deg = Vector3.ZERO
@@ -2098,8 +2122,20 @@ var _spectate_third_person: bool = false
 var _hidden_spectate_target_id: int = 0
 
 
+## 阵亡/观战接管时复位开镜残留的 FOV：开狙阵亡后镜头停在 15° 会污染整段观战
+func _reset_death_camera_fov() -> void:
+	scope_level = 0
+	_kill_fov_offset = 0.0
+	_cam_fov_base = SettingsManager.fov if SettingsManager != null else 70.0
+	if camera != null:
+		camera.fov = _cam_fov_base
+		camera.h_offset = 0.0
+		camera.v_offset = 0.0
+
+
 ## 死亡时重置观战计时：0.8 秒后自动接管镜头
 func _reset_spectate_state() -> void:
+	_reset_death_camera_fov()
 	_spectate_target_id = 0
 	_spectate_timer = SPECTATE_DELAY
 	_spectate_active = false
@@ -2123,7 +2159,7 @@ func _set_spectate_target_hidden(pid: int, hidden: bool) -> void:
 		if hidden:
 			marker.visible = false
 		else:
-			marker.visible = is_alive
+			marker.visible = bool(node.get("is_alive"))
 
 
 func _restore_hidden_spectate_target() -> void:

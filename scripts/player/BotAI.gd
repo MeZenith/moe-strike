@@ -14,6 +14,9 @@ enum BotState { PATROL, ENGAGE, RELOAD, DEAD }
 ## 通用卡死检测参数（每 0.6s 检查水平位移，不足 0.25m 触发绕障+轻跳）
 const STUCK_SAMPLE_INTERVAL: float = 0.60
 const STUCK_MIN_DISP: float = 0.25
+## 卡死升级：离开卡点超过 1.5m 才算脱困；每累计 4 次把当前目标路点拉黑 6 秒
+const STUCK_ESCAPE_DIST: float = 1.5
+const STUCK_BLACKLIST_SEC: float = 6.0
 
 ## 三档难度配置（0=简单 / 1=普通 / 2=困难）
 ## 统一设定 0.42s ~ 0.72s 首次发现反应延迟、严格限制首枪爆头概率，并带初发散射 + 3~5 发短点射 + >=0.25s 压枪回正
@@ -93,6 +96,10 @@ var _waypoints: Dictionary = {}
 var _stuck_check_timer: float = 0.0
 var _stuck_anchor_pos: Vector3 = Vector3.ZERO
 var _stuck_strikes: int = 0
+## 卡死升级：卡点原点、临时拉黑路点（id -> 解禁毫秒）
+var _stuck_origin_pos: Vector3 = Vector3.ZERO
+var _stuck_origin_valid: bool = false
+var _blacklisted_waypoints: Dictionary = {}
 var _unstuck_left: float = 0.0
 var _unstuck_dir: Vector3 = Vector3.ZERO
 var _strafe_sign: float = 1.0
@@ -276,9 +283,17 @@ func _step_stuck_recovery(delta: float, cmd: Dictionary) -> void:
 	_stuck_check_timer = 0.0
 	_stuck_anchor_pos = cur_pos
 
+	# 只有真正离开卡点 1.5m 才算脱困：否则计数持续累计，禁止「重规划→撞墙→再重规划」的无限循环
+	if _stuck_origin_valid:
+		var escaped: float = Vector2(cur_pos.x - _stuck_origin_pos.x, cur_pos.z - _stuck_origin_pos.z).length()
+		if escaped >= STUCK_ESCAPE_DIST:
+			_stuck_strikes = 0
+			_stuck_origin_valid = false
 	if disp >= STUCK_MIN_DISP:
-		_stuck_strikes = 0
 		return
+	if not _stuck_origin_valid:
+		_stuck_origin_pos = cur_pos
+		_stuck_origin_valid = true
 
 	_stuck_strikes += 1
 	_unstuck_dir = _pick_clear_detour_dir(wish.normalized())
@@ -287,9 +302,13 @@ func _step_stuck_recovery(delta: float, cmd: Dictionary) -> void:
 	if _player.is_on_floor() and _is_low_step_ahead(wish.normalized()):
 		cmd["jump"] = true
 
-	# 连续两次采样仍未脱困：寻找视野内无遮挡的最近路点重新规划 BFS 路线，杜绝原地死磕
-	if _stuck_strikes >= 2:
-		_stuck_strikes = 0
+	# 阶梯升级：≥2 次换边重规划；每累计 4 次把当前目标路点临时拉黑 6 秒并换一条新路
+	if _stuck_strikes == 2:
+		_strafe_sign = -_strafe_sign
+		if _state == BotState.PATROL:
+			_reroute_from_visible_waypoint()
+	elif _stuck_strikes >= 4 and _stuck_strikes % 4 == 0:
+		_blacklist_route_head(STUCK_BLACKLIST_SEC)
 		_strafe_sign = -_strafe_sign
 		if _state == BotState.PATROL:
 			_reroute_from_visible_waypoint()
@@ -348,6 +367,8 @@ func _reroute_from_visible_waypoint() -> void:
 	var best_id: String = ""
 	var best_dist: float = INF
 	for wp_id in _waypoints.keys():
+		if _is_waypoint_blacklisted(String(wp_id)):
+			continue
 		var wp_pos: Vector3 = _waypoints[wp_id]["pos"]
 		var d: float = eye.distance_to(wp_pos)
 		if d < 2.0 or d > 26.0:
@@ -369,11 +390,31 @@ func _reroute_from_visible_waypoint() -> void:
 	_route_idx = 0
 
 
+## 把当前目标路点临时拉黑，重规划时跳过它，避免反复选回同一堵墙角
+func _blacklist_route_head(seconds: float) -> void:
+	if _route.is_empty() or _route_idx >= _route.size():
+		return
+	var wp_id: String = _route[_route_idx]
+	_blacklisted_waypoints[wp_id] = Time.get_ticks_msec() + int(seconds * 1000.0)
+
+
+## 查询路点是否仍在黑名单（到期自动清理）
+func _is_waypoint_blacklisted(wp_id: String) -> bool:
+	if not _blacklisted_waypoints.has(wp_id):
+		return false
+	if Time.get_ticks_msec() >= int(_blacklisted_waypoints[wp_id]):
+		_blacklisted_waypoints.erase(wp_id)
+		return false
+	return true
+
+
 func _reset_stuck_tracker() -> void:
 	_stuck_check_timer = 0.0
 	_stuck_strikes = 0
 	_unstuck_left = 0.0
 	_unstuck_dir = Vector3.ZERO
+	_stuck_origin_valid = false
+	_blacklisted_waypoints.clear()
 	_stuck_anchor_pos = _player.global_position if _player != null else Vector3.ZERO
 
 
@@ -387,6 +428,11 @@ func _process_patrol(delta: float, cmd: Dictionary) -> void:
 		return
 
 	var wp_id: String = _route[_route_idx]
+	if _is_waypoint_blacklisted(wp_id):
+		_route_idx += 1
+		if _route_idx >= _route.size():
+			_pick_new_tactical_route()
+		return
 	if not _waypoints.has(wp_id):
 		_pick_new_tactical_route()
 		return

@@ -107,6 +107,10 @@ var _hitmarker_is_headshot: bool = false
 var _radar_map_rect: ColorRect = null
 var _radar_map_mat: ShaderMaterial = null
 var _radar_loaded_map_key: String = ""
+## 雷达 20Hz 重绘节流 + 地图引用缓存（避免每帧解析世界名与重复查找）
+const RADAR_REDRAW_INTERVAL: float = 0.05
+var _radar_redraw_accum: float = 0.0
+var _radar_world_ref: Node = null
 
 # M2-2A 爆破 HUD
 var _defuse_money_lbl: Label = null
@@ -225,10 +229,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## 雷达独立 20Hz 节流：不可见时完全不重绘，可见时才刷新底图参数与自绘画布
+func _tick_tactical_radar(delta: float) -> void:
+	if top_left_radar == null or not top_left_radar.visible:
+		_radar_redraw_accum = 0.0
+		return
+	_radar_redraw_accum += delta
+	if _radar_redraw_accum < RADAR_REDRAW_INTERVAL:
+		return
+	var step: float = _radar_redraw_accum
+	_radar_redraw_accum = 0.0
+	_update_tactical_radar_state(step)
+	if radar_canvas != null and radar_canvas.visible:
+		radar_canvas.queue_redraw()
+
+
 func _process(delta: float) -> void:
-	_update_tactical_radar_state(delta)
+	_tick_tactical_radar(delta)
 	_update_defuse_hud(delta)
-	radar_canvas.queue_redraw()
 	if fps_lbl != null and fps_lbl.visible:
 		fps_lbl.text = _format_perf_text()
 	var show_tab: bool = Input.is_action_pressed("scoreboard") and not _is_paused
@@ -1527,6 +1545,9 @@ func _on_radar_shot_fx(data: Dictionary) -> void:
 func _update_tactical_radar_state(delta: float) -> void:
 	if NetworkManager.is_training_range or top_left_radar == null or not top_left_radar.visible:
 		return
+	if GameManager.world_root != _radar_world_ref:
+		_radar_world_ref = GameManager.world_root
+		_radar_loaded_map_key = ""
 	_ensure_radar_map_loaded()
 	if _local_player == null or not is_instance_valid(_local_player):
 		return

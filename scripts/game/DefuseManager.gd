@@ -444,9 +444,9 @@ func _check_elimination() -> bool:
 	var red_alive: int = int(counts.get(NetworkManager.TEAM_RED, 0))
 	var blue_alive: int = int(counts.get(NetworkManager.TEAM_BLUE, 0))
 
-	# 已下包：潜伏者全灭不再直接判负，必须由保卫者在 40 秒内拆包才赢
+	# 已下包：保卫者全灭立刻判潜伏者胜（双方同归于尽同样判红方胜，不再空等 40 秒爆炸）
 	if phase == Phase.BOMB_PLANTED:
-		if blue_alive <= 0 and red_alive > 0:
+		if blue_alive <= 0:
 			_end_round(NetworkManager.TEAM_RED, "elimination")
 			return true
 		return false
