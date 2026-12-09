@@ -246,7 +246,7 @@ func start_steam_host_and_play(mode: String = "tdm", team_size: int = 5, enable_
 		return start_host_and_play(DEFAULT_PORT, local_player_name, local_team)
 
 	transport = steam
-	var peer: MultiplayerPeer = transport.create_server(_steam_virtual_port(), MAX_CLIENTS)
+	var peer: MultiplayerPeer = _create_steam_host_peer(transport, lobby_id)
 	var err: Error = transport.last_error
 	if peer == null or err != OK:
 		transport = TransportAdapter.create_default()
@@ -294,7 +294,7 @@ func join_steam_host(host_steam_id: int, player_name: String = "", team: int = -
 		return ERR_UNAVAILABLE
 
 	transport = steam
-	var peer: MultiplayerPeer = transport.create_client(str(host_steam_id), _steam_virtual_port())
+	var peer: MultiplayerPeer = _create_steam_client_peer(transport, host_steam_id, lobby_id)
 	var err: Error = transport.last_error
 	if peer == null or err != OK:
 		transport = TransportAdapter.create_default()
@@ -319,6 +319,21 @@ func join_steam_host(host_steam_id: int, player_name: String = "", team: int = -
 ## SteamMultiplayerPeer 的虚拟端口（与 TransportAdapter.SteamTransport.VIRTUAL_PORT 保持一致）
 func _steam_virtual_port() -> int:
 	return 27015
+
+
+## 优先用「Steam 大厅锚点」建主（host_with_lobby，同机多开不撞端口）；
+## 插件老版本没有该方法、或还没拿到 lobby_id 时，退回 create_host(virtual_port)
+func _create_steam_host_peer(steam: TransportAdapter, lobby_id: int) -> MultiplayerPeer:
+	if lobby_id > 0 and steam.has_method("create_host_for_lobby"):
+		return steam.call("create_host_for_lobby", lobby_id) as MultiplayerPeer
+	return steam.create_server(_steam_virtual_port(), MAX_CLIENTS)
+
+
+## 优先用「Steam 大厅锚点」连房主（connect_to_lobby）；老版本退回 create_client(steam_id, virtual_port)
+func _create_steam_client_peer(steam: TransportAdapter, host_steam_id: int, lobby_id: int) -> MultiplayerPeer:
+	if lobby_id > 0 and steam.has_method("create_client_for_lobby"):
+		return steam.call("create_client_for_lobby", lobby_id) as MultiplayerPeer
+	return steam.create_client(str(host_steam_id), _steam_virtual_port())
 
 
 ## 取一个可用的 Steam 传输；Steam 未就绪 / 插件缺失 / 无头服 时返回 null

@@ -86,9 +86,12 @@ class ENetTransport extends TransportAdapter:
 
 ## Steam 传输：Steam Datagram Relay 好友直连（P2P + 中继，无需公网 IP）
 ## 依赖 addons/godotsteam 提供的 SteamMultiplayerPeer（MultiplayerPeerExtension 子类）。
-## 实测签名（GodotSteam 4.24，严禁凭记忆改写）：
+## 实测签名（GodotSteam 4.24，2026-12 用 ClassDB.class_get_method_list 实测，严禁凭记忆改写）：
 ##   create_host(virtual_port: int) -> int
 ##   create_client(steam_id: int, virtual_port: int) -> int
+##   host_with_lobby(lobby_id: int) -> int      ← 以大厅为锚点建主（推荐：同机多开不撞 virtual_port）
+##   connect_to_lobby(lobby_id: int) -> int     ← 以大厅为锚点连房主（推荐）
+##   create_lobby(...) 不存在；大厅创建走 Steam 单例的 createLobby(...)
 class SteamTransport extends TransportAdapter:
 	## Steam 虚拟端口：同一条 SteamID 连接上的逻辑端口号，双方必须一致
 	const VIRTUAL_PORT: int = 27015
@@ -126,6 +129,52 @@ class SteamTransport extends TransportAdapter:
 			push_warning("[SteamTransport] SteamMultiplayerPeer 缺少 create_host(virtual_port)，本版本不支持 Steam 直连，回退 ENet")
 			return null
 		var code: int = int(peer.call("create_host", virtual_port))
+		@warning_ignore("int_as_enum_without_cast")
+		last_error = code
+		if last_error != OK:
+			return null
+		return peer as MultiplayerPeer
+
+
+	## 以 Steam Lobby 为锚点建主（推荐路径）：连接天然绑定大厅，同机多开也不会撞 virtual_port
+	## 老版本插件没有 host_with_lobby 时自动退回 create_host(virtual_port)
+	func create_host_for_lobby(lobby_id: int) -> MultiplayerPeer:
+		if lobby_id <= 0:
+			return create_server(0, 0)
+		last_error = ERR_UNAVAILABLE
+		if not is_available():
+			return null
+		var peer := _instantiate_peer()
+		if peer == null:
+			return null
+		if not peer.has_method("host_with_lobby"):
+			push_warning("[SteamTransport] 本版本无 host_with_lobby，改用 create_host(virtual_port)")
+			last_error = ERR_UNAVAILABLE
+			return create_server(0, 0)
+		var code: int = int(peer.call("host_with_lobby", lobby_id))
+		@warning_ignore("int_as_enum_without_cast")
+		last_error = code
+		if last_error != OK:
+			return null
+		return peer as MultiplayerPeer
+
+
+	## 以 Steam Lobby 为锚点连房主（推荐路径）：老版本退回 create_client(steam_id, virtual_port)
+	func create_client_for_lobby(lobby_id: int) -> MultiplayerPeer:
+		if lobby_id <= 0:
+			last_error = ERR_INVALID_PARAMETER
+			return null
+		last_error = ERR_UNAVAILABLE
+		if not is_available():
+			return null
+		var peer := _instantiate_peer()
+		if peer == null:
+			return null
+		if not peer.has_method("connect_to_lobby"):
+			push_warning("[SteamTransport] 本版本无 connect_to_lobby，改用 create_client(steam_id, virtual_port)")
+			last_error = ERR_UNAVAILABLE
+			return null
+		var code: int = int(peer.call("connect_to_lobby", lobby_id))
 		@warning_ignore("int_as_enum_without_cast")
 		last_error = code
 		if last_error != OK:
